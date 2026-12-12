@@ -14,8 +14,16 @@ import java.util.Locale
 /**
  * Formats a printable/shareable invoice in the current app language.
  * Amounts are minor units.
+ *
+ * v1.10.2 clean layout: light box-drawing rules instead of "====",
+ * labels padded to one column so the values line up, and a thank-you
+ * plus CASHIER by MZ footer. The designed on-screen twin is
+ * ui/components/InvoiceCard.kt; both show the same fields.
  */
 object InvoiceFormatter {
+
+    /** Section rule, e.g. between header, items and totals. */
+    private const val RULE = "────────────────────"
 
     /** Arabic source label; callers pass it through tr() for display. */
     fun paymentMethodLabel(method: String): String = when (method) {
@@ -48,27 +56,38 @@ object InvoiceFormatter {
         // with Locale.US so digits stay Latin in both languages.
         val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
             .format(Date(sale.createdAt))
+
+        // Label/value rows rendered with the labels padded to a single
+        // column, so values align down the invoice.
+        fun StringBuilder.appendRows(rows: List<Pair<String, String>>) {
+            val labelWidth = rows.maxOfOrNull { it.first.length } ?: 0
+            for ((label, value) in rows) {
+                appendLine(label.padEnd(labelWidth) + " : " + value)
+            }
+        }
+
         val sb = StringBuilder()
-        sb.appendLine("====================")
+        sb.appendLine(RULE)
         sb.appendLine(shopName)
         if (phone.isNotBlank()) {
-            sb.appendLine(tr("هاتف") + ": " + phone)
+            sb.appendRows(listOf(tr("هاتف") to phone))
         }
-        sb.appendLine("====================")
-        sb.appendLine(tr("فاتورة رقم") + ": " + sale.id)
-        sb.appendLine(tr("التاريخ") + ": " + dateText)
-        sb.appendLine(
-            tr("العميل") + ": " +
-                (customerName?.takeIf { it.isNotBlank() } ?: tr("زبون عابر"))
-        )
-        sb.appendLine(
-            tr("طريقة الدفع") + ": " +
-                tr(paymentMethodLabel(sale.paymentMethod))
-        )
+        sb.appendLine(RULE)
+
+        val metaRows = mutableListOf<Pair<String, String>>()
+        metaRows += tr("فاتورة رقم") to sale.id.toString() +
+            if (sale.voided) " (" + tr("ملغاة") + ")" else ""
+        metaRows += tr("التاريخ") to dateText
+        metaRows += tr("العميل") to
+            (customerName?.takeIf { it.isNotBlank() } ?: tr("زبون عابر"))
+        metaRows += tr("طريقة الدفع") to
+            tr(paymentMethodLabel(sale.paymentMethod))
         if (sale.soldByName.isNotBlank()) {
-            sb.appendLine(tr("البائع") + ": " + sale.soldByName)
+            metaRows += tr("البائع") to sale.soldByName
         }
-        sb.appendLine("--------------------")
+        sb.appendRows(metaRows)
+        sb.appendLine(RULE)
+
         for (item in items) {
             // Variant, addons and weight ride on the item line.
             // priceMinor is the effective charged unit price; weight
@@ -93,10 +112,12 @@ object InvoiceFormatter {
                 sb.appendLine("  + " + item.addonsText)
             }
         }
-        sb.appendLine("--------------------")
-        sb.appendLine(tr("المجموع الفرعي") + ": " + money(sale.subtotalMinor))
+        sb.appendLine(RULE)
+
+        val totalRows = mutableListOf<Pair<String, String>>()
+        totalRows += tr("المجموع الفرعي") to money(sale.subtotalMinor)
         if (sale.discountMinor > 0) {
-            sb.appendLine(tr("الخصم") + ": " + money(sale.discountMinor))
+            totalRows += tr("الخصم") to money(-sale.discountMinor)
         }
         if (sale.promoCode.isNotBlank() || sale.promoDiscountMinor > 0) {
             val label = if (sale.promoCode.isNotBlank()) {
@@ -104,25 +125,22 @@ object InvoiceFormatter {
             } else {
                 tr("خصم الكود")
             }
-            sb.appendLine(label + ": " + money(sale.promoDiscountMinor))
+            totalRows += label to money(-sale.promoDiscountMinor)
         }
-        sb.appendLine(tr("الإجمالي") + ": " + money(sale.totalMinor))
-        sb.appendLine(tr("المدفوع") + ": " + money(sale.paidMinor))
+        totalRows += tr("الإجمالي") to money(sale.totalMinor)
+        totalRows += tr("المدفوع") to money(sale.paidMinor)
         if (sale.paymentMethod == "split") {
             if (sale.cashPaidMinor > 0) {
-                sb.appendLine(
-                    tr("مدفوع نقداً") + ": " + money(sale.cashPaidMinor)
-                )
+                totalRows += tr("مدفوع نقداً") to money(sale.cashPaidMinor)
             }
             if (sale.transferPaidMinor > 0) {
-                sb.appendLine(
-                    tr("مدفوع تحويل") + ": " + money(sale.transferPaidMinor)
-                )
+                totalRows +=
+                    tr("مدفوع تحويل") to money(sale.transferPaidMinor)
             }
         }
         val change = SaleCalculator.change(sale.paidMinor, sale.totalMinor)
         if (change > 0 && sale.creditMinor == 0L) {
-            sb.appendLine(tr("الباقي للعميل") + ": " + money(change))
+            totalRows += tr("الباقي للعميل") to money(change)
         }
         val remaining = if (sale.creditMinor > 0) {
             sale.creditMinor
@@ -133,10 +151,13 @@ object InvoiceFormatter {
             (sale.paymentMethod == "credit" ||
                 sale.paymentMethod == "split" || sale.creditMinor > 0)
         ) {
-            sb.appendLine(tr("المتبقي ديناً") + ": " + money(remaining))
+            totalRows += tr("المتبقي ديناً") to money(remaining)
         }
-        sb.appendLine("====================")
+        sb.appendRows(totalRows)
+
+        sb.appendLine(RULE)
         sb.appendLine(tr("شكراً لزيارتكم"))
+        sb.appendLine("CASHIER by MZ")
         return sb.toString()
     }
 }

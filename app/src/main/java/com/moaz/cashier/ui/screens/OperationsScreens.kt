@@ -105,6 +105,7 @@ import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
+import com.moaz.cashier.ui.components.InvoiceCard
 import com.moaz.cashier.ui.components.MoneyText
 import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.QuantityStepper
@@ -499,6 +500,9 @@ private fun SaleDetailSheet(
 ) {
     val context = LocalContext.current
     val currency by viewModel.baseCurrency.collectAsState()
+    val shopName by viewModel.shopName.collectAsState()
+    val shopPhone by viewModel.shopPhone.collectAsState()
+    val shopLogoPath by viewModel.shopLogoPath.collectAsState()
     val allReturns by viewModel.returns.collectAsState()
     val saleReturns = remember(allReturns, sale.id) {
         allReturns.filter { it.saleId == sale.id }
@@ -539,62 +543,9 @@ private fun SaleDetailSheet(
                 return@Column
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(
-                    icon = Icons.Filled.ReceiptLong,
-                    color = MaterialTheme.colorScheme.secondary,
-                    size = 48.dp,
-                    iconSize = 26.dp
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = trf("فاتورة رقم %s", sale.id),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = formatDateTime(sale.createdAt),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (sale.voided) {
-                    StatusPill(text = tr("ملغاة"), color = MaterialTheme.colorScheme.error)
-                } else {
-                    StatusPill(
-                        text = paymentLabel(sale.paymentMethod),
-                        color = paymentColor(sale.paymentMethod)
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-
-            if (!customerName.isNullOrBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    InitialAvatar(name = customerName, size = 36.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = tr("العميل"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = customerName,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-            if (sale.soldByName.isNotBlank()) {
-                InfoRow(label = tr("الكاشير"), value = sale.soldByName)
-            }
-
-            Spacer(Modifier.height(10.dp))
-            SectionHeader(title = tr("الأصناف"))
-            Spacer(Modifier.height(6.dp))
+            // Designed invoice card (v1.10.2) carries the whole
+            // presentation — header, meta, items and totals — while
+            // returns and the print/return/void actions stay below.
             val loadedItems = items
             if (loadedItems == null) {
                 Box(
@@ -603,75 +554,15 @@ private fun SaleDetailSheet(
                 ) {
                     CircularProgressIndicator()
                 }
-            } else if (loadedItems.isEmpty()) {
-                Text(
-                    text = tr("لا توجد أصناف مسجلة في هذه الفاتورة."),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             } else {
-                loadedItems.forEach { item ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.productName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = trf(
-                                    "%s × %s",
-                                    MoneyMath.format(item.priceMinor, currency),
-                                    item.quantity
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        MoneyText(
-                            minor = item.priceMinor * item.quantity,
-                            currency = currency,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(8.dp))
-            MoneyRow(tr("المجموع الفرعي"), sale.subtotalMinor, currency)
-            if (sale.discountMinor > 0) {
-                MoneyRow(
-                    label = tr("الخصم"),
-                    minor = -sale.discountMinor,
+                InvoiceCard(
+                    shopName = shopName,
+                    phone = shopPhone,
+                    logoPath = shopLogoPath,
                     currency = currency,
-                    color = successColor()
-                )
-            }
-            MoneyRow(tr("الإجمالي"), sale.totalMinor, currency, bold = true)
-            if (sale.paymentMethod == "split" ||
-                sale.cashPaidMinor > 0 || sale.transferPaidMinor > 0
-            ) {
-                if (sale.cashPaidMinor > 0) {
-                    MoneyRow(tr("مدفوع نقداً"), sale.cashPaidMinor, currency)
-                }
-                if (sale.transferPaidMinor > 0) {
-                    MoneyRow(tr("مدفوع تحويل"), sale.transferPaidMinor, currency)
-                }
-            } else if (sale.paidMinor > 0 && sale.paymentMethod != "credit") {
-                MoneyRow(tr("المدفوع"), sale.paidMinor, currency)
-            }
-            if (sale.creditMinor > 0) {
-                MoneyRow(
-                    label = tr("المتبقي ديناً على العميل"),
-                    minor = sale.creditMinor,
-                    currency = currency,
-                    color = warningColor()
+                    sale = sale,
+                    items = loadedItems,
+                    customerName = customerName
                 )
             }
 

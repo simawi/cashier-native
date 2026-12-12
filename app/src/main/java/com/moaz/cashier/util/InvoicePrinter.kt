@@ -109,43 +109,28 @@ object InvoicePrinter {
             sb.append("<!DOCTYPE html><html dir=\"").append(dir)
                 .append("\" lang=\"").append(lang).append("\"><head>")
             sb.append("<meta charset=\"utf-8\">")
-            sb.append(
-                "<style>body{font-family:sans-serif;margin:24px;color:#111}" +
-                    "h1{font-size:22px;text-align:center;margin:4px 0}" +
-                    "h2{font-size:17px;text-align:center;margin:2px 0 12px}" +
-                    ".phone{text-align:center;color:#555;margin-bottom:12px}" +
-                    "table{width:100%;border-collapse:collapse}" +
-                    "td{padding:7px 4px;border-bottom:1px solid #ddd;font-size:15px}" +
-                    "td.v{text-align:end;font-weight:bold;white-space:nowrap}" +
-                    "tr.head td{background:#eef4fb;font-weight:bold}" +
-                    "img.logo{display:block;margin:0 auto;max-height:80px}</style>"
-            )
-            sb.append("</head><body>")
-            logoDataUri(logoPath)?.let { uri ->
-                sb.append("<img class=\"logo\" src=\"").append(uri).append("\">")
-            }
-            sb.append("<h1>").append(escapeHtml(shopName)).append("</h1>")
-            if (phone.isNotBlank()) {
-                sb.append("<div class=\"phone\">")
-                    .append(escapeHtml(phone)).append("</div>")
-            }
-            sb.append("<h2>").append(escapeHtml(title)).append("</h2>")
-            sb.append("<table>")
+            sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+            sb.append("<style>").append(premiumCss()).append("</style>")
+            sb.append("</head><body><div class=\"page\">")
+            appendHeaderBand(sb, shopName, phone, logoDataUri(logoPath), title, receipt = true)
+            sb.append("<div class=\"content\">")
+            sb.append("<table class=\"rows-card\">")
             for ((label, value) in rows) {
                 if (value == null) {
                     sb.append("<tr class=\"head\"><td colspan=\"2\">")
                         .append(escapeHtml(label)).append("</td></tr>")
                 } else {
-                    sb.append("<tr><td>").append(escapeHtml(label))
+                    sb.append("<tr><td>")
+                        .append(escapeHtml(label))
                         .append("</td><td class=\"v\">")
                         .append(escapeHtml(value)).append("</td></tr>")
                 }
             }
             sb.append("</table>")
-            sb.append(
-                "<p style=\"text-align:center;color:#777\">CASHIER by MZ</p>"
-            )
-            sb.append("</body></html>")
+            sb.append("<div class=\"spacer\"></div>")
+            sb.append("</div>")
+            appendFooterBand(sb, phone)
+            sb.append("</div></body></html>")
 
             val jobName = "$title - $shopName"
             val webView = WebView(context)
@@ -199,138 +184,93 @@ object InvoicePrinter {
         val dir = if (AppLanguage.isArabic) "rtl" else "ltr"
         val lang = if (AppLanguage.isArabic) "ar" else "en"
         val sb = StringBuilder()
-        sb.append(
-            """
-            <!DOCTYPE html>
-            <html dir="$dir" lang="$lang">
-            <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <style>
-              @page { margin: 10mm; }
-              * { box-sizing: border-box; }
-              body {
-                font-family: sans-serif;
-                color: #14213d;
-                margin: 0;
-                padding: 24px 20px;
-                background: #ffffff;
-              }
-              .invoice { max-width: 720px; margin: 0 auto; }
-              .header { text-align: center; }
-              .logo { max-height: 110px; max-width: 260px; object-fit: contain; }
-              .shop-name {
-                font-size: 30px; font-weight: 800; color: #0b3d91;
-                margin: 10px 0 4px 0; line-height: 1.3;
-              }
-              .shop-phone { font-size: 15px; color: #5b6b82; margin: 0; }
-              .divider {
-                height: 4px; border-radius: 2px; margin: 18px 0;
-                background: linear-gradient(to left, #0b3d91, #0891b2);
-              }
-              .meta {
-                width: 100%; border-collapse: collapse; font-size: 15px;
-                margin-bottom: 16px;
-              }
-              .meta td { padding: 5px 6px; vertical-align: top; }
-              .meta .label { color: #5b6b82; white-space: nowrap; width: 130px; }
-              .meta .value { font-weight: 700; }
-              table.items {
-                width: 100%; border-collapse: collapse; font-size: 15px;
-              }
-              table.items th {
-                background: #0b3d91; color: #ffffff; font-weight: 700;
-                padding: 10px 8px; text-align: start;
-              }
-              table.items th.num, table.items td.num { text-align: end; }
-              table.items td {
-                padding: 9px 8px; border-bottom: 1px solid #e3eaf4;
-              }
-              table.items tr:nth-child(even) td { background: #f4f8fd; }
-              .totals {
-                margin-top: 16px; margin-inline-start: auto; width: 320px;
-                max-width: 100%; font-size: 16px;
-              }
-              .totals .row {
-                display: flex; justify-content: space-between;
-                padding: 6px 2px;
-              }
-              .totals .row .amount { font-weight: 700; }
-              .totals .grand {
-                border-top: 2px solid #0b3d91; margin-top: 6px;
-                padding-top: 10px; font-size: 21px; color: #0b3d91;
-              }
-              .totals .grand .amount { font-weight: 800; }
-              .thanks {
-                text-align: center; font-size: 17px; font-weight: 700;
-                margin: 26px 0 6px 0;
-              }
-              .footer {
-                text-align: center; font-size: 12px; color: #8a97a8;
-                margin: 0; letter-spacing: 1px;
-              }
-              .ltr { direction: ltr; unicode-bidi: embed; display: inline-block; }
-            </style>
-            </head>
-            <body>
-            <div class="invoice">
-            """.trimIndent()
-        )
+        sb.append("<!DOCTYPE html><html dir=\"").append(dir)
+            .append("\" lang=\"").append(lang).append("\"><head>")
+        sb.append("<meta charset=\"utf-8\">")
+        sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+        sb.append("<style>").append(premiumCss()).append("</style>")
+        sb.append("</head><body><div class=\"page\">")
 
-        // ---- Header: logo, shop name, phone ----
-        sb.append("<div class=\"header\">")
-        if (logoDataUri != null) {
-            sb.append("<img class=\"logo\" src=\"").append(logoDataUri)
-                .append("\" alt=\"\">")
-        }
-        sb.append("<div class=\"shop-name\">").append(escapeHtml(shopName)).append("</div>")
-        if (phone.isNotBlank()) {
-            sb.append("<p class=\"shop-phone\">").append(escapeHtml(tr("هاتف"))).append(": <span class=\"ltr\">")
-                .append(escapeHtml(phone)).append("</span></p>")
-        }
-        sb.append("</div>")
-        sb.append("<div class=\"divider\"></div>")
+        // ---- Top: dark MZ band with the huge title; logo + shop opposite ----
+        appendHeaderBand(sb, shopName, phone, logoDataUri, tr("فاتورة"), receipt = false)
 
-        // ---- Meta: invoice number, date, customer, payment, cashier ----
-        sb.append("<table class=\"meta\">")
-        metaRow(sb, tr("فاتورة رقم"), "<span class=\"ltr\">${sale.id}</span>")
-        metaRow(sb, tr("التاريخ"), "<span class=\"ltr\">${escapeHtml(dateText)}</span>")
-        metaRow(sb, tr("العميل"), escapeHtml(customerName?.takeIf { it.isNotBlank() } ?: tr("زبون عابر")))
-        metaRow(
-            sb,
-            tr("طريقة الدفع"),
-            escapeHtml(tr(InvoiceFormatter.paymentMethodLabel(sale.paymentMethod)))
-        )
+        sb.append("<div class=\"content\">")
+
+        // ---- Bill-to block (start) vs invoice number + date (end) ----
+        sb.append("<table class=\"bill-row\"><tr><td class=\"bill-cell\">")
+        sb.append("<div class=\"bill-heading\">").append(escapeHtml(tr("فاتورة إلى:")))
+            .append(":</div>")
+        sb.append("<div class=\"customer-name\">")
+            .append(
+                escapeHtml(
+                    customerName?.takeIf { it.isNotBlank() } ?: tr("زبون عابر")
+                )
+            )
+            .append("</div>")
+        sb.append("<div class=\"bill-line\"><span class=\"bill-label\">")
+            .append(escapeHtml(tr("طريقة الدفع"))).append(":</span> ")
+            .append(
+                escapeHtml(
+                    tr(InvoiceFormatter.paymentMethodLabel(sale.paymentMethod))
+                )
+            )
+            .append("</div>")
         if (sale.soldByName.isNotBlank()) {
-            metaRow(sb, tr("البائع"), escapeHtml(sale.soldByName))
+            sb.append("<div class=\"bill-line\"><span class=\"bill-label\">")
+                .append(escapeHtml(tr("البائع"))).append(":</span> ")
+                .append(escapeHtml(sale.soldByName)).append("</div>")
         }
-        sb.append("</table>")
+        sb.append("</td><td class=\"invoice-cell\">")
+        sb.append("<div class=\"invoice-number ltr\">#").append(sale.id).append("</div>")
+        sb.append("<div class=\"invoice-date\">")
+            .append(escapeHtml(tr("التاريخ"))).append(": <span class=\"ltr\">")
+            .append(escapeHtml(dateText)).append("</span></div>")
+        sb.append("</td></tr></table>")
 
-        // ---- Items ----
+        // ---- Items: NO at the start edge, then item / price / qty / total ----
         sb.append("<table class=\"items\">")
-        sb.append("<tr><th>").append(escapeHtml(tr("الصنف")))
+        sb.append("<colgroup><col style=\"width:7%\"><col style=\"width:43%\">")
+            .append("<col style=\"width:18%\"><col style=\"width:12%\">")
+            .append("<col style=\"width:20%\"></colgroup>")
+        sb.append("<tr><th class=\"no\">NO</th><th>")
+            .append(escapeHtml(tr("اسم الصنف")))
             .append("</th><th class=\"num\">")
-            .append(escapeHtml(tr("الكمية")))
-            .append("</th><th class=\"num\">")
-            .append(escapeHtml(tr("السعر")))
+            .append(escapeHtml(tr("سعر القطعة")))
+            .append("</th><th class=\"qty\">")
+            .append(escapeHtml(tr("العدد")))
             .append("</th><th class=\"num\">")
             .append(escapeHtml(tr("المجموع")))
             .append("</th></tr>")
-        for (item in items) {
+        for ((index, item) in items.withIndex()) {
             val lineTotal = SaleCalculator.lineTotal(item.priceMinor, item.quantity)
-            val title = if (item.variantName.isNotBlank()) {
-                item.productName + " — " + item.variantName
-            } else {
-                item.productName
-            }
             sb.append("<tr>")
-            sb.append("<td>").append(escapeHtml(title))
+            sb.append("<td class=\"no\"><span class=\"ltr\">")
+                .append(index + 1).append("</span></td>")
+            sb.append("<td><div class=\"product-name\">")
+                .append(escapeHtml(item.productName)).append("</div>")
+            if (item.variantName.isNotBlank()) {
+                sb.append("<div class=\"sub-line\">")
+                    .append(escapeHtml(item.variantName)).append("</div>")
+            }
             if (item.addonsText.isNotBlank()) {
-                sb.append("<div style=\"font-size:13px;color:#5b6b82\">+ ")
+                sb.append("<div class=\"sub-line\">+ ")
                     .append(escapeHtml(item.addonsText)).append("</div>")
             }
+            if (item.weightGrams > 0) {
+                sb.append("<div class=\"sub-line\">")
+                    .append(escapeHtml(tr("الوزن"))).append(": <span class=\"ltr\">")
+                    .append(
+                        escapeHtml(
+                            InvoiceFormatter.formatWeightKg(item.weightGrams) +
+                                " " + tr("كجم")
+                        )
+                    )
+                    .append("</span></div>")
+            }
             sb.append("</td>")
-            sb.append("<td class=\"num\"><span class=\"ltr\">")
+            sb.append("<td class=\"num unit-price\"><span class=\"ltr\">")
+                .append(money(item.priceMinor)).append("</span></td>")
+            sb.append("<td class=\"qty\"><span class=\"ltr\">")
             if (item.weightGrams > 0) {
                 sb.append(
                     escapeHtml(
@@ -342,19 +282,31 @@ object InvoicePrinter {
                 sb.append(item.quantity)
             }
             sb.append("</span></td>")
-            sb.append("<td class=\"num\"><span class=\"ltr\">")
-                .append(money(item.priceMinor)).append("</span></td>")
-            sb.append("<td class=\"num\"><span class=\"ltr\">")
+            sb.append("<td class=\"num line-total\"><span class=\"ltr\">")
                 .append(money(lineTotal)).append("</span></td>")
             sb.append("</tr>")
         }
         sb.append("</table>")
 
-        // ---- Totals ----
-        sb.append("<div class=\"totals\">")
+        // ---- Under the table: terms (start) vs totals (end) ----
+        sb.append("<table class=\"under-row\"><tr><td class=\"terms-cell\">")
+        sb.append("<div class=\"terms-heading\">")
+            .append(escapeHtml(tr("القواعد والتعليمات:"))).append("</div>")
+        sb.append("<div class=\"terms-text\">")
+            .append(
+                escapeHtml(
+                    tr(
+                        "لا يمكن استرجاع أو استبدال البضائع بعد مرور 14 يوماً من تاريخ الشراء إلا في حالة وجود عيب مصنعي. يجب إحضار الفاتورة الأصلية عند الاسترجاع أو الاستبدال."
+                    )
+                )
+            ).append("</div>")
+        sb.append("</td><td class=\"totals-cell\"><div class=\"totals\">")
         totalRow(sb, tr("المجموع الفرعي"), money(sale.subtotalMinor), grand = false)
         if (sale.discountMinor > 0) {
-            totalRow(sb, tr("الخصم"), money(sale.discountMinor), grand = false)
+            totalRow(
+                sb, tr("الخصم"), "- " + money(sale.discountMinor),
+                grand = false, kind = "discount"
+            )
         }
         if (sale.promoCode.isNotBlank() || sale.promoDiscountMinor > 0) {
             val label = if (sale.promoCode.isNotBlank()) {
@@ -362,20 +314,35 @@ object InvoicePrinter {
             } else {
                 tr("خصم الكود")
             }
-            totalRow(sb, label, money(sale.promoDiscountMinor), grand = false)
+            totalRow(
+                sb, label, "- " + money(sale.promoDiscountMinor),
+                grand = false, kind = "discount"
+            )
         }
-        totalRow(sb, tr("الإجمالي"), money(sale.totalMinor), grand = true)
-        totalRow(sb, tr("المدفوع"), money(sale.paidMinor), grand = false)
+        totalRow(sb, tr("المجموع"), money(sale.totalMinor), grand = true)
+        totalRow(
+            sb, tr("المدفوع"), money(sale.paidMinor),
+            grand = false, kind = "paid"
+        )
         if (sale.paymentMethod == "split") {
             if (sale.cashPaidMinor > 0) {
-                totalRow(sb, tr("مدفوع نقداً"), money(sale.cashPaidMinor), grand = false)
+                totalRow(
+                    sb, tr("مدفوع نقداً"), money(sale.cashPaidMinor),
+                    grand = false, kind = "split"
+                )
             }
             if (sale.transferPaidMinor > 0) {
-                totalRow(sb, tr("مدفوع تحويل"), money(sale.transferPaidMinor), grand = false)
+                totalRow(
+                    sb, tr("مدفوع تحويل"), money(sale.transferPaidMinor),
+                    grand = false, kind = "split"
+                )
             }
         }
         if (change > 0 && sale.creditMinor == 0L) {
-            totalRow(sb, tr("الباقي للعميل"), money(change), grand = false)
+            totalRow(
+                sb, tr("الباقي للعميل"), money(change),
+                grand = false, kind = "change"
+            )
         }
         val remainingDue = if (sale.creditMinor > 0) {
             sale.creditMinor
@@ -386,33 +353,254 @@ object InvoicePrinter {
             (sale.paymentMethod == "credit" ||
                 sale.paymentMethod == "split" || sale.creditMinor > 0)
         ) {
-            totalRow(sb, tr("المتبقي ديناً"), money(remainingDue), grand = false)
+            totalRow(
+                sb, tr("المتبقي ديناً"), money(remainingDue),
+                grand = false, kind = "debt"
+            )
         }
-        sb.append("</div>")
+        sb.append("</div></td></tr></table>")
 
-        sb.append("<p class=\"thanks\">").append(escapeHtml(tr("شكراً لزيارتكم"))).append("</p>")
-        sb.append("<p class=\"footer\">CASHIER by MZ</p>")
+        // Push the thanks line and footer band toward the page bottom.
+        sb.append("<div class=\"spacer\"></div>")
+        sb.append("<p class=\"thanks\">")
+            .append(escapeHtml(tr("مع خالص الشكر"))).append("</p>")
+        sb.append("</div>")
+        appendFooterBand(sb, phone)
         sb.append("</div></body></html>")
         return sb.toString()
     }
 
-    private fun metaRow(sb: StringBuilder, label: String, valueHtml: String) {
-        sb.append("<tr><td class=\"label\">").append(escapeHtml(label))
-            .append("</td><td class=\"value\">").append(valueHtml)
-            .append("</td></tr>")
+    /**
+     * Sample-invoice header: a large dark MZ-blue band on the start side
+     * (about 65% of the width) carrying the huge white document title,
+     * with the shop logo and bold dark shop name on the opposite side
+     * and the shop phone spaced out in small type under the band.
+     */
+    private fun appendHeaderBand(
+        sb: StringBuilder,
+        shopName: String,
+        phone: String,
+        logoDataUri: String?,
+        docTitle: String,
+        receipt: Boolean
+    ) {
+        sb.append("<table class=\"header-table\"><tr>")
+        sb.append("<td class=\"doc-band\"><div class=\"doc-title")
+        if (receipt) sb.append(" receipt-title")
+        sb.append("\">").append(escapeHtml(docTitle)).append("</div></td>")
+        sb.append("<td class=\"shop-cell\">")
+        if (logoDataUri != null) {
+            sb.append("<span class=\"logo-chip\">")
+                .append("<img class=\"logo\" src=\"").append(logoDataUri)
+                .append("\" alt=\"\"></span>")
+        }
+        sb.append("<div class=\"shop-name\">").append(escapeHtml(shopName))
+            .append("</div></td></tr></table>")
+        if (phone.isNotBlank()) {
+            sb.append("<div class=\"phone-line\">").append(escapeHtml(tr("هاتف")))
+                .append(": <span class=\"ltr phone-spaced\">")
+                .append(escapeHtml(phone)).append("</span></div>")
+        }
+    }
+
+    /** Dark full-width footer band: shop phone opposite CASHIER by MZ. */
+    private fun appendFooterBand(sb: StringBuilder, phone: String) {
+        sb.append("<div class=\"footer-band\"><table class=\"footer-table\"><tr><td>")
+        if (phone.isNotBlank()) {
+            sb.append("<span class=\"footer-phone\">&#9742; <span class=\"ltr\">")
+                .append(escapeHtml(phone)).append("</span></span>")
+        }
+        sb.append("</td><td class=\"footer-brand\">CASHIER by MZ</td>")
+        sb.append("</tr></table></div>")
     }
 
     private fun totalRow(
         sb: StringBuilder,
         label: String,
         amountHtml: String,
-        grand: Boolean
+        grand: Boolean,
+        kind: String = ""
     ) {
-        sb.append(if (grand) "<div class=\"row grand\">" else "<div class=\"row\">")
+        val rowClass = when {
+            grand -> "row grand"
+            kind.isNotBlank() -> "row $kind"
+            else -> "row"
+        }
+        sb.append("<div class=\"").append(rowClass).append("\">")
         sb.append("<span>").append(escapeHtml(label)).append("</span>")
         sb.append("<span class=\"amount ltr\">").append(amountHtml).append("</span>")
         sb.append("</div>")
     }
+
+    /**
+     * MZ identity for the invoice and the return / Z receipt, laid out
+     * like the owner's sample invoice: deep blue #0B3C8C, logo blue
+     * #0E7FE0, cyan #22C3EE. WebView print-safe CSS only (tables and
+     * basic flex, exact colors, no shadows).
+     */
+    private fun premiumCss(): String = """
+        @page { margin: 0; }
+        * {
+          box-sizing: border-box;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+        html, body { margin: 0; padding: 0; }
+        body {
+          font-family: sans-serif;
+          color: #132A4A;
+          background: #ffffff;
+          font-size: 15px;
+          line-height: 1.45;
+        }
+        .page { display: flex; flex-direction: column; min-height: 99vh; }
+        .header-table { width: 100%; border-collapse: collapse; }
+        .header-table td { vertical-align: middle; padding: 0; }
+        td.doc-band {
+          width: 65%;
+          background: linear-gradient(135deg, #0B3C8C 0%, #0E7FE0 78%, #22C3EE 145%);
+          padding: 30px 34px;
+        }
+        .doc-title {
+          font-size: 56px; font-weight: 800; line-height: 1.15;
+          color: #ffffff; word-break: break-word;
+        }
+        .doc-title.receipt-title { font-size: 36px; }
+        td.shop-cell { padding: 14px 30px; text-align: end; }
+        .logo-chip {
+          display: inline-block; background: #ffffff;
+          border: 1px solid #DCE7F5; border-radius: 12px;
+          padding: 6px 10px; line-height: 0;
+        }
+        .logo { max-height: 64px; max-width: 170px; object-fit: contain; }
+        .shop-name {
+          font-size: 25px; font-weight: 800; line-height: 1.3;
+          color: #0B3C8C; margin-top: 6px; word-break: break-word;
+        }
+        .phone-line {
+          padding: 9px 34px 0 34px; font-size: 13px; color: #5E7191;
+          font-weight: 700;
+        }
+        .phone-spaced { letter-spacing: 3px; }
+        .content {
+          flex: 1 1 auto; display: flex; flex-direction: column;
+          padding: 20px 34px 14px 34px;
+        }
+        .bill-row { width: 100%; border-collapse: collapse; }
+        .bill-row td { vertical-align: top; padding: 0; }
+        td.bill-cell { width: 55%; }
+        td.invoice-cell { text-align: end; }
+        .bill-heading {
+          font-size: 17px; font-weight: 800; color: #0E7FE0;
+        }
+        .customer-name {
+          font-size: 21px; font-weight: 800; color: #132A4A;
+          border-bottom: 2px dashed #9DBBDD;
+          padding-bottom: 5px; margin-top: 4px; width: 88%;
+          word-break: break-word;
+        }
+        .bill-line {
+          font-size: 15px; color: #132A4A; font-weight: 700;
+          border-bottom: 1px dashed #C4D6EE;
+          padding-bottom: 5px; margin-top: 10px; width: 88%;
+          word-break: break-word;
+        }
+        .bill-label { color: #5E7191; }
+        .invoice-number {
+          font-size: 36px; font-weight: 800; color: #0B3C8C; line-height: 1.2;
+        }
+        .invoice-date { font-size: 14px; color: #5E7191; margin-top: 5px; }
+        table.items {
+          width: 100%; border-collapse: collapse;
+          font-size: 15px; margin-top: 24px;
+        }
+        table.items th {
+          background: linear-gradient(135deg, #0B3C8C, #0E7FE0);
+          color: #ffffff; font-weight: 800; font-size: 15px;
+          padding: 12px; text-align: start;
+        }
+        table.items th.no, table.items td.no { text-align: center; }
+        table.items th.qty, table.items td.qty { text-align: center; }
+        table.items th.num, table.items td.num { text-align: end; }
+        table.items th + th { border-inline-start: 1px solid #2E6DB8; }
+        table.items td {
+          padding: 11px 12px; background: #ffffff;
+          border-bottom: 1px solid #DCE7F5; vertical-align: top;
+        }
+        table.items td + td { border-inline-start: 1px solid #E6EEF8; }
+        table.items tr:last-child td { border-bottom: 2px solid #0E7FE0; }
+        td.no { color: #5E7191; font-weight: 800; }
+        .product-name { font-weight: 800; color: #132A4A; word-break: break-word; }
+        .sub-line {
+          font-size: 12.5px; color: #5E7191; margin-top: 3px;
+          line-height: 1.4; word-break: break-word;
+        }
+        td.qty { font-weight: 800; color: #0B3C8C; }
+        .unit-price { color: #42597A; }
+        .line-total { font-weight: 800; color: #0B3C8C; }
+        .under-row { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        .under-row td { vertical-align: top; padding: 0; }
+        td.terms-cell { width: 52%; padding-inline-end: 30px; }
+        td.totals-cell { width: 48%; }
+        .terms-heading {
+          font-size: 16px; font-weight: 800; color: #0B3C8C;
+        }
+        .terms-text {
+          font-size: 13.5px; line-height: 1.9; color: #40536E;
+          margin-top: 6px;
+        }
+        .totals .row {
+          display: flex; justify-content: space-between; align-items: center;
+          padding: 8px 2px; font-size: 15px;
+          border-bottom: 1px solid #DCE7F5;
+        }
+        .totals .row .amount {
+          font-weight: 800; color: #132A4A;
+          white-space: nowrap; padding-inline-start: 14px;
+        }
+        .totals .row.discount .amount { color: #B42318; }
+        .totals .row.grand {
+          font-size: 23px; font-weight: 800; color: #0B3C8C;
+          padding: 12px 2px; border-bottom: 2px solid #0E7FE0;
+        }
+        .totals .row.grand .amount { color: #0B3C8C; font-size: 24px; }
+        .totals .row.split { color: #5E7191; padding-inline-start: 26px; }
+        .totals .row.change .amount { color: #12733F; }
+        .totals .row.debt .amount { color: #9A5B00; }
+        table.rows-card { width: 100%; border-collapse: collapse; }
+        table.rows-card td {
+          padding: 10px 14px; border-bottom: 1px solid #DCE7F5;
+          font-size: 15px; background: #ffffff; vertical-align: top;
+          word-break: break-word;
+        }
+        table.rows-card td + td { border-inline-start: 1px solid #E6EEF8; }
+        table.rows-card td.v {
+          text-align: end; font-weight: 800; color: #0B3C8C;
+          padding-inline-start: 18px;
+        }
+        table.rows-card tr.head td {
+          background: linear-gradient(135deg, #0B3C8C, #0E7FE0);
+          color: #ffffff; font-weight: 800; font-size: 15px;
+          padding-top: 11px; padding-bottom: 11px;
+        }
+        .spacer { flex: 1 1 auto; min-height: 22px; }
+        .thanks {
+          text-align: center; font-size: 31px; font-weight: 800;
+          color: #0B3C8C; margin: 26px 0 16px 0;
+        }
+        .footer-band {
+          background: linear-gradient(135deg, #0B3C8C 0%, #0E7FE0 82%, #22C3EE 150%);
+          color: #ffffff; padding: 15px 34px;
+        }
+        .footer-table { width: 100%; border-collapse: collapse; }
+        .footer-table td { padding: 0; vertical-align: middle; }
+        .footer-phone { font-size: 15px; font-weight: 700; letter-spacing: 1px; }
+        .footer-brand {
+          text-align: end; font-size: 12px; font-weight: 800;
+          letter-spacing: 2px; white-space: nowrap;
+        }
+        .ltr { direction: ltr; unicode-bidi: embed; display: inline-block; }
+    """.trimIndent()
 
     /**
      * Embeds the shop logo as a base64 data URI. Small files are embedded

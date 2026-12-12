@@ -128,6 +128,7 @@ import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
+import com.moaz.cashier.ui.components.InvoiceCard
 import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.MoneyText
 import com.moaz.cashier.ui.components.PrimaryButton
@@ -1218,35 +1219,61 @@ fun CashierScreen(
                 )
             },
             text = {
+                // Copy/share always carry the plain-text invoice from
+                // InvoiceFormatter (via buildInvoiceText); fall back to
+                // formatting the snapshot if that text came back empty.
+                val shareText = text.ifBlank {
+                    invoicePrintSale?.let { sale ->
+                        InvoiceFormatter.format(
+                            shopName = shopName,
+                            currency = baseCurrency,
+                            phone = shopPhone,
+                            sale = sale,
+                            items = invoicePrintItems,
+                            customerName = invoiceCustomerName
+                        )
+                    } ?: text
+                }
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (com.moaz.cashier.ui.components
-                            .rememberHasShopLogo(shopLogoPath)
-                    ) {
-                        com.moaz.cashier.ui.components.ShopLogoImage(
-                            logoPath = shopLogoPath,
+                    // Designed invoice card (v1.10.2), scrollable and
+                    // height-capped so a long invoice never pushes the
+                    // actions off screen. The Sale snapshot does not
+                    // survive rotation, so after one the raw text is
+                    // shown instead of an empty card.
+                    val cardSale = invoicePrintSale
+                    if (cardSale != null) {
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .height(64.dp)
-                                .widthIn(max = 200.dp)
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(MzRadius.md),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        // Scrollable and height-capped: a long invoice
-                        // must not push the actions off screen. No
-                        // monospace: it breaks Arabic shaping.
-                        Text(
-                            text,
-                            modifier = Modifier
-                                .heightIn(max = 300.dp)
+                                .fillMaxWidth()
+                                .heightIn(max = 380.dp)
                                 .verticalScroll(rememberScrollState())
-                                .padding(14.dp),
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        ) {
+                            InvoiceCard(
+                                shopName = shopName,
+                                phone = shopPhone,
+                                logoPath = shopLogoPath,
+                                currency = baseCurrency,
+                                sale = cardSale,
+                                items = invoicePrintItems,
+                                customerName = invoiceCustomerName
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(MzRadius.md),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            // No monospace: it breaks Arabic shaping.
+                            Text(
+                                text,
+                                modifier = Modifier
+                                    .heightIn(max = 300.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(14.dp),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                     PrimaryButton(
@@ -1299,7 +1326,7 @@ fun CashierScreen(
                                     Context.CLIPBOARD_SERVICE
                                 ) as ClipboardManager
                                 clipboard.setPrimaryClip(
-                                    ClipData.newPlainText(tr("فاتورة"), text)
+                                    ClipData.newPlainText(tr("فاتورة"), shareText)
                                 )
                                 viewModel.showMessage(tr("تم نسخ الفاتورة"))
                             },
@@ -1311,7 +1338,7 @@ fun CashierScreen(
                             onClick = {
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, text)
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
                                 }
                                 context.startActivity(
                                     Intent.createChooser(
