@@ -1,5 +1,6 @@
 package com.moaz.cashier.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.moaz.cashier.R
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backspace
@@ -61,13 +68,22 @@ fun LoginScreen(viewModel: CashierViewModel) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(32.dp))
-        // MZ brand mark (text logo; replace with the MZ image asset later).
-        Text(
-            text = "MZ",
-            fontSize = 44.sp,
-            fontWeight = FontWeight.Black,
-            color = MzColors.Accent
-        )
+        // Official Cashier logo, exactly as sent by the owner (black card
+        // behind it so the logo's black background blends in both themes).
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.Black)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.file_000000007d488211985af202f3499654),
+                contentDescription = "شعار Cashier",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.width(260.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = shopName,
             style = MaterialTheme.typography.titleLarge
