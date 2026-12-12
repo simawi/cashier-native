@@ -97,7 +97,7 @@ fun InvoiceCard(
         )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            InvoiceHeader(shopName = shopName, logoPath = logoPath)
+            InvoiceHeader(shopName = shopName, phone = phone, logoPath = logoPath)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -157,7 +157,7 @@ fun InvoiceCard(
  * along the bottom edge. Mirrors automatically in RTL/LTR.
  */
 @Composable
-private fun InvoiceHeader(shopName: String, logoPath: String?) {
+private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -206,15 +206,27 @@ private fun InvoiceHeader(shopName: String, logoPath: String?) {
                     }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = shopName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = shopName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (phone.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "\u2066" + phone + "\u2069",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(horizontalAlignment = Alignment.End) {
@@ -552,13 +564,17 @@ private fun InvoiceTotals(sale: Sale, currency: CurrencyInfo) {
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.weight(1f)
+                maxLines = 1,
+                softWrap = false
             )
+            Spacer(modifier = Modifier.width(12.dp))
             MoneyText(
                 minor = sale.totalMinor,
                 currency = currency,
-                style = MoneyLargeStyle,
-                color = Color.White
+                style = MoneyLargeStyle.copy(fontSize = 26.sp, lineHeight = 32.sp),
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End
             )
         }
     }

@@ -111,6 +111,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.moaz.cashier.data.CartLine
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.HeldCart
@@ -1208,31 +1210,55 @@ fun CashierScreen(
     }
 
     invoiceText?.let { text ->
-        AlertDialog(
-            shape = RoundedCornerShape(MzRadius.xl),
-            onDismissRequest = {
-                invoiceText = null
-                invoiceSaleId = null
-                invoicePrintSale = null
-                invoicePrintItems = emptyList()
-                invoiceCustomerName = null
-            },
-            icon = {
-                IconBadge(
-                    icon = Icons.Filled.CheckCircle,
-                    color = MzColors.Success,
-                    size = 64.dp,
-                    iconSize = 36.dp
-                )
-            },
-            title = {
-                Text(
-                    tr("تم البيع بنجاح"),
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center
-                )
-            },
-            text = {
+        val dismissInvoice = {
+            invoiceText = null
+            invoiceSaleId = null
+            invoicePrintSale = null
+            invoicePrintItems = emptyList()
+            invoiceCustomerName = null
+        }
+        // Custom dialog (v1.10.6): AlertDialog squeezed its text slot,
+        // clipping the invoice card top and the PDF/share/copy row.
+        // Here the card scrolls in the flexible middle and every
+        // action stays fully visible at any height/font scale.
+        Dialog(
+            onDismissRequest = dismissInvoice,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(MzRadius.xl),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .widthIn(max = 560.dp)
+                    .heightIn(max = 820.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        IconBadge(
+                            icon = Icons.Filled.CheckCircle,
+                            color = MzColors.Success,
+                            size = 56.dp,
+                            iconSize = 32.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        tr("تم البيع بنجاح"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
                 // Copy/share always carry the plain-text invoice from
                 // InvoiceFormatter (via buildInvoiceText); fall back to
                 // formatting the snapshot if that text came back empty.
@@ -1248,20 +1274,21 @@ fun CashierScreen(
                         )
                     } ?: text
                 }
-                Column(modifier = Modifier.fillMaxWidth()) {
+
                     // Designed invoice card (v1.10.2), scrollable and
                     // height-capped so a long invoice never pushes the
                     // actions off screen. The Sale snapshot does not
                     // survive rotation, so after one the raw text is
                     // shown instead of an empty card.
                     val cardSale = invoicePrintSale
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
                     if (cardSale != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 380.dp)
-                                .verticalScroll(rememberScrollState())
-                        ) {
                             InvoiceCard(
                                 shopName = shopName,
                                 phone = shopPhone,
@@ -1271,7 +1298,6 @@ fun CashierScreen(
                                 items = invoicePrintItems,
                                 customerName = invoiceCustomerName
                             )
-                        }
                     } else {
                         Surface(
                             shape = RoundedCornerShape(MzRadius.md),
@@ -1281,13 +1307,11 @@ fun CashierScreen(
                             // No monospace: it breaks Arabic shaping.
                             Text(
                                 text,
-                                modifier = Modifier
-                                    .heightIn(max = 300.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(14.dp),
+                                modifier = Modifier.padding(14.dp),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
+                    }
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                     PrimaryButton(
@@ -1380,22 +1404,16 @@ fun CashierScreen(
                             icon = Icons.Filled.ContentCopy
                         )
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PrimaryButton(
+                        text = tr("بيع جديد"),
+                        onClick = dismissInvoice,
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Filled.Add
+                    )
                 }
-            },
-            confirmButton = {
-                PrimaryButton(
-                    text = tr("بيع جديد"),
-                    onClick = {
-                        invoiceText = null
-                        invoiceSaleId = null
-                        invoicePrintSale = null
-                        invoicePrintItems = emptyList()
-                        invoiceCustomerName = null
-                    },
-                    icon = Icons.Filled.Add
-                )
             }
-        )
+        }
     }
 }
 

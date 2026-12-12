@@ -144,7 +144,8 @@ fun MoneyText(
     modifier: Modifier = Modifier,
     style: TextStyle = MoneyStyle,
     color: Color = Color.Unspecified,
-    maxLines: Int = 1
+    maxLines: Int = 1,
+    textAlign: TextAlign = TextAlign.Unspecified
 ) {
     val text = MoneyMath.format(minor, currency)
     // Long amounts shrink a step instead of ellipsizing digits away:
@@ -177,7 +178,8 @@ fun MoneyText(
         style = adjustedStyle,
         color = readableSemanticColor(color),
         maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis
+        overflow = TextOverflow.Ellipsis,
+        textAlign = textAlign
     )
 }
 

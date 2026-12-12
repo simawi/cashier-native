@@ -659,10 +659,10 @@ object InvoicePrinter {
     }
 
     /**
-     * Sample-invoice header: a large dark MZ-blue band on the start side
-     * (about 65% of the width) carrying the huge white document title,
-     * with the shop logo and bold dark shop name on the opposite side
-     * and the shop phone spaced out in small type under the band.
+     * Full-width header band (v1.10.6, owner note): the blue band
+     * closes across the entire invoice width, with the huge white
+     * document title on the start side and the shop logo, name and
+     * phone integrated inside the band on the opposite side.
      */
     private fun appendHeaderBand(
         sb: StringBuilder,
@@ -672,23 +672,26 @@ object InvoicePrinter {
         docTitle: String,
         receipt: Boolean
     ) {
-        sb.append("<table class=\"header-table\"><tr>")
-        sb.append("<td class=\"doc-band\"><div class=\"doc-title")
+        sb.append("<div class=\"header-band\">")
+        sb.append("<div class=\"doc-title")
         if (receipt) sb.append(" receipt-title")
-        sb.append("\">").append(escapeHtml(docTitle)).append("</div></td>")
-        sb.append("<td class=\"shop-cell\">")
+        sb.append("\">").append(escapeHtml(docTitle)).append("</div>")
+        sb.append("<div class=\"shop-identity\">")
         if (logoDataUri != null) {
             sb.append("<span class=\"logo-chip\">")
                 .append("<img class=\"logo\" src=\"").append(logoDataUri)
                 .append("\" alt=\"\"></span>")
         }
+        sb.append("<div class=\"shop-text\">")
         sb.append("<div class=\"shop-name\">").append(escapeHtml(shopName))
-            .append("</div></td></tr></table>")
+            .append("</div>")
         if (phone.isNotBlank()) {
-            sb.append("<div class=\"phone-line\">").append(escapeHtml(tr("هاتف")))
+            sb.append("<div class=\"shop-phone\">")
+                .append(escapeHtml(tr("هاتف")))
                 .append(": <span class=\"ltr phone-spaced\">")
                 .append(escapeHtml(phone)).append("</span></div>")
         }
+        sb.append("</div></div></div>")
     }
 
     /** Dark full-width footer band: shop phone opposite CASHIER by MZ. */
@@ -742,34 +745,37 @@ object InvoicePrinter {
           line-height: 1.45;
         }
         .page { display: flex; flex-direction: column; min-height: 99vh; }
-        .header-table { width: 100%; border-collapse: collapse; }
-        .header-table td { vertical-align: middle; padding: 0; }
-        td.doc-band {
-          width: 65%;
+        .header-band {
+          width: 100%;
           background: linear-gradient(135deg, #0B3C8C 0%, #0E7FE0 78%, #22C3EE 145%);
-          padding: 30px 34px;
+          display: flex; justify-content: space-between; align-items: center;
+          padding: 26px 34px; gap: 24px;
         }
         .doc-title {
-          font-size: 56px; font-weight: 800; line-height: 1.15;
-          color: #ffffff; word-break: break-word;
+          font-size: 58px; font-weight: 800; line-height: 1.15;
+          color: #ffffff; word-break: break-word; flex: 0 1 auto;
         }
         .doc-title.receipt-title { font-size: 36px; }
-        td.shop-cell { padding: 14px 30px; text-align: end; }
+        .shop-identity {
+          display: flex; align-items: center; gap: 14px;
+          flex: 0 1 auto; min-width: 0;
+        }
         .logo-chip {
           display: inline-block; background: #ffffff;
-          border: 1px solid #DCE7F5; border-radius: 12px;
-          padding: 6px 10px; line-height: 0;
+          border-radius: 12px; padding: 6px 10px; line-height: 0;
+          flex: 0 0 auto;
         }
-        .logo { max-height: 64px; max-width: 170px; object-fit: contain; }
+        .logo { max-height: 64px; max-width: 150px; object-fit: contain; }
+        .shop-text { min-width: 0; }
         .shop-name {
           font-size: 25px; font-weight: 800; line-height: 1.3;
-          color: #0B3C8C; margin-top: 6px; word-break: break-word;
+          color: #ffffff; word-break: break-word;
         }
-        .phone-line {
-          padding: 9px 34px 0 34px; font-size: 13px; color: #5E7191;
-          font-weight: 700;
+        .shop-phone {
+          font-size: 14px; color: rgba(255,255,255,0.9);
+          font-weight: 700; margin-top: 4px;
         }
-        .phone-spaced { letter-spacing: 3px; }
+        .phone-spaced { letter-spacing: 2px; }
         .content {
           flex: 1 1 auto; display: flex; flex-direction: column;
           padding: 20px 34px 14px 34px;
@@ -816,6 +822,7 @@ object InvoicePrinter {
           border-bottom: 1px solid #DCE7F5; vertical-align: top;
         }
         table.items td + td { border-inline-start: 1px solid #E6EEF8; }
+        table.items tr:nth-child(even) td { background: #F4F8FE; }
         table.items tr:last-child td { border-bottom: 2px solid #0E7FE0; }
         td.no { color: #5E7191; font-weight: 800; }
         .product-name { font-weight: 800; color: #132A4A; word-break: break-word; }
@@ -848,10 +855,12 @@ object InvoicePrinter {
         }
         .totals .row.discount .amount { color: #B42318; }
         .totals .row.grand {
-          font-size: 23px; font-weight: 800; color: #0B3C8C;
-          padding: 12px 2px; border-bottom: 2px solid #0E7FE0;
+          font-size: 23px; font-weight: 800; color: #ffffff;
+          background: linear-gradient(135deg, #0B3C8C, #0E7FE0);
+          padding: 13px 14px; border-bottom: none; border-radius: 10px;
+          margin: 6px 0;
         }
-        .totals .row.grand .amount { color: #0B3C8C; font-size: 24px; }
+        .totals .row.grand .amount { color: #ffffff; font-size: 24px; }
         .totals .row.split { color: #5E7191; padding-inline-start: 26px; }
         .totals .row.change .amount { color: #12733F; }
         .totals .row.debt .amount { color: #9A5B00; }
