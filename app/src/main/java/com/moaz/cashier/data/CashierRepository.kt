@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.map
  *
  * Offline-first: every mutation also records a sync_queue outbox entry in
  * the same transaction. Nothing here touches the network, so sales are
- * never blocked by connectivity. Users (PIN hashes) are never synced.
+ * never blocked by connectivity. User account mappings are never synced.
  */
 class CashierRepository(private val db: AppDatabase) {
 
@@ -272,14 +272,18 @@ class CashierRepository(private val db: AppDatabase) {
         }
     }
 
-    // ---- Users (never synced: PIN hashes stay on the device) ----
+    // ---- Users (never synced: account mappings stay on the device) ----
     val users: Flow<List<User>> = db.userDao().getAll()
 
-    suspend fun userCount(): Int = db.userDao().count()
+    suspend fun userByUid(uid: String): User? = db.userDao().getByUid(uid)
 
-    suspend fun createUser(user: User): Long = db.userDao().insert(user)
+    suspend fun managerCount(): Int = db.userDao().countByRole(Roles.MANAGER)
+
+    suspend fun createUser(user: User) = db.userDao().insert(user)
 
     suspend fun updateUser(user: User) = db.userDao().update(user)
+
+    suspend fun deleteUser(user: User) = db.userDao().delete(user)
 
     // ---- Settings ----
     fun settingsFlow(): Flow<Map<String, String>> =
@@ -312,7 +316,7 @@ class CashierRepository(private val db: AppDatabase) {
             sql.execSQL("DELETE FROM customers")
             sql.execSQL("DELETE FROM products")
             sql.execSQL("DELETE FROM sync_queue")
-            // Settings, currencies and users (manager login) are kept.
+            // Settings, currencies and user account mappings are kept.
         }
     }
 

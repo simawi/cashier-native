@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Visibility
@@ -73,10 +75,11 @@ import com.moaz.cashier.ui.theme.MzColors
 import kotlinx.coroutines.delay
 
 /**
- * Owner-account gate (spec 4.1.1): real registration/login with email +
- * password via Firebase Auth, with a verification link sent to the email.
- * Shown before the manager/employee PIN flow; once the owner is signed in
- * and verified, the session persists and the app opens offline.
+ * Account gate (spec 4.1.1, v1.4.0): real registration/login with email +
+ * password via Firebase Auth for the manager AND employees, with a
+ * verification link sent to the email. Once signed in and verified, the
+ * session persists and the app opens offline; the role comes from the
+ * local mapping keyed by Firebase UID. No PIN.
  */
 
 private enum class AuthMode { LOGIN, REGISTER, FORGOT }
@@ -104,7 +107,7 @@ fun AuthScreen(viewModel: CashierViewModel) {
     }
 }
 
-/** Shown while the signed-in owner's email is not confirmed yet. */
+/** Shown while the signed-in user's email is not confirmed yet. */
 @Composable
 fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
     var checking by remember { mutableStateOf(false) }
@@ -175,7 +178,7 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                         viewModel.firebaseCheckVerified { verified, message ->
                             checking = false
                             when {
-                                verified -> Unit // gate flips to the PIN flow
+                                verified -> Unit // gate resolves the local role mapping
                                 message != null -> error = message
                                 else -> error =
                                     "لسه ما تأكد الإيميل — افتح رابط التأكيد " +
@@ -246,7 +249,7 @@ private fun LoginForm(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuthFormHeader(
-                title = "تسجيل دخول صاحب المحل",
+                title = "تسجيل الدخول",
                 subtitle = "ادخل بإيميلك وكلمة السر للمتابعة"
             )
             EmailField(
@@ -274,7 +277,7 @@ private fun LoginForm(
                     viewModel.firebaseLogin(email, password) { message ->
                         loading = false
                         if (message != null) error = message
-                        // On success the gate moves to verify or PIN flow.
+                        // On success the gate moves to verify / role resolution.
                     }
                 },
                 loading = loading,
@@ -314,8 +317,8 @@ private fun RegisterForm(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuthFormHeader(
-                title = "إنشاء حساب صاحب المحل",
-                subtitle = "حيوصلك رابط تأكيد على إيميلك لإكمال التسجيل"
+                title = "إنشاء حساب المدير",
+                subtitle = "أول حساب على الجهاز يصبح المدير — حيوصلك رابط تأكيد على إيميلك"
             )
             EmailField(
                 value = email,
@@ -436,7 +439,7 @@ private fun ForgotPasswordForm(
     }
 }
 
-/** Shared gradient + logo header, matching the PIN login screen. */
+/** Shared gradient + logo header for the account screens. */
 @Composable
 private fun AuthScaffold(
     viewModel: CashierViewModel,
@@ -498,7 +501,7 @@ private fun AuthScaffold(
                 )
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
-                    text = "CASHIER by MZ  •  حساب صاحب المحل",
+                    text = "CASHIER by MZ",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -615,6 +618,125 @@ private fun validateEmail(email: String): String? {
         !Patterns.EMAIL_ADDRESS.matcher(trimmed).matches() ->
             "صيغة الإيميل غير صحيحة"
         else -> null
+    }
+}
+
+/**
+ * First run: a verified account signed in but no manager exists on this
+ * device yet — ask for the manager's name and create the mapping.
+ */
+@Composable
+fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
+    var name by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AuthScaffold(viewModel = viewModel) {
+        AppCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AuthFormHeader(
+                    title = "إعداد حساب المدير",
+                    subtitle = "إيميلك تأكد بنجاح. اكتب اسمك عشان نكمل إعداد " +
+                        "حساب المدير على هذا الجهاز."
+                )
+                Text(
+                    email,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MzColors.Primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                AppTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = "اسم المدير",
+                    leadingIcon = Icons.Filled.Person,
+                    enabled = !loading,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                error?.let { AuthErrorBanner(it) }
+                PrimaryButton(
+                    text = "إنشاء حساب المدير والدخول",
+                    onClick = {
+                        if (loading) return@PrimaryButton
+                        if (name.isBlank()) {
+                            error = "اكتب اسم المدير"
+                            return@PrimaryButton
+                        }
+                        loading = true
+                        error = null
+                        viewModel.createFirstManager(name) { message ->
+                            loading = false
+                            if (message != null) error = message
+                            // On success the gate moves into the app.
+                        }
+                    },
+                    loading = loading,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.AdminPanelSettings
+                )
+                TextButton(
+                    onClick = { viewModel.firebaseSignOut() },
+                    enabled = !loading
+                ) {
+                    Icon(
+                        Icons.Filled.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("تسجيل الخروج واستخدام حساب آخر")
+                }
+            }
+        }
+    }
+}
+
+/** Verified account that may not enter: disabled or not linked to the shop. */
+@Composable
+fun BlockedAccountScreen(viewModel: CashierViewModel, message: String) {
+    AuthScaffold(viewModel = viewModel) {
+        AppCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(20.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                IconBadge(
+                    icon = Icons.Filled.Lock,
+                    color = MzColors.Danger,
+                    size = 64.dp,
+                    iconSize = 32.dp
+                )
+                Text(
+                    message,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+                viewModel.firebaseEmail?.let { email ->
+                    Text(
+                        email,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                PrimaryButton(
+                    text = "تسجيل الخروج",
+                    onClick = { viewModel.firebaseSignOut() },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.Logout
+                )
+            }
+        }
     }
 }
 

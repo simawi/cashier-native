@@ -130,17 +130,19 @@ object Roles {
 }
 
 /**
- * A login user. The PIN is stored only as a salted SHA-256 hash
- * (see com.moaz.cashier.auth.PinHasher) — never in plaintext.
+ * Local account mapping for a real Firebase Auth account (v1.4.0): the
+ * manager and every employee sign in with email + password, and this row
+ * links their Firebase UID to a name and role on THIS device. Passwords
+ * live only in Firebase — nothing secret is stored here.
  */
 @Entity(tableName = "users")
 data class User(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Firebase Auth UID. */
+    @PrimaryKey val uid: String,
     val name: String,
+    val email: String,
     /** Roles.MANAGER | Roles.EMPLOYEE */
     val role: String = Roles.EMPLOYEE,
-    val pinHash: String,
-    val pinSalt: String,
     val active: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
 ) {

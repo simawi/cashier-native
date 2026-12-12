@@ -1,5 +1,7 @@
 package com.moaz.cashier.ui.screens
 
+import android.util.Patterns
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,11 +30,14 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,8 +58,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.moaz.cashier.auth.PinHasher
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.data.User
 import com.moaz.cashier.money.MoneyMath
@@ -106,7 +111,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
     var showAddEmployee by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
-    var resetPinFor by remember { mutableStateOf<User?>(null) }
+    var removeEmployeeFor by remember { mutableStateOf<User?>(null) }
     var showClearStep1 by remember { mutableStateOf(false) }
     var showClearStep2 by remember { mutableStateOf(false) }
     var pendingBaseCode by remember { mutableStateOf<String?>(null) }
@@ -129,11 +134,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             )
         }
 
-        // ---- Owner account (Firebase) ----
+        // ---- Signed-in account (Firebase) ----
         item {
             SettingsSection(
-                title = "حساب صاحب المحل",
-                subtitle = "حسابك بالإيميل — الدخول اليومي للموظفين بالرقم السري",
+                title = "حسابي",
+                subtitle = "حسابك الحقيقي بالإيميل وكلمة السر",
                 icon = Icons.Filled.Email,
                 color = MzColors.Primary
             ) {
@@ -141,19 +146,35 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    InitialAvatar(viewModel.firebaseEmail ?: "؟", size = 46.dp)
+                    InitialAvatar(currentUser?.name ?: "؟", size = 46.dp)
                     Spacer(modifier = Modifier.size(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            viewModel.firebaseEmail ?: "غير مسجل الدخول",
+                            currentUser?.name ?: "",
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        StatusPill(
-                            text = "إيميل مؤكد",
-                            color = MzColors.Success,
-                            icon = Icons.Filled.Email
+                        Text(
+                            viewModel.firebaseEmail ?: currentUser?.email ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusPill(
+                                text = if (currentUser?.isManager == true) {
+                                    "مدير"
+                                } else {
+                                    "موظف"
+                                },
+                                color = MzColors.Primary,
+                                icon = Icons.Filled.AdminPanelSettings
+                            )
+                            StatusPill(
+                                text = "إيميل مؤكد",
+                                color = MzColors.Success,
+                                icon = Icons.Filled.Email
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -289,9 +310,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
         }
 
-        // ---- Users & permissions ----
+        // ---- Employees & permissions ----
         item {
-            SettingsSection(title = "المستخدمون والصلاحيات", subtitle = "حسابات المدير والموظفين وأرقامهم السرية", icon = Icons.Filled.People, color = Color(0xFF2563EB)) {
+            SettingsSection(title = "الموظفون", subtitle = "حسابات حقيقية بالإيميل ينشئها المدير من داخل التطبيق", icon = Icons.Filled.People, color = Color(0xFF2563EB)) {
                 users.forEach { user ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -301,10 +322,15 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         Spacer(modifier = Modifier.size(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.name, fontWeight = FontWeight.Bold)
+                            Text(
+                                user.email,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             StatusPill(
                                 text = (if (user.role == Roles.MANAGER) "مدير" else "موظف") +
-                                    if (user.active) " • مفعّل" else " • معطّل",
+                                    if (user.active) " • مفعّل" else " • موقوف",
                                 color = if (!user.active) {
                                     MzColors.Danger
                                 } else if (user.role == Roles.MANAGER) {
@@ -319,16 +345,20 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 }
                             )
                         }
-                        TextButton(onClick = { resetPinFor = user }) {
-                            Text("تغيير PIN")
-                        }
-                        if (user.id != currentUser?.id) {
+                        if (user.role == Roles.EMPLOYEE &&
+                            user.uid != currentUser?.uid
+                        ) {
                             TextButton(
                                 onClick = {
                                     viewModel.setUserActive(user, !user.active)
                                 }
                             ) {
-                                Text(if (user.active) "تعطيل" else "تفعيل")
+                                Text(if (user.active) "إيقاف" else "تفعيل")
+                            }
+                            TextButton(
+                                onClick = { removeEmployeeFor = user }
+                            ) {
+                                Text("إزالة", color = MzColors.Danger)
                             }
                         }
                     }
@@ -340,11 +370,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 ) {
                     Icon(Icons.Filled.PersonAdd, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("إضافة موظف")
+                    Text("إنشاء حساب موظف")
                 }
                 Text(
                     "الموظف يقدر يبيع ويشوف المنتجات والعملاء ويسجّل دفعات، " +
-                        "وما يقدر يفتح التقارير والمصروفات والإعدادات ولا يعدّل الأسعار.",
+                        "وما يقدر يفتح التقارير والمصروفات والإعدادات ولا يعدّل الأسعار. " +
+                        "نسيان كلمة السر يُستعاد برابط يصل إيميله.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -492,16 +523,16 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
     }
 
-    // ---- Full sign-out confirm (Firebase + PIN) ----
+    // ---- Sign-out confirm ----
     if (showSignOutConfirm) {
         AlertDialog(
             onDismissRequest = { showSignOutConfirm = false },
             title = { Text("تسجيل الخروج من الحساب") },
             text = {
                 Text(
-                    "سيتم تسجيل خروجك من حساب صاحب المحل (${viewModel.firebaseEmail ?: ""}) " +
-                        "ومن جلسة الرقم السري الحالية. للدخول مجدداً ستحتاج الإيميل " +
-                        "وكلمة السر واتصالاً بالإنترنت. بيانات المحل لن تُمسح. متأكد؟"
+                    "سيتم تسجيل خروجك من حسابك (${viewModel.firebaseEmail ?: ""}). " +
+                        "للدخول مجدداً ستحتاج الإيميل وكلمة السر واتصالاً " +
+                        "بالإنترنت. بيانات المحل لن تُمسح. متأكد؟"
                 )
             },
             confirmButton = {
@@ -518,14 +549,17 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         )
     }
 
-    // ---- Add employee dialog ----
+    // ---- Create employee account dialog ----
     if (showAddEmployee) {
         var empName by remember { mutableStateOf("") }
-        var empPin by remember { mutableStateOf("") }
+        var empEmail by remember { mutableStateOf("") }
+        var empPassword by remember { mutableStateOf("") }
+        var passwordVisible by remember { mutableStateOf(false) }
+        var creating by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { showAddEmployee = false },
-            title = { Text("إضافة موظف") },
+            onDismissRequest = { if (!creating) showAddEmployee = false },
+            title = { Text("إنشاء حساب موظف") },
             text = {
                 Column {
                     OutlinedTextField(
@@ -533,19 +567,67 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         onValueChange = { empName = it },
                         label = { Text("اسم الموظف") },
                         singleLine = true,
+                        enabled = !creating,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = empPin,
-                        onValueChange = { if (it.length <= 8) empPin = it },
-                        label = { Text("الرقم السري (4-8 أرقام)") },
+                        value = empEmail,
+                        onValueChange = { empEmail = it },
+                        label = { Text("إيميل الموظف") },
+                        placeholder = { Text("name@example.com") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        enabled = !creating,
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.NumberPassword
+                            keyboardType = KeyboardType.Email,
+                            autoCorrect = false
                         ),
                         modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = empPassword,
+                        onValueChange = { empPassword = it },
+                        label = { Text("كلمة سر مؤقتة (6 أحرف أو أكثر)") },
+                        singleLine = true,
+                        enabled = !creating,
+                        visualTransformation = if (passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrect = false
+                        ),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { passwordVisible = !passwordVisible }
+                            ) {
+                                Icon(
+                                    imageVector = if (passwordVisible) {
+                                        Icons.Filled.VisibilityOff
+                                    } else {
+                                        Icons.Filled.Visibility
+                                    },
+                                    contentDescription = if (passwordVisible) {
+                                        "إخفاء كلمة السر"
+                                    } else {
+                                        "إظهار كلمة السر"
+                                    }
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "حيصل الموظف رابط تأكيد على إيميله؛ لازم يدوسه أولاً، " +
+                            "وبعدها يسجّل الدخول بكلمة السر المؤقتة دي، " +
+                            "ويقدر يغيّرها في أي وقت من «نسيت كلمة السر». " +
+                            "إنشاء الحساب يحتاج إنترنت.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     error?.let {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -554,62 +636,65 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    when {
-                        empName.isBlank() -> error = "اكتب اسم الموظف"
-                        !PinHasher.isValidPin(empPin) ->
-                            error = "الرقم السري يجب أن يكون 4-8 أرقام"
-                        else -> {
-                            viewModel.addEmployee(empName, empPin)
-                            showAddEmployee = false
+                Button(
+                    onClick = {
+                        when {
+                            empName.isBlank() -> error = "اكتب اسم الموظف"
+                            !Patterns.EMAIL_ADDRESS.matcher(empEmail.trim())
+                                .matches() ->
+                                error = "صيغة الإيميل غير صحيحة"
+                            empPassword.length < 6 ->
+                                error = "كلمة السر المؤقتة يجب أن تكون 6 أحرف أو أكثر"
+                            else -> {
+                                creating = true
+                                error = null
+                                viewModel.createEmployee(
+                                    empName, empEmail, empPassword
+                                ) { message ->
+                                    creating = false
+                                    if (message == null) {
+                                        showAddEmployee = false
+                                    } else {
+                                        error = message
+                                    }
+                                }
+                            }
                         }
-                    }
-                }) { Text("إضافة") }
+                    },
+                    enabled = !creating
+                ) { Text(if (creating) "جارٍ الإنشاء…" else "إنشاء الحساب") }
             },
             dismissButton = {
-                TextButton(onClick = { showAddEmployee = false }) { Text("إلغاء") }
+                TextButton(
+                    onClick = { showAddEmployee = false },
+                    enabled = !creating
+                ) { Text("إلغاء") }
             }
         )
     }
 
-    // ---- Reset PIN dialog ----
-    resetPinFor?.let { user ->
-        var newPin by remember { mutableStateOf("") }
-        var error by remember { mutableStateOf<String?>(null) }
+    // ---- Remove employee confirm ----
+    removeEmployeeFor?.let { user ->
         AlertDialog(
-            onDismissRequest = { resetPinFor = null },
-            title = { Text("تغيير الرقم السري — ${user.name}") },
+            onDismissRequest = { removeEmployeeFor = null },
+            title = { Text("إزالة الموظف — ${user.name}") },
             text = {
-                Column {
-                    OutlinedTextField(
-                        value = newPin,
-                        onValueChange = { if (it.length <= 8) newPin = it },
-                        label = { Text("الرقم السري الجديد (4-8 أرقام)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.NumberPassword
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    error?.let {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(it, color = MaterialTheme.colorScheme.error)
-                    }
-                }
+                Text(
+                    "سيتم فصل حساب ${user.email} عن هذا المحل ولن يقدر " +
+                        "يدخل التطبيق على هذا الجهاز. حسابه بالإيميل نفسه " +
+                        "لن يُحذف. متأكد؟"
+                )
             },
             confirmButton = {
-                Button(onClick = {
-                    if (!PinHasher.isValidPin(newPin)) {
-                        error = "الرقم السري يجب أن يكون 4-8 أرقام"
-                    } else {
-                        viewModel.resetPin(user, newPin)
-                        resetPinFor = null
-                    }
-                }) { Text("حفظ") }
+                TextButton(onClick = {
+                    viewModel.removeEmployee(user)
+                    removeEmployeeFor = null
+                }) { Text("نعم، إزالة", color = MzColors.Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { resetPinFor = null }) { Text("إلغاء") }
+                TextButton(onClick = { removeEmployeeFor = null }) {
+                    Text("إلغاء")
+                }
             }
         )
     }
@@ -639,7 +724,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         )
     }
 
-    // ---- Clear all: double confirm + manager PIN (spec 4.7) ----
+    // ---- Clear all: double confirm + typed word (spec 4.7) ----
     if (showClearStep1) {
         AlertDialog(
             onDismissRequest = { showClearStep1 = false },
@@ -662,24 +747,20 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         )
     }
     if (showClearStep2) {
-        var pin by remember { mutableStateOf("") }
+        var confirmWord by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showClearStep2 = false },
-            title = { Text("تأكيد برقم المدير السري") },
+            title = { Text("تأكيد المسح النهائي") },
             text = {
                 Column {
-                    Text("أدخل رقمك السري كمدير لتأكيد المسح النهائي.")
+                    Text("اكتب كلمة «حذف» لتأكيد مسح كل البيانات نهائياً.")
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = pin,
-                        onValueChange = { if (it.length <= 8) pin = it },
-                        label = { Text("الرقم السري") },
+                        value = confirmWord,
+                        onValueChange = { confirmWord = it },
+                        label = { Text("اكتب: حذف") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.NumberPassword
-                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                     error?.let {
@@ -690,16 +771,18 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (viewModel.verifyManagerPin(pin)) {
+                    if (confirmWord.trim() == "حذف") {
                         viewModel.clearAllData()
                         showClearStep2 = false
                     } else {
-                        error = "الرقم السري غير صحيح"
+                        error = "اكتب كلمة «حذف» بالضبط للتأكيد"
                     }
                 }) { Text("نعم، امسح كل شيء", color = MzColors.Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearStep2 = false }) { Text("إلغاء") }
+                TextButton(onClick = { showClearStep2 = false }) {
+                    Text("إلغاء")
+                }
             }
         )
     }

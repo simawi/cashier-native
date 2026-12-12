@@ -12,6 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *  - v2: money stored as Long minor units (*Minor columns), plus new
  *        currencies / users / sync_queue tables and sale audit columns
  *        (currencyCode, soldByName).
+ *  - v3: users becomes the Firebase account mapping (uid/name/email/role/
+ *        active); the old PIN login rows are dropped — they cannot be
+ *        linked to a Firebase UID. Shop data is untouched; the first
+ *        verified account to sign in becomes the manager again.
  */
 
 /** Seed rows for the currencies table (rates are editable defaults). */
@@ -159,6 +163,22 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
                 "`operation` TEXT NOT NULL, `payload` TEXT NOT NULL, " +
                 "`createdAt` INTEGER NOT NULL, `syncedAt` INTEGER, " +
                 "`attempts` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+    }
+}
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // PIN accounts have no Firebase UID, so the old rows cannot carry
+        // over. Only the users table changes — products, customers, sales
+        // and every other shop table survive the upgrade untouched.
+        db.execSQL("DROP TABLE IF EXISTS `users`")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `users` (" +
+                "`uid` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "`email` TEXT NOT NULL, `role` TEXT NOT NULL, " +
+                "`active` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`uid`))"
         )
     }
 }

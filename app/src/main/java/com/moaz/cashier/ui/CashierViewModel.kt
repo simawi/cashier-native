@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.moaz.cashier.auth.FirebaseAuthManager
 import com.moaz.cashier.auth.FirebaseGateState
-import com.moaz.cashier.auth.PinHasher
+import com.moaz.cashier.auth.AccountAccess
+import com.moaz.cashier.auth.AccountDecision
+import com.moaz.cashier.auth.AccountState
 import com.moaz.cashier.data.CartLine
 import com.moaz.cashier.data.CurrencyRate
 import com.moaz.cashier.data.Customer
@@ -160,179 +162,205 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // ---- Auth & permissions ----
-    val users: StateFlow<List<User>> = repo.users
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // ---- Accounts & permissions (v1.4.0: real email accounts) ----
+    // The manager and every employee sign in with email + password via
+    // Firebase Auth (email confirmation + password reset by email). Roles
+    // come from the local `users` mapping keyed by Firebase UID. No PIN.
+    // A signed-in verified user opens the app offline: the session is
+    // persisted by Firebase and the role lookup is purely local.
+    private val firebaseAuth = FirebaseAuthManager(application)
 
-    /** False until the first users emission arrives (avoids login flash). */
-    private val _authChecked = MutableStateFlow(false)
-    val authChecked: StateFlow<Boolean> = _authChecked.asStateFlow()
+    /** Null until the first Room emission arrives (avoids gate flash). */
+    private val _usersList = MutableStateFlow<List<User>?>(null)
+
+    val users: StateFlow<List<User>> = _usersList
+        .map { it ?: emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _currentUser = MutableStateFlow<User?>(null)
     val currentUser: StateFlow<User?> = _currentUser.asStateFlow()
 
-    val needsSetup: StateFlow<Boolean> = users
-        .map { it.isEmpty() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    private val _accountState =
+        MutableStateFlow<AccountState>(AccountState.Loading)
+    val accountState: StateFlow<AccountState> = _accountState.asStateFlow()
 
     fun isManager(): Boolean = _currentUser.value?.isManager == true
 
-    // Login lockout: 5 wrong attempts lock login for one minute (spec 4.1).
-    private var failedAttempts = 0
-    private val _lockUntilMillis = MutableStateFlow(0L)
-    val lockUntilMillis: StateFlow<Long> = _lockUntilMillis.asStateFlow()
+    /** Signed-in account email, for display in Settings. */
+    val firebaseEmail: String?
+        get() = firebaseAuth.currentEmail()
 
     init {
+        firebaseAuth.addAuthStateListener { resolveAccountState() }
         viewModelScope.launch {
             repo.users.collect { list ->
-                _authChecked.value = true
-                // If the signed-in user was disabled/deleted, sign them out.
-                val current = _currentUser.value
-                if (current != null) {
-                    val fresh = list.firstOrNull { it.id == current.id }
-                    if (fresh == null || !fresh.active) {
+                _usersList.value = list
+                resolveAccountState()
+            }
+        }
+    }
+
+    /**
+     * Recomputes the gate from the persisted Firebase session + local
+     * mappings. Runs on every auth change and every users-table change, so
+     * disabling/removing the signed-in employee takes effect immediately.
+     */
+    private fun resolveAccountState() {
+        when (val gate = firebaseAuth.gateState()) {
+            is FirebaseGateState.SignedOut -> {
+                _currentUser.value = null
+                _accountState.value = AccountState.SignedOut
+            }
+            is FirebaseGateState.NeedsVerification -> {
+                _currentUser.value = null
+                _accountState.value = AccountState.NeedsVerification(gate.email)
+            }
+            is FirebaseGateState.SignedIn -> {
+                val list = _usersList.value
+                if (list == null) {
+                    _accountState.value = AccountState.Loading
+                    return
+                }
+                val mapping = list.firstOrNull { it.uid == gate.uid }
+                val managerExists = list.any { it.role == Roles.MANAGER }
+                when (val decision = AccountAccess.decide(mapping, managerExists)) {
+                    is AccountDecision.Enter -> {
+                        val entering = _currentUser.value?.uid != decision.user.uid
+                        _currentUser.value = decision.user
+                        _accountState.value = AccountState.Ready(decision.user)
+                        if (entering) {
+                            // Opportunistic background sync; never blocks.
+                            syncNow(silent = true)
+                        }
+                    }
+                    AccountDecision.Disabled -> {
                         _currentUser.value = null
-                    } else {
-                        _currentUser.value = fresh
+                        _accountState.value =
+                            AccountState.Blocked("تم إيقاف حسابك، راجع المدير")
+                    }
+                    AccountDecision.NotLinked -> {
+                        _currentUser.value = null
+                        _accountState.value = AccountState.Blocked(
+                            "هذا الحساب غير مرتبط بهذا المحل"
+                        )
+                    }
+                    AccountDecision.FirstManager -> {
+                        _currentUser.value = null
+                        _accountState.value =
+                            AccountState.NeedsManagerSetup(gate.email)
                     }
                 }
             }
         }
     }
 
-    /** First-run: creates the manager account and signs in. */
-    fun createManager(name: String, pin: String, onDone: (Boolean) -> Unit) {
-        if (name.isBlank() || !PinHasher.isValidPin(pin)) {
-            onDone(false)
+    /**
+     * First run: the first verified account on this device becomes the
+     * manager. onResult(null) on success, else an Arabic error message.
+     */
+    fun createFirstManager(name: String, onResult: (String?) -> Unit) {
+        val gate = firebaseAuth.gateState()
+        if (gate !is FirebaseGateState.SignedIn) {
+            onResult("سجّل الدخول وأكّد إيميلك أولاً")
+            return
+        }
+        if (name.isBlank()) {
+            onResult("اكتب اسم المدير")
             return
         }
         viewModelScope.launch {
-            if (repo.userCount() > 0) {
-                onDone(false)
+            if (repo.managerCount() > 0) {
+                onResult("يوجد مدير مسجل على هذا الجهاز مسبقاً")
+                resolveAccountState()
                 return@launch
             }
-            val salt = PinHasher.newSalt()
-            val manager = User(
-                name = name.trim(),
-                role = Roles.MANAGER,
-                pinHash = PinHasher.hash(PinHasher.normalizePin(pin), salt),
-                pinSalt = salt,
-                active = true
-            )
-            val id = repo.createUser(manager)
-            _currentUser.value = manager.copy(id = id)
-            failedAttempts = 0
-            onDone(true)
-        }
-    }
-
-    fun login(user: User, pin: String, onDone: (Boolean) -> Unit) {
-        if (System.currentTimeMillis() < _lockUntilMillis.value) {
-            onDone(false)
-            return
-        }
-        val ok = user.active && PinHasher.verify(
-            PinHasher.normalizePin(pin), user.pinSalt, user.pinHash
-        )
-        if (ok) {
-            failedAttempts = 0
-            _currentUser.value = user
-            // Opportunistic background sync; never blocks the cashier.
-            syncNow(silent = true)
-        } else {
-            failedAttempts++
-            if (failedAttempts >= 5) {
-                failedAttempts = 0
-                _lockUntilMillis.value = System.currentTimeMillis() + 60_000L
-            }
-        }
-        onDone(ok)
-    }
-
-    fun logout() {
-        _currentUser.value = null
-        _cart.value = emptyList()
-        _discountMinor.value = 0L
-    }
-
-    fun addEmployee(name: String, pin: String) {
-        if (!isManager()) return
-        if (name.isBlank() || !PinHasher.isValidPin(pin)) {
-            showMessage("الاسم أو الرقم السري غير صحيح (4-8 أرقام)")
-            return
-        }
-        viewModelScope.launch {
-            val salt = PinHasher.newSalt()
             repo.createUser(
                 User(
+                    uid = gate.uid,
                     name = name.trim(),
-                    role = Roles.EMPLOYEE,
-                    pinHash = PinHasher.hash(PinHasher.normalizePin(pin), salt),
-                    pinSalt = salt,
+                    email = gate.email,
+                    role = Roles.MANAGER,
                     active = true
                 )
             )
-            showMessage("تمت إضافة الموظف")
+            onResult(null)
+        }
+    }
+
+    /**
+     * Manager creates an employee account from inside the app. The Firebase
+     * account is created on a secondary FirebaseApp instance so the
+     * manager's session is untouched; the employee receives a verification
+     * email and signs in with the temporary password.
+     * onResult(null) on success, else an Arabic error message.
+     */
+    fun createEmployee(
+        name: String,
+        email: String,
+        temporaryPassword: String,
+        onResult: (String?) -> Unit
+    ) {
+        if (!AccountAccess.canManageEmployees(_currentUser.value)) {
+            onResult("إنشاء حسابات الموظفين للمدير فقط")
+            return
+        }
+        val cleanEmail = email.trim()
+        when {
+            name.isBlank() -> { onResult("اكتب اسم الموظف"); return }
+            !cleanEmail.contains("@") || !cleanEmail.contains(".") -> {
+                onResult("صيغة الإيميل غير صحيحة"); return
+            }
+            temporaryPassword.length < 6 -> {
+                onResult("كلمة السر المؤقتة يجب أن تكون 6 أحرف أو أكثر"); return
+            }
+            users.value.any { it.email.equals(cleanEmail, ignoreCase = true) } -> {
+                onResult("هذا الإيميل مرتبط بمستخدم على هذا الجهاز مسبقاً"); return
+            }
+        }
+        viewModelScope.launch {
+            firebaseAuth.createEmployeeAccount(cleanEmail, temporaryPassword)
+                .onSuccess { created ->
+                    repo.createUser(
+                        User(
+                            uid = created.uid,
+                            name = name.trim(),
+                            email = created.email,
+                            role = Roles.EMPLOYEE,
+                            active = true
+                        )
+                    )
+                    showMessage(
+                        if (created.verificationEmailSent) {
+                            "تم إنشاء حساب الموظف — أرسلنا رابط التأكيد إلى إيميله"
+                        } else {
+                            "تم إنشاء حساب الموظف، لكن تعذّر إرسال رابط التأكيد — " +
+                                "يقدر يطلب رابطاً جديداً من شاشة تأكيد الإيميل"
+                        }
+                    )
+                    onResult(null)
+                }
+                .onFailure { onResult(firebaseAuth.arabicError(it)) }
         }
     }
 
     fun setUserActive(user: User, active: Boolean) {
-        if (!isManager()) return
-        if (user.id == _currentUser.value?.id) return // cannot disable self
+        if (!AccountAccess.canModifyEmployee(_currentUser.value, user)) return
         viewModelScope.launch {
             repo.updateUser(user.copy(active = active))
-            showMessage(if (active) "تم تفعيل المستخدم" else "تم تعطيل المستخدم")
+            showMessage(if (active) "تم تفعيل الموظف" else "تم إيقاف الموظف")
         }
     }
 
-    fun resetPin(user: User, newPin: String) {
-        if (!isManager()) return
-        if (!PinHasher.isValidPin(newPin)) {
-            showMessage("الرقم السري يجب أن يكون 4-8 أرقام")
-            return
-        }
+    /**
+     * Removes the employee's local mapping (they can no longer enter this
+     * shop). Their Firebase account itself is NOT deleted.
+     */
+    fun removeEmployee(user: User) {
+        if (!AccountAccess.canModifyEmployee(_currentUser.value, user)) return
         viewModelScope.launch {
-            val salt = PinHasher.newSalt()
-            repo.updateUser(
-                user.copy(
-                    pinSalt = salt,
-                    pinHash = PinHasher.hash(PinHasher.normalizePin(newPin), salt)
-                )
-            )
-            showMessage("تم تغيير الرقم السري")
+            repo.deleteUser(user)
+            showMessage("تمت إزالة الموظف من هذا المحل")
         }
-    }
-
-    /** Verifies the current manager's PIN (e.g. before clear-all). */
-    fun verifyManagerPin(pin: String): Boolean {
-        val user = _currentUser.value ?: return false
-        if (!user.isManager) return false
-        return PinHasher.verify(PinHasher.normalizePin(pin), user.pinSalt, user.pinHash)
-    }
-
-    // ---- Owner account (Firebase Auth, spec 4.1.1) ----
-    // The owner signs in once with email + password and confirms the email
-    // via the link Firebase sends; employees keep using the PIN above.
-    // The gate is decided from the locally persisted session, so a signed-in
-    // verified owner opens the app offline. Only auth actions need internet.
-    private val firebaseAuth = FirebaseAuthManager()
-
-    private val _firebaseGate =
-        MutableStateFlow<FirebaseGateState>(firebaseAuth.gateState())
-    val firebaseGate: StateFlow<FirebaseGateState> = _firebaseGate.asStateFlow()
-
-    /** Signed-in owner email, for display in Settings. */
-    val firebaseEmail: String?
-        get() = firebaseAuth.currentEmail()
-
-    init {
-        firebaseAuth.addAuthStateListener {
-            _firebaseGate.value = firebaseAuth.gateState()
-        }
-    }
-
-    private fun refreshFirebaseGate() {
-        _firebaseGate.value = firebaseAuth.gateState()
     }
 
     /** onResult(null) on success; otherwise a clear Arabic error message. */
@@ -344,7 +372,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             firebaseAuth.register(email.trim(), password)
                 .onSuccess {
-                    refreshFirebaseGate()
+                    resolveAccountState()
                     onResult(null)
                 }
                 .onFailure { onResult(firebaseAuth.arabicError(it)) }
@@ -360,7 +388,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             firebaseAuth.login(email.trim(), password)
                 .onSuccess {
-                    refreshFirebaseGate()
+                    resolveAccountState()
                     onResult(null)
                 }
                 .onFailure { onResult(firebaseAuth.arabicError(it)) }
@@ -394,19 +422,21 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             firebaseAuth.reloadAndCheckVerified()
                 .onSuccess { verified ->
-                    refreshFirebaseGate()
+                    resolveAccountState()
                     onResult(verified, null)
                 }
                 .onFailure { onResult(false, firebaseAuth.arabicError(it)) }
         }
     }
 
-    /** Full sign-out: Firebase session + local PIN session. */
+    /** Sign out of the Firebase account; shop data stays on the device. */
     fun firebaseSignOut() {
         firebaseAuth.signOut()
-        logout()
-        refreshFirebaseGate()
-        showMessage("تم تسجيل الخروج من حساب صاحب المحل")
+        _currentUser.value = null
+        _cart.value = emptyList()
+        _discountMinor.value = 0L
+        resolveAccountState()
+        showMessage("تم تسجيل الخروج")
     }
 
     // ---- Snackbar messages ----

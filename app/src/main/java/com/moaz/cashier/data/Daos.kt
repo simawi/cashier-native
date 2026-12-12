@@ -206,17 +206,20 @@ interface UserDao {
     @Query("SELECT * FROM users ORDER BY role ASC, name ASC")
     fun getAll(): Flow<List<User>>
 
-    @Query("SELECT * FROM users WHERE id = :id")
-    suspend fun getById(id: Long): User?
+    @Query("SELECT * FROM users WHERE uid = :uid")
+    suspend fun getByUid(uid: String): User?
 
-    @Query("SELECT COUNT(*) FROM users")
-    suspend fun count(): Int
+    @Query("SELECT COUNT(*) FROM users WHERE role = :role")
+    suspend fun countByRole(role: String): Int
 
     @Insert
-    suspend fun insert(user: User): Long
+    suspend fun insert(user: User)
 
     @Update
     suspend fun update(user: User)
+
+    @Delete
+    suspend fun delete(user: User)
 }
 
 @Dao

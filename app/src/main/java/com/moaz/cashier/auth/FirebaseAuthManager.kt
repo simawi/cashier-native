@@ -1,5 +1,7 @@
 package com.moaz.cashier.auth
 
+import android.content.Context
+import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
@@ -8,10 +10,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
 /**
- * Where the owner-account (Firebase) gate currently stands. Decided purely
- * from the locally persisted Firebase session, so an already signed-in and
- * verified owner opens the app fully offline — only the auth actions
- * themselves (register, login, verify, reset) need internet.
+ * Where the account (Firebase) gate currently stands. Decided purely from
+ * the locally persisted Firebase session, so an already signed-in and
+ * verified user opens the app fully offline — only the auth actions
+ * themselves (register, login, verify, reset, creating employees) need
+ * internet.
  */
 sealed interface FirebaseGateState {
     /** No Firebase session: show login / register / forgot-password. */
@@ -20,20 +23,30 @@ sealed interface FirebaseGateState {
     /** Signed in but the email is not confirmed yet: show verify screen. */
     data class NeedsVerification(val email: String) : FirebaseGateState
 
-    /** Signed in with a verified email: proceed to the PIN flow. */
-    data class SignedIn(val email: String) : FirebaseGateState
+    /** Signed in with a verified email: resolve the local role mapping. */
+    data class SignedIn(val uid: String, val email: String) : FirebaseGateState
 }
 
+/** Result of the manager creating an employee account. */
+data class CreatedEmployeeAccount(
+    val uid: String,
+    val email: String,
+    /** False if the account was created but the verification email failed. */
+    val verificationEmailSent: Boolean
+)
+
 /**
- * Real owner account via Firebase Auth (spec 4.1.1): registration with
- * email + password, a verification link sent to the email by Firebase,
- * login, and password reset by email. The local manager/employee PIN flow
- * is unchanged and runs after this gate.
+ * Real email accounts via Firebase Auth (spec 4.1.1, v1.4.0): the manager
+ * AND every employee sign in with email + password, confirm their email
+ * via the link Firebase sends, and can reset a forgotten password by
+ * email. There is no PIN anymore. Roles live in the local `users` mapping
+ * table keyed by Firebase UID.
  *
  * Requires the Email/Password provider to be enabled in the Firebase
  * console (Authentication -> Sign-in method) for project cashier-mz.
  */
 class FirebaseAuthManager(
+    private val appContext: Context,
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
 
@@ -46,7 +59,7 @@ class FirebaseAuthManager(
         val user = auth.currentUser ?: return FirebaseGateState.SignedOut
         val email = user.email ?: ""
         return if (user.isEmailVerified) {
-            FirebaseGateState.SignedIn(email)
+            FirebaseGateState.SignedIn(uid = user.uid, email = email)
         } else {
             FirebaseGateState.NeedsVerification(email)
         }
@@ -75,6 +88,55 @@ class FirebaseAuthManager(
             val result = auth.signInWithEmailAndPassword(email, password).await()
             result.user ?: throw IllegalStateException("تعذر تسجيل الدخول")
         }
+
+    /**
+     * The manager creates an employee account from inside the app WITHOUT
+     * disturbing their own session: the account is created on a secondary
+     * FirebaseApp instance (same project options, different name), the
+     * verification email is sent to the employee, and the secondary
+     * instance is signed out again. The employee then confirms their email
+     * and signs in with the temporary password the manager set; they can
+     * change it anytime via «نسيت كلمة السر».
+     */
+    suspend fun createEmployeeAccount(
+        email: String,
+        temporaryPassword: String
+    ): Result<CreatedEmployeeAccount> = authCall {
+        val secondaryApp = try {
+            FirebaseApp.getInstance(SECONDARY_APP_NAME)
+        } catch (e: IllegalStateException) {
+            FirebaseApp.initializeApp(
+                appContext,
+                FirebaseApp.getInstance().options,
+                SECONDARY_APP_NAME
+            )
+        }
+        val secondaryAuth = FirebaseAuth.getInstance(secondaryApp)
+        try {
+            val result = secondaryAuth
+                .createUserWithEmailAndPassword(email, temporaryPassword)
+                .await()
+            val employee = result.user
+                ?: throw IllegalStateException("لم يتم إنشاء حساب الموظف")
+            val verificationSent = try {
+                employee.sendEmailVerification().await()
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Account exists; the employee can re-request the link from
+                // the verify screen after signing in.
+                false
+            }
+            CreatedEmployeeAccount(
+                uid = employee.uid,
+                email = employee.email ?: email,
+                verificationEmailSent = verificationSent
+            )
+        } finally {
+            secondaryAuth.signOut()
+        }
+    }
 
     /** Re-sends the verification email to the signed-in user. */
     suspend fun resendVerification(): Result<Unit> = authCall {
@@ -142,4 +204,8 @@ class FirebaseAuthManager(
         } catch (e: Exception) {
             Result.failure(e)
         }
+
+    private companion object {
+        const val SECONDARY_APP_NAME = "cashier-employee-creator"
+    }
 }

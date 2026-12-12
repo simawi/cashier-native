@@ -80,7 +80,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.moaz.cashier.auth.FirebaseGateState
+import com.moaz.cashier.auth.AccountState
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.screens.AuthScreen
@@ -89,7 +89,8 @@ import com.moaz.cashier.ui.screens.CustomersScreen
 import com.moaz.cashier.ui.screens.DashboardAction
 import com.moaz.cashier.ui.screens.DashboardScreen
 import com.moaz.cashier.ui.screens.ExpensesScreen
-import com.moaz.cashier.ui.screens.LoginScreen
+import com.moaz.cashier.ui.screens.BlockedAccountScreen
+import com.moaz.cashier.ui.screens.ManagerSetupScreen
 import com.moaz.cashier.ui.screens.ProductsScreen
 import com.moaz.cashier.ui.screens.ReportsScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
@@ -118,9 +119,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalLayoutDirection provides LayoutDirection.Rtl
                 ) {
-                    val authChecked by viewModel.authChecked.collectAsState()
-                    val firebaseGate by viewModel.firebaseGate.collectAsState()
-                    val currentUser by viewModel.currentUser.collectAsState()
+                    val accountState by viewModel.accountState.collectAsState()
                     val snackbarHostState = remember { SnackbarHostState() }
                     val uiMessage by viewModel.uiMessage.collectAsState()
 
@@ -131,31 +130,34 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Gate order: owner account (Firebase email) first,
-                    // then the local manager/employee PIN flow. A signed-in
-                    // verified owner passes the Firebase gate offline from
-                    // the persisted session.
-                    when {
-                        !authChecked -> LoadingScreen()
-                        firebaseGate is FirebaseGateState.SignedOut -> {
+                    // Account gate (v1.4.0): real email accounts for the
+                    // manager and employees. A signed-in verified user
+                    // passes offline from the persisted Firebase session;
+                    // the role comes from the local UID mapping. No PIN.
+                    when (val state = accountState) {
+                        AccountState.Loading -> LoadingScreen()
+                        AccountState.SignedOut -> {
                             GateScaffold(snackbarHostState) {
                                 AuthScreen(viewModel)
                             }
                         }
-                        firebaseGate is FirebaseGateState.NeedsVerification -> {
-                            val gate =
-                                firebaseGate as FirebaseGateState.NeedsVerification
+                        is AccountState.NeedsVerification -> {
                             GateScaffold(snackbarHostState) {
-                                VerifyEmailScreen(viewModel, gate.email)
+                                VerifyEmailScreen(viewModel, state.email)
                             }
                         }
-                        currentUser == null -> {
+                        is AccountState.NeedsManagerSetup -> {
                             GateScaffold(snackbarHostState) {
-                                LoginScreen(viewModel)
+                                ManagerSetupScreen(viewModel, state.email)
                             }
                         }
-                        else -> {
-                            val user = currentUser!!
+                        is AccountState.Blocked -> {
+                            GateScaffold(snackbarHostState) {
+                                BlockedAccountScreen(viewModel, state.message)
+                            }
+                        }
+                        is AccountState.Ready -> {
+                            val user = state.user
                             val isManager = user.isManager
                             val navController = rememberNavController()
                             val shopName by viewModel.shopName.collectAsState()
@@ -351,9 +353,9 @@ class MainActivity : ComponentActivity() {
                                             }
                                             TopBarIconButton(
                                                 icon = Icons.Filled.Logout,
-                                                description = "تبديل المستخدم",
+                                                description = "تسجيل الخروج",
                                                 selected = false,
-                                                onClick = { viewModel.logout() }
+                                                onClick = { viewModel.firebaseSignOut() }
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                         }
@@ -649,7 +651,7 @@ private fun TopBarIconButton(
     }
 }
 
-/** Full-screen gate (owner account / verify email / PIN) with snackbars. */
+/** Full-screen account gate with snackbars. */
 @Composable
 private fun GateScaffold(
     snackbarHostState: SnackbarHostState,

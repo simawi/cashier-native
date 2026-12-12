@@ -99,7 +99,7 @@ fun DashboardScreen(
     val user = currentUser ?: return
     val isManager = user.isManager
 
-    LaunchedEffect(user.id, isManager) {
+    LaunchedEffect(user.uid, isManager) {
         if (isManager) {
             viewModel.loadReport(CashierViewModel.ReportPeriod.TODAY)
         }
