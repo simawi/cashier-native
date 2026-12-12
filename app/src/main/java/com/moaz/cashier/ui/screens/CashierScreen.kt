@@ -878,11 +878,11 @@ private fun ProductGridCard(
                             )
                         }
                     }
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = selected,
                         enter = fadeIn() + scaleIn(),
                         exit = fadeOut() + scaleOut(),
-                        modifier = Modifier.align(Alignment.TopEnd)
+                        modifier = Modifier.align(Alignment.Top)
                     ) {
                         Surface(
                             shape = CircleShape,
