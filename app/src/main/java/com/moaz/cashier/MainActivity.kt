@@ -7,6 +7,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -17,6 +19,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -117,8 +120,10 @@ import com.moaz.cashier.ui.screens.ReportsScreen
 import com.moaz.cashier.ui.screens.SalesHistoryScreen
 import com.moaz.cashier.ui.screens.ShiftScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
+import com.moaz.cashier.ui.screens.SplashScreen
 import com.moaz.cashier.ui.screens.VerifyEmailScreen
 import com.moaz.cashier.ui.theme.CashierTheme
+import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzElevation
@@ -188,6 +193,15 @@ class MainActivity : ComponentActivity() {
                     // manager and employees. A signed-in verified user
                     // passes offline from the persisted Firebase session;
                     // the role comes from the local UID mapping. No PIN.
+                    // Branded splash (v1.10.13): the official logo
+                    // animates in over the real content, which keeps
+                    // composing underneath, so the animation never
+                    // delays loading. It fades out once it has played
+                    // (tap to skip) and the account state has resolved.
+                    var splashDone by rememberSaveable {
+                        mutableStateOf(false)
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
                     when (val state = accountState) {
                         AccountState.Loading -> LoadingScreen()
                         AccountState.SignedOut -> {
@@ -851,6 +865,22 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+                    AnimatedVisibility(
+                        visible = !splashDone ||
+                            accountState is AccountState.Loading,
+                        enter = EnterTransition.None,
+                        exit = fadeOut(tween(MzMotion.slow))
+                    ) {
+                        SplashScreen(
+                            restoreLightSystemBars = when (themeMode) {
+                                ThemeMode.SYSTEM -> !isSystemInDarkTheme()
+                                ThemeMode.LIGHT -> true
+                                ThemeMode.DARK -> false
+                            },
+                            onFinished = { splashDone = true }
+                        )
+                    }
                     }
                 }
             }

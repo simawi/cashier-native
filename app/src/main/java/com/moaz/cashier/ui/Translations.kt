@@ -247,6 +247,7 @@ object Translations {
         "جارٍ المزامنة" to "Syncing",
         "جارٍ المزامنة…" to "Syncing…",
         "جارٍ تجهيز CASHIER…" to "Preparing CASHIER…",
+        "إدارة محلك باحتراف" to "Manage your shop professionally",
         "جاهز لأول عملية بيع" to "Ready for the first sale",
         "جرّب كلمة بحث أخرى أو غيّر الفئة المختارة." to "Try another search term or change the selected category.",
         "ستصبح %s هي العملة الأساسية، " to "%s will become the base currency, ",

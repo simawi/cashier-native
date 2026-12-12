@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Cashier" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- Black window background so the first frame matches
+             the branded splash (v1.10.13) instead of flashing
+             white before Compose draws. -->
+        <item name="android:windowBackground">#000000</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
