@@ -54,7 +54,7 @@ sealed class SyncResult {
  * currencies, whose docId is the currency code taken from the payload.
  * Document fields are the parsed JSON payload map (numbers stay [Long]).
  * Security rules (see README) only let the signed-in owner read/write
- * shops/{their own uid}/**, so [ownerUid] must be the UID of the account
+ * shops/{their own uid}/..., so [ownerUid] must be the UID of the account
  * currently signed in to Firebase Auth on this device.
  *
  * Firestore offline persistence is left at its default (enabled). A write
