@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,12 +38,17 @@ import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Scale
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Sync
@@ -76,12 +84,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.moaz.cashier.CashierApp
+import com.moaz.cashier.data.PromoCode
 import com.moaz.cashier.data.Roles
+import com.moaz.cashier.data.SettingKeys
 import com.moaz.cashier.data.User
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.rememberIsExpanded
+import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.IconBadge
@@ -125,6 +137,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val auditLog by viewModel.auditLog.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    // Same repository instance the ViewModel uses (exposed by the
+    // Application); v1.9.0 sections call it directly. This whole screen
+    // is already manager-only (guard at the top).
+    val repository = remember(context) {
+        (context.applicationContext as CashierApp).repository
+    }
     var pendingRestoreText by remember { mutableStateOf<String?>(null) }
     var auditShown by remember { mutableStateOf(20) }
     val restorePicker = rememberLauncherForActivityResult(
@@ -1041,6 +1059,435 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
         }
 
+        // ---- Scale barcode (v1.9.0) ----
+    val settingsScale: @Composable () -> Unit = {
+            val settingsMap by repository.settingsFlow()
+                .collectAsState(initial = emptyMap())
+            var enabled by remember(settingsMap[SettingKeys.SCALE_ENABLED]) {
+                mutableStateOf(settingsMap[SettingKeys.SCALE_ENABLED] == "1")
+            }
+            var prefixes by remember(settingsMap[SettingKeys.SCALE_PREFIXES]) {
+                mutableStateOf(
+                    settingsMap[SettingKeys.SCALE_PREFIXES] ?: "20,21,22"
+                )
+            }
+            var codeLength by remember(
+                settingsMap[SettingKeys.SCALE_CODE_LENGTH]
+            ) {
+                mutableStateOf(
+                    settingsMap[SettingKeys.SCALE_CODE_LENGTH] ?: "5"
+                )
+            }
+            var valueType by remember(
+                settingsMap[SettingKeys.SCALE_VALUE_TYPE]
+            ) {
+                mutableStateOf(
+                    settingsMap[SettingKeys.SCALE_VALUE_TYPE] ?: "weight"
+                )
+            }
+            var decimals by remember(settingsMap[SettingKeys.SCALE_DECIMALS]) {
+                mutableStateOf(settingsMap[SettingKeys.SCALE_DECIMALS] ?: "3")
+            }
+            var scaleError by remember { mutableStateOf<String?>(null) }
+            SettingsSection(
+                title = tr("باركود الميزان"),
+                subtitle = tr("بيع الأصناف الموزونة بباركود الميزان مباشرة"),
+                icon = Icons.Filled.Scale,
+                color = Color(0xFFB45309)
+            ) {
+                Text(
+                    tr("الميزان بيطبع باركود فيه كود الصنف والوزن أو السعر. ") +
+                        tr("فعّل الخيار ده واضبط الأرقام زي ما هي في ميزانك، ") +
+                        tr("وعلّم كل صنف موزون من «يباع بالوزن» في تعديل المنتج، ") +
+                        tr("وبعدها مسح الباركود في الكاشير بيضيف الصنف بوزنه تلقائياً."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tr("تفعيل باركود الميزان"),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            tr("التعرّف على باركودات الميزان عند المسح في الكاشير"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it }
+                    )
+                }
+                if (enabled) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = prefixes,
+                        onValueChange = { prefixes = it },
+                        label = { Text(tr("بادئات الميزان")) },
+                        placeholder = { Text("20,21,22") },
+                        supportingText = {
+                            Text(
+                                tr("أول رقمين في باركود الميزان، مفصولة بفاصلة")
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            autoCorrect = false
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = codeLength,
+                            onValueChange = { value ->
+                                codeLength = value.filter { it.isDigit() }
+                            },
+                            label = { Text(tr("طول كود الصنف")) },
+                            supportingText = {
+                                Text(tr("عدد أرقام كود الصنف بعد البادئة"))
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = decimals,
+                            onValueChange = { value ->
+                                decimals = value.filter { it.isDigit() }
+                            },
+                            label = { Text(tr("الخانات العشرية")) },
+                            supportingText = {
+                                Text(tr("خانات الكسر في الوزن أو السعر"))
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        tr("القيمة المطبوعة في الباركود"),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = valueType != "price",
+                            onClick = { valueType = "weight" },
+                            label = { Text(tr("الوزن")) }
+                        )
+                        FilterChip(
+                            selected = valueType == "price",
+                            onClick = { valueType = "price" },
+                            label = { Text(tr("السعر")) }
+                        )
+                    }
+                    Text(
+                        if (valueType == "price") {
+                            tr("الميزان بيطبع السعر النهائي، والكاشير بيحسب الوزن من سعر الكيلو.")
+                        } else {
+                            tr("الميزان بيطبع الوزن، والكاشير بيحسب السعر من سعر الكيلو.")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                scaleError?.let {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                PrimaryButton(
+                    text = tr("حفظ إعدادات الميزان"),
+                    icon = Icons.Filled.Save,
+                    onClick = {
+                        val cleanPrefixes = prefixes.split(",")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                        val lengthValue = codeLength.toIntOrNull()
+                        val decimalsValue = decimals.toIntOrNull()
+                        when {
+                            enabled && (cleanPrefixes.isEmpty() ||
+                                cleanPrefixes.any { part ->
+                                    part.any { ch -> !ch.isDigit() }
+                                }) ->
+                                scaleError = tr(
+                                    "اكتب بادئات الميزان أرقاماً مفصولة بفاصلة، مثال: 20,21,22"
+                                )
+                            enabled && (lengthValue == null ||
+                                lengthValue !in 1..10) ->
+                                scaleError = tr(
+                                    "طول كود الصنف يجب أن يكون بين 1 و10 أرقام"
+                                )
+                            enabled && (decimalsValue == null ||
+                                decimalsValue !in 0..5) ->
+                                scaleError = tr(
+                                    "الخانات العشرية يجب أن تكون بين 0 و5"
+                                )
+                            else -> {
+                                scaleError = null
+                                scope.launch {
+                                    repository.saveSetting(
+                                        SettingKeys.SCALE_ENABLED,
+                                        if (enabled) "1" else "0"
+                                    )
+                                    repository.saveSetting(
+                                        SettingKeys.SCALE_PREFIXES,
+                                        cleanPrefixes.joinToString(",")
+                                            .ifBlank { "20,21,22" }
+                                    )
+                                    repository.saveSetting(
+                                        SettingKeys.SCALE_CODE_LENGTH,
+                                        (lengthValue ?: 5).toString()
+                                    )
+                                    repository.saveSetting(
+                                        SettingKeys.SCALE_VALUE_TYPE,
+                                        if (valueType == "price") {
+                                            "price"
+                                        } else {
+                                            "weight"
+                                        }
+                                    )
+                                    repository.saveSetting(
+                                        SettingKeys.SCALE_DECIMALS,
+                                        (decimalsValue ?: 3).toString()
+                                    )
+                                    viewModel.showMessage(
+                                        tr("تم حفظ إعدادات الميزان")
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // ---- Promo codes (v1.9.0, manager only) ----
+    val settingsPromos: @Composable () -> Unit = {
+            val promos by repository.observePromos()
+                .collectAsState(initial = emptyList())
+            var editingPromo by remember { mutableStateOf<PromoCode?>(null) }
+            var showPromoEditor by remember { mutableStateOf(false) }
+            var promoToDelete by remember { mutableStateOf<PromoCode?>(null) }
+            SettingsSection(
+                title = tr("أكواد العروض"),
+                subtitle = tr("أكواد خصم بنسبة أو مبلغ، بحد أدنى وانتهاء وعدد استخدامات"),
+                icon = Icons.Filled.LocalOffer,
+                color = Color(0xFFDB2777)
+            ) {
+                if (promos.isEmpty()) {
+                    Text(
+                        tr("لا توجد أكواد عروض بعد — أنشئ أول كود ليستخدمه الكاشير عند الدفع."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                promos.forEach { promo ->
+                    // expiryAt 0 = no expiry (data-layer contract).
+                    val expired = promo.expiryAt > 0L &&
+                        promo.expiryAt < System.currentTimeMillis()
+                    val exhausted = promo.usageLimit > 0 &&
+                        promo.usedCount >= promo.usageLimit
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconBadge(
+                            icon = Icons.Filled.LocalOffer,
+                            color = if (promo.active && !expired &&
+                                !exhausted
+                            ) {
+                                MzColors.Success
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            size = 42.dp,
+                            iconSize = 21.dp
+                        )
+                        Spacer(modifier = Modifier.size(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    promo.code,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                StatusPill(
+                                    text = when {
+                                        !promo.active -> tr("موقوف")
+                                        expired -> tr("منتهي")
+                                        exhausted -> tr("استُنفد")
+                                        else -> tr("مفعّل")
+                                    },
+                                    color = when {
+                                        !promo.active ->
+                                            MaterialTheme.colorScheme
+                                                .onSurfaceVariant
+                                        expired || exhausted ->
+                                            MzColors.Danger
+                                        else -> MzColors.Success
+                                    }
+                                )
+                            }
+                            Text(
+                                promoValueLabel(promo, baseCurrency) +
+                                    if (promo.minTotalMinor > 0) {
+                                        "  •  " + trf(
+                                            "حد أدنى %s",
+                                            MoneyMath.format(
+                                                promo.minTotalMinor,
+                                                baseCurrency
+                                            )
+                                        )
+                                    } else {
+                                        ""
+                                    },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                            Text(
+                                trf(
+                                    "الاستخدام: %s",
+                                    if (promo.usageLimit > 0) {
+                                        promo.usedCount.toString() + "/" +
+                                            promo.usageLimit.toString()
+                                    } else {
+                                        promo.usedCount.toString() +
+                                            " (" + tr("بدون حد") + ")"
+                                    }
+                                ) + if (promo.expiryAt > 0L) {
+                                    "  •  " + trf(
+                                        "ينتهي %s",
+                                        SimpleDateFormat(
+                                            "yyyy-MM-dd", Locale.US
+                                        ).format(Date(promo.expiryAt))
+                                    )
+                                } else {
+                                    ""
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                editingPromo = promo
+                                showPromoEditor = true
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = trf(
+                                    "تعديل %s", promo.code
+                                ),
+                                tint = MzColors.Accent
+                            )
+                        }
+                        IconButton(onClick = { promoToDelete = promo }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = trf(
+                                    "حذف %s", promo.code
+                                ),
+                                tint = MzColors.Danger
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        editingPromo = null
+                        showPromoEditor = true
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("إنشاء كود عرض"))
+                }
+            }
+
+            if (showPromoEditor) {
+                PromoEditorDialog(
+                    promo = editingPromo,
+                    currency = baseCurrency,
+                    onDismiss = { showPromoEditor = false },
+                    onSave = { promo ->
+                        if (viewModel.isManager()) {
+                            scope.launch {
+                                repository.savePromo(promo)
+                                viewModel.showMessage(
+                                    tr("تم حفظ كود العرض")
+                                )
+                            }
+                        }
+                        showPromoEditor = false
+                    }
+                )
+            }
+            promoToDelete?.let { promo ->
+                AlertDialog(
+                    onDismissRequest = { promoToDelete = null },
+                    title = { Text(tr("حذف كود العرض")) },
+                    text = {
+                        Text(
+                            trf(
+                                "هل تريد حذف الكود \"%s\" نهائياً؟ لن يقدر الكاشير يستخدمه بعد كده.",
+                                promo.code
+                            )
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                if (viewModel.isManager()) {
+                                    scope.launch {
+                                        repository.deletePromo(promo)
+                                        viewModel.showMessage(
+                                            tr("تم حذف كود العرض")
+                                        )
+                                    }
+                                }
+                                promoToDelete = null
+                            }
+                        ) {
+                            Text(
+                                tr("حذف نهائياً"),
+                                color = MzColors.Danger
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { promoToDelete = null }
+                        ) { Text(tr("إلغاء")) }
+                    }
+                )
+            }
+        }
+
         // ---- About (discreet developer info) ----
     val settingsAbout: @Composable () -> Unit = {
             AboutSection()
@@ -1110,6 +1557,19 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     }
                 }
             }
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        settingsScale()
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        settingsPromos()
+                    }
+                }
+            }
             item { settingsAbout() }
         } else {
             item { settingsAccount() }
@@ -1121,6 +1581,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             item { settingsBackup() }
             item { settingsData() }
             item { settingsPrinters() }
+            item { settingsScale() }
+            item { settingsPromos() }
             item { settingsAudit() }
             item { settingsAbout() }
         }
@@ -1584,7 +2046,7 @@ private fun AboutSection() {
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            tr("الإصدار 1.5.0 — تطوير MZ"),
+            tr("الإصدار 1.9.0 — تطوير MZ"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1606,4 +2068,275 @@ private fun AboutSection() {
             )
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// v1.9.0: promo code editor
+// ---------------------------------------------------------------------------
+
+/** Human label for a promo value: "خصم 10%" or "خصم 500 ج.س". */
+private fun promoValueLabel(
+    promo: PromoCode,
+    currency: com.moaz.cashier.money.CurrencyInfo
+): String {
+    return if (promo.type == "percent") {
+        trf(
+            "خصم %s%%",
+            MoneyMath.formatPlain(promo.value, 2)
+        )
+    } else {
+        trf("خصم %s", MoneyMath.format(promo.value, currency))
+    }
+}
+
+@Composable
+private fun PromoEditorDialog(
+    promo: PromoCode?,
+    currency: com.moaz.cashier.money.CurrencyInfo,
+    onDismiss: () -> Unit,
+    onSave: (PromoCode) -> Unit
+) {
+    var code by remember(promo?.id) { mutableStateOf(promo?.code ?: "") }
+    var type by remember(promo?.id) {
+        mutableStateOf(promo?.type ?: "percent")
+    }
+    var valueText by remember(promo?.id) {
+        mutableStateOf(
+            promo?.let {
+                if (it.type == "percent") {
+                    MoneyMath.formatPlain(it.value, 2)
+                } else {
+                    MoneyMath.formatPlain(it.value, currency.digits)
+                }
+            } ?: ""
+        )
+    }
+    var minTotalText by remember(promo?.id) {
+        mutableStateOf(
+            promo?.takeIf { it.minTotalMinor > 0 }?.let {
+                MoneyMath.formatPlain(it.minTotalMinor, currency.digits)
+            } ?: ""
+        )
+    }
+    var hasExpiry by remember(promo?.id) {
+        mutableStateOf((promo?.expiryAt ?: 0L) > 0L)
+    }
+    var expiryText by remember(promo?.id) {
+        mutableStateOf(
+            promo?.expiryAt?.takeIf { it > 0L }?.let {
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it))
+            } ?: ""
+        )
+    }
+    var usageLimitText by remember(promo?.id) {
+        mutableStateOf(
+            promo?.takeIf { it.usageLimit > 0 }?.usageLimit?.toString() ?: ""
+        )
+    }
+    var active by remember(promo?.id) { mutableStateOf(promo?.active ?: true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (promo == null) tr("إنشاء كود عرض")
+                else tr("تعديل كود العرض")
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AppTextField(
+                    value = code,
+                    onValueChange = { code = it },
+                    label = tr("الكود"),
+                    placeholder = tr("مثال: RAMADAN10"),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(tr("نوع الخصم"), fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = type != "fixed",
+                        onClick = { type = "percent" },
+                        label = { Text(tr("نسبة مئوية")) }
+                    )
+                    FilterChip(
+                        selected = type == "fixed",
+                        onClick = { type = "fixed" },
+                        label = { Text(tr("مبلغ ثابت")) }
+                    )
+                }
+                AppTextField(
+                    value = valueText,
+                    onValueChange = { valueText = it },
+                    label = if (type == "fixed") {
+                        trf("قيمة الخصم (%s)", currency.symbol)
+                    } else {
+                        tr("نسبة الخصم (%)")
+                    },
+                    placeholder = if (type == "fixed") "500" else "10",
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AppTextField(
+                    value = minTotalText,
+                    onValueChange = { minTotalText = it },
+                    label = trf(
+                        "الحد الأدنى للإجمالي (%s) — اختياري",
+                        currency.symbol
+                    ),
+                    supportingText = tr("الكود ما بيشتغل لو إجمالي الفاتورة أقل من كده"),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tr("له تاريخ انتهاء"),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            tr("بعد التاريخ ده الكود بيوقف تلقائياً"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = hasExpiry,
+                        onCheckedChange = { hasExpiry = it }
+                    )
+                }
+                if (hasExpiry) {
+                    AppTextField(
+                        value = expiryText,
+                        onValueChange = { expiryText = it },
+                        label = tr("تاريخ الانتهاء"),
+                        placeholder = "2026-12-31",
+                        supportingText = tr("الصيغة: سنة-شهر-يوم"),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            autoCorrect = false
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                AppTextField(
+                    value = usageLimitText,
+                    onValueChange = { value ->
+                        usageLimitText = value.filter { it.isDigit() }
+                    },
+                    label = tr("حد الاستخدام — اختياري"),
+                    supportingText = tr("عدد مرات استخدام الكود، واتركه فارغاً لاستخدام بلا حد"),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tr("مفعّل"), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            tr("الكاشير يقدر يستخدم الكود عند الدفع"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = active,
+                        onCheckedChange = { active = it }
+                    )
+                }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    // Percent is stored x100 (10% -> 1000) so two
+                    // decimal places stay exact; fixed is minor units.
+                    val value = if (type == "fixed") {
+                        MoneyMath.parse(valueText, currency.digits)
+                    } else {
+                        MoneyMath.parse(valueText, 2)
+                    }
+                    val minTotal = if (minTotalText.isBlank()) {
+                        0L
+                    } else {
+                        MoneyMath.parse(minTotalText, currency.digits)
+                    }
+                    // expiryAt 0 = no expiry (data-layer contract).
+                    val expiryAt: Long = if (!hasExpiry) {
+                        0L
+                    } else {
+                        parseExpiryDate(expiryText) ?: -1L
+                    }
+                    val usageLimit = if (usageLimitText.isBlank()) {
+                        0
+                    } else {
+                        usageLimitText.toIntOrNull()
+                    }
+                    when {
+                        code.isBlank() -> error = tr("اكتب كود العرض")
+                        value == null || value <= 0L ->
+                            error = tr("اكتب قيمة خصم صحيحة أكبر من صفر")
+                        type != "fixed" && (value ?: 0L) > 10_000L ->
+                            error = tr("نسبة الخصم لا يمكن أن تتجاوز 100%")
+                        minTotal == null || (minTotal ?: 0L) < 0L ->
+                            error = tr("الحد الأدنى للإجمالي غير صحيح")
+                        hasExpiry && expiryAt < 0L ->
+                            error = tr(
+                                "تاريخ الانتهاء غير صحيح — اكتبه بصيغة 2026-12-31"
+                            )
+                        usageLimit == null || (usageLimit ?: 0) < 0 ->
+                            error = tr("حد الاستخدام غير صحيح")
+                        else -> onSave(
+                            PromoCode(
+                                id = promo?.id ?: 0L,
+                                code = code.trim().uppercase(Locale.US),
+                                type = if (type == "fixed") {
+                                    "fixed"
+                                } else {
+                                    "percent"
+                                },
+                                value = value ?: 0L,
+                                minTotalMinor = minTotal ?: 0L,
+                                expiryAt = expiryAt,
+                                usageLimit = usageLimit ?: 0,
+                                usedCount = promo?.usedCount ?: 0,
+                                active = active
+                            )
+                        )
+                    }
+                }
+            ) { Text(tr("حفظ")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("إلغاء")) }
+        }
+    )
+}
+
+/** Parses yyyy-MM-dd to end-of-day millis, or null when invalid. */
+private fun parseExpiryDate(text: String): Long? {
+    val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    format.isLenient = false
+    val date = try {
+        format.parse(text.trim())
+    } catch (e: Exception) {
+        null
+    } ?: return null
+    // Reject partial parses like "2026-12-31x" by round-tripping.
+    if (format.format(date) != text.trim()) return null
+    return date.time + 24L * 60 * 60 * 1000 - 1L
 }

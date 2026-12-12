@@ -3,6 +3,7 @@ package com.moaz.cashier.ui.screens
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CreditCard
@@ -70,7 +78,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.moaz.cashier.CashierApp
 import com.moaz.cashier.data.CashierRepository
+import com.moaz.cashier.data.Product
+import com.moaz.cashier.data.Purchase
+import com.moaz.cashier.data.PurchaseItem
+import com.moaz.cashier.data.Supplier
+import com.moaz.cashier.data.SupplierPayment
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.data.SaleReturn
@@ -229,7 +243,16 @@ private fun InfoRow(label: String, value: String) {
 /** All past invoices; tap one for detail, print, return/exchange, or void. */
 @Composable
 fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
+    var showSuppliers by remember { mutableStateOf(false) }
+    if (showSuppliers) {
+        SuppliersScreen(
+            viewModel = viewModel,
+            onBack = { showSuppliers = false }
+        )
+        return
+    }
     val sales by viewModel.sales.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsState()
     val customers by viewModel.customers.collectAsState()
     val currency by viewModel.baseCurrency.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -269,6 +292,15 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             onBack = onBack
         )
         Spacer(Modifier.height(12.dp))
+        if (currentUser?.isManager == true) {
+            SecondaryButton(
+                text = tr("الموردون والمشتريات"),
+                icon = Icons.Filled.LocalShipping,
+                onClick = { showSuppliers = true },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+        }
         SearchField(
             value = query,
             onValueChange = { query = it },
@@ -1665,6 +1697,1066 @@ private fun RecentShiftCard(
                         }
                     )
                 }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3) Suppliers & purchases (v1.9.0, manager only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Suppliers, purchase receiving (stock in + supplier balance), supplier
+ * payments and purchase history. Manager-only: employees see a lock
+ * state here, and every write re-checks viewModel.isManager().
+ * Reached from Sales History; can also be wired as its own route.
+ */
+@Composable
+fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
+    val currentUser by viewModel.currentUser.collectAsState()
+    if (currentUser?.isManager != true) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            BackHeader(
+                title = tr("الموردون والمشتريات"),
+                subtitle = tr("إدارة الموردين واستلام البضاعة وسداد المستحقات"),
+                onBack = onBack
+            )
+            Spacer(Modifier.height(24.dp))
+            EmptyState(
+                icon = Icons.Filled.Lock,
+                title = tr("للمدير فقط"),
+                message = tr("الموردون والمشتريات للمدير فقط")
+            )
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val repository = remember(context) {
+        (context.applicationContext as CashierApp).repository
+    }
+    val scope = rememberCoroutineScope()
+    val currency by viewModel.baseCurrency.collectAsState()
+    val products by viewModel.products.collectAsState()
+    val suppliers by repository.observeSuppliers()
+        .collectAsState(initial = emptyList())
+    val purchases by repository.observePurchases()
+        .collectAsState(initial = emptyList())
+
+    // Balances are computed per supplier; refresh after payments too
+    // (payments have no observable flow in the contract).
+    var balanceRefresh by remember { mutableStateOf(0) }
+    var balances by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+    LaunchedEffect(suppliers, purchases, balanceRefresh) {
+        balances = suppliers.associate { supplier ->
+            supplier.id to repository.supplierBalance(supplier.id)
+        }
+    }
+    val totalOwedMinor = balances.values.filter { it > 0 }.sum()
+    val supplierNames = remember(suppliers) {
+        suppliers.associate { it.id to it.name }
+    }
+    val sortedPurchases = remember(purchases) {
+        purchases.sortedByDescending { it.createdAt }
+    }
+
+    var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var showSupplierEditor by remember { mutableStateOf(false) }
+    var supplierToDelete by remember { mutableStateOf<Supplier?>(null) }
+    var paymentFor by remember { mutableStateOf<Supplier?>(null) }
+    var showReceive by remember { mutableStateOf(false) }
+
+    val isCompactWidth = rememberIsCompact()
+    val isExpandedWidth = rememberIsExpanded()
+    val listColumns = when {
+        isExpandedWidth -> 3
+        isCompactWidth -> 1
+        else -> 2
+    }
+
+    AdaptiveMaxWidth(maxWidth = 1100.dp) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                BackHeader(
+                    title = tr("الموردون والمشتريات"),
+                    subtitle = trf("%s مورد", suppliers.size),
+                    onBack = onBack
+                )
+            }
+            item {
+                AppCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor =
+                        MaterialTheme.colorScheme.primaryContainer,
+                    contentPadding = PaddingValues(
+                        horizontal = 16.dp, vertical = 14.dp
+                    )
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(
+                            icon = Icons.Filled.LocalShipping,
+                            color = MzColors.Primary,
+                            size = 44.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr("إجمالي المستحق للموردين"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onPrimaryContainer
+                            )
+                            MoneyText(
+                                totalOwedMinor,
+                                currency,
+                                style = MaterialTheme.typography.titleLarge
+                                    .copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme
+                                    .onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton(
+                        text = tr("استلام مشتريات"),
+                        icon = Icons.Filled.LocalShipping,
+                        enabled = suppliers.isNotEmpty() &&
+                            products.isNotEmpty(),
+                        onClick = { showReceive = true },
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    SecondaryButton(
+                        text = tr("مورد جديد"),
+                        icon = Icons.Filled.PersonAdd,
+                        onClick = {
+                            editingSupplier = null
+                            showSupplierEditor = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (suppliers.isNotEmpty() && products.isEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        tr("أضف منتجات أولاً عشان تقدر تستلم مشتريات عليها."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (suppliers.isEmpty()) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.Storefront,
+                            title = tr("لا يوجد موردون بعد"),
+                            message = tr(
+                                "أضف أول مورد لاستلام البضاعة ومتابعة المستحق له."
+                            ),
+                            actionLabel = tr("إضافة مورد"),
+                            onAction = {
+                                editingSupplier = null
+                                showSupplierEditor = true
+                            }
+                        )
+                    }
+                }
+            } else {
+                items(
+                    suppliers.chunked(listColumns),
+                    key = { row -> row.first().id }
+                ) { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        row.forEach { supplier ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                SupplierCard(
+                                    supplier = supplier,
+                                    balanceMinor = balances[supplier.id],
+                                    currency = currency,
+                                    onPayment = { paymentFor = supplier },
+                                    onEdit = {
+                                        editingSupplier = supplier
+                                        showSupplierEditor = true
+                                    },
+                                    onDelete = {
+                                        supplierToDelete = supplier
+                                    }
+                                )
+                            }
+                        }
+                        repeat(listColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            item {
+                Spacer(Modifier.height(4.dp))
+                SectionHeader(
+                    title = tr("سجل المشتريات"),
+                    subtitle = trf("%s عملية استلام", sortedPurchases.size)
+                )
+            }
+            if (sortedPurchases.isEmpty()) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.ReceiptLong,
+                            title = tr("لا توجد مشتريات بعد"),
+                            message = tr(
+                                "ستظهر هنا عمليات استلام البضاعة من الموردين."
+                            )
+                        )
+                    }
+                }
+            } else {
+                items(
+                    sortedPurchases.chunked(listColumns),
+                    key = { row -> row.first().id }
+                ) { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        row.forEach { purchase ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                PurchaseCard(
+                                    purchase = purchase,
+                                    supplierName =
+                                        supplierNames[purchase.supplierId],
+                                    currency = currency
+                                )
+                            }
+                        }
+                        repeat(listColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSupplierEditor) {
+        SupplierEditorDialog(
+            supplier = editingSupplier,
+            onDismiss = { showSupplierEditor = false },
+            onSave = { supplier ->
+                if (viewModel.isManager()) {
+                    scope.launch {
+                        repository.saveSupplier(supplier)
+                        viewModel.showMessage(tr("تم حفظ المورد"))
+                    }
+                }
+                showSupplierEditor = false
+            }
+        )
+    }
+
+    supplierToDelete?.let { supplier ->
+        val balance = balances[supplier.id] ?: 0L
+        AlertDialog(
+            onDismissRequest = { supplierToDelete = null },
+            title = { Text(tr("حذف المورد")) },
+            text = {
+                Text(
+                    trf(
+                        "هل تريد حذف المورد \"%s\" نهائياً؟",
+                        supplier.name
+                    ) + if (balance > 0) {
+                        " " + trf(
+                            "لسه عليه مستحق قدره %s — راجعه قبل الحذف.",
+                            MoneyMath.format(balance, currency)
+                        )
+                    } else {
+                        ""
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (viewModel.isManager()) {
+                            scope.launch {
+                                repository.deleteSupplier(supplier)
+                                viewModel.showMessage(tr("تم حذف المورد"))
+                            }
+                        }
+                        supplierToDelete = null
+                    }
+                ) {
+                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { supplierToDelete = null }) {
+                    Text(tr("إلغاء"))
+                }
+            }
+        )
+    }
+
+    paymentFor?.let { supplier ->
+        SupplierPaymentDialog(
+            supplier = supplier,
+            balanceMinor = balances[supplier.id] ?: 0L,
+            currency = currency,
+            onDismiss = { paymentFor = null },
+            onSave = { amountMinor, method, note ->
+                if (viewModel.isManager()) {
+                    scope.launch {
+                        repository.recordSupplierPayment(
+                            SupplierPayment(
+                                supplierId = supplier.id,
+                                amountMinor = amountMinor,
+                                method = method,
+                                note = note,
+                                recordedByName =
+                                    currentUser?.name ?: ""
+                            )
+                        )
+                        balanceRefresh++
+                        viewModel.showMessage(
+                            tr("تم تسجيل دفعة المورد")
+                        )
+                    }
+                }
+                paymentFor = null
+            }
+        )
+    }
+
+    if (showReceive) {
+        ReceivePurchaseSheet(
+            suppliers = suppliers,
+            products = products,
+            currency = currency,
+            onDismiss = { showReceive = false },
+            onConfirm = { supplierId, lines, paidMinor, note ->
+                if (viewModel.isManager()) {
+                    scope.launch {
+                        repository.receivePurchase(
+                            supplierId,
+                            lines,
+                            paidMinor,
+                            note,
+                            currentUser?.name ?: ""
+                        )
+                        balanceRefresh++
+                        viewModel.showMessage(
+                            tr("تم استلام المشتريات وتحديث المخزون")
+                        )
+                    }
+                }
+                showReceive = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun SupplierCard(
+    supplier: Supplier,
+    balanceMinor: Long?,
+    currency: CurrencyInfo,
+    onPayment: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                InitialAvatar(supplier.name, size = 50.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        supplier.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = listOf(supplier.phone, supplier.note)
+                        .filter { it.isNotBlank() }
+                        .joinToString("  •  ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        Icons.Filled.Edit,
+                        contentDescription = trf("تعديل %s", supplier.name),
+                        tint = MzColors.Accent
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = trf("حذف %s", supplier.name),
+                        tint = MzColors.Danger
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        tr("المستحق له"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (balanceMinor == null) {
+                        Text("…", style = MaterialTheme.typography.titleMedium)
+                    } else {
+                        MoneyText(
+                            balanceMinor,
+                            currency,
+                            style = MaterialTheme.typography.titleMedium
+                                .copy(fontFeatureSettings = "tnum"),
+                            color = if (balanceMinor > 0) {
+                                MzColors.Warning
+                            } else {
+                                MzColors.Success
+                            }
+                        )
+                    }
+                }
+                StatusPill(
+                    text = when {
+                        balanceMinor == null -> tr("جارٍ الحساب…")
+                        balanceMinor > 0 -> tr("عليه مستحق")
+                        balanceMinor < 0 -> tr("له رصيد عندنا")
+                        else -> tr("مسدّد بالكامل")
+                    },
+                    color = when {
+                        balanceMinor == null ->
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        balanceMinor > 0 -> MzColors.Warning
+                        else -> MzColors.Success
+                    }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton(
+                text = tr("تسجيل دفعة للمورد"),
+                icon = Icons.Filled.Payments,
+                onClick = onPayment,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun PurchaseCard(
+    purchase: Purchase,
+    supplierName: String?,
+    currency: CurrencyInfo
+) {
+    val remainingMinor = purchase.totalMinor - purchase.paidMinor
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(
+                    icon = Icons.Filled.LocalShipping,
+                    color = MzColors.Accent,
+                    size = 42.dp,
+                    iconSize = 22.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        supplierName ?: tr("مورد محذوف"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        formatDateTime(purchase.createdAt) +
+                            if (purchase.createdByName.isNotBlank()) {
+                                "  •  " + purchase.createdByName
+                            } else {
+                                ""
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                StatusPill(
+                    text = if (remainingMinor > 0) {
+                        tr("باقي مستحق")
+                    } else {
+                        tr("مسدّدة")
+                    },
+                    color = if (remainingMinor > 0) {
+                        MzColors.Warning
+                    } else {
+                        MzColors.Success
+                    }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            MoneyRow(tr("إجمالي المشتريات"), purchase.totalMinor, currency)
+            MoneyRow(tr("المدفوع"), purchase.paidMinor, currency)
+            if (remainingMinor != 0L) {
+                MoneyRow(
+                    label = tr("المتبقي للمورد"),
+                    minor = remainingMinor,
+                    currency = currency,
+                    bold = true,
+                    color = if (remainingMinor > 0) {
+                        MzColors.Warning
+                    } else {
+                        MzColors.Success
+                    }
+                )
+            }
+            if (purchase.note.isNotBlank()) {
+                Text(
+                    purchase.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SupplierEditorDialog(
+    supplier: Supplier?,
+    onDismiss: () -> Unit,
+    onSave: (Supplier) -> Unit
+) {
+    var name by remember(supplier?.id) { mutableStateOf(supplier?.name ?: "") }
+    var phone by remember(supplier?.id) {
+        mutableStateOf(supplier?.phone ?: "")
+    }
+    var note by remember(supplier?.id) { mutableStateOf(supplier?.note ?: "") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (supplier == null) tr("إضافة مورد") else tr("تعديل المورد")
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = tr("اسم المورد"),
+                    leadingIcon = Icons.Filled.Storefront,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AppTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = tr("رقم الهاتف"),
+                    leadingIcon = Icons.Filled.Phone,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Phone
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AppTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = tr("ملاحظة (اختياري)"),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (name.isBlank()) {
+                        error = tr("اكتب اسم المورد")
+                    } else {
+                        onSave(
+                            Supplier(
+                                id = supplier?.id ?: 0L,
+                                name = name.trim(),
+                                phone = phone.trim(),
+                                note = note.trim()
+                            )
+                        )
+                    }
+                }
+            ) { Text(tr("حفظ")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("إلغاء")) }
+        }
+    )
+}
+
+@Composable
+private fun SupplierPaymentDialog(
+    supplier: Supplier,
+    balanceMinor: Long,
+    currency: CurrencyInfo,
+    onDismiss: () -> Unit,
+    onSave: (amountMinor: Long, method: String, note: String) -> Unit
+) {
+    var amountText by remember(supplier.id) { mutableStateOf("") }
+    var method by remember(supplier.id) { mutableStateOf("cash") }
+    var note by remember(supplier.id) { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val amountMinor = MoneyMath.parse(amountText, currency.digits)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(trf("دفعة للمورد — %s", supplier.name)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MoneyRow(tr("المستحق له الآن"), balanceMinor, currency)
+                AppTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = trf("مبلغ الدفعة (%s)", currency.symbol),
+                    leadingIcon = Icons.Filled.Payments,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = method != "transfer",
+                        onClick = { method = "cash" },
+                        label = { Text(tr("نقداً")) }
+                    )
+                    FilterChip(
+                        selected = method == "transfer",
+                        onClick = { method = "transfer" },
+                        label = { Text(tr("تحويل")) }
+                    )
+                    if (balanceMinor > 0) {
+                        FilterChip(
+                            selected = amountMinor == balanceMinor,
+                            onClick = {
+                                amountText = MoneyMath.formatPlain(
+                                    balanceMinor, currency.digits
+                                )
+                            },
+                            label = { Text(tr("سداد كامل المستحق")) }
+                        )
+                    }
+                }
+                AppTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = tr("ملاحظة (اختياري)"),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (amountMinor == null || amountMinor <= 0L) {
+                        error = tr("أدخل مبلغاً صحيحاً أكبر من صفر")
+                    } else {
+                        onSave(amountMinor, method, note.trim())
+                    }
+                }
+            ) { Text(tr("تسجيل الدفعة")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("إلغاء")) }
+        }
+    )
+}
+
+/** One editable line in the receive-purchase sheet. */
+private data class PurchaseLineDraft(
+    val productId: Long,
+    val productName: String,
+    val quantity: Int,
+    val costText: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReceivePurchaseSheet(
+    suppliers: List<Supplier>,
+    products: List<Product>,
+    currency: CurrencyInfo,
+    onDismiss: () -> Unit,
+    onConfirm: (
+        supplierId: Long,
+        lines: List<PurchaseItem>,
+        paidMinor: Long,
+        note: String
+    ) -> Unit
+) {
+    var supplierId by remember {
+        mutableStateOf(suppliers.firstOrNull()?.id ?: 0L)
+    }
+    var query by remember { mutableStateOf("") }
+    var lines by remember { mutableStateOf<List<PurchaseLineDraft>>(emptyList()) }
+    var paidText by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val filteredProducts = remember(products, query) {
+        val q = query.trim()
+        products.filter { product ->
+            q.isEmpty() ||
+                product.name.contains(q, ignoreCase = true) ||
+                product.barcode.contains(q)
+        }.take(30)
+    }
+    val lineCosts = lines.map { line ->
+        MoneyMath.parse(line.costText, currency.digits)
+    }
+    val totalMinor = lines.indices.sumOf { index ->
+        (lineCosts[index] ?: 0L) * lines[index].quantity.toLong()
+    }
+    val paidMinor = if (paidText.isBlank()) {
+        0L
+    } else {
+        MoneyMath.parse(paidText, currency.digits)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 820.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(
+                    icon = Icons.Filled.LocalShipping,
+                    color = MzColors.Accent,
+                    size = 48.dp,
+                    iconSize = 25.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        tr("استلام مشتريات"),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        tr("البضاعة تدخل المخزون، والباقي يبقى مستحقاً للمورد"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Text(tr("المورد"), fontWeight = FontWeight.Bold)
+            androidx.compose.foundation.lazy.LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(suppliers, key = { it.id }) { supplier ->
+                    FilterChip(
+                        selected = supplierId == supplier.id,
+                        onClick = { supplierId = supplier.id },
+                        label = { Text(supplier.name) }
+                    )
+                }
+            }
+
+            Text(tr("أضف أصنافاً"), fontWeight = FontWeight.Bold)
+            SearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = tr("ابحث بالاسم أو الباركود…")
+            )
+            filteredProducts.forEach { product ->
+                val alreadyAdded = lines.any { it.productId == product.id }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            lines = if (alreadyAdded) {
+                                lines.map { line ->
+                                    if (line.productId == product.id) {
+                                        line.copy(
+                                            quantity = line.quantity + 1
+                                        )
+                                    } else {
+                                        line
+                                    }
+                                }
+                            } else {
+                                lines + PurchaseLineDraft(
+                                    productId = product.id,
+                                    productName = product.name,
+                                    quantity = 1,
+                                    costText = MoneyMath.formatPlain(
+                                        product.costMinor, currency.digits
+                                    )
+                                )
+                            }
+                        }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InitialAvatar(product.name, size = 42.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            product.name,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            trf("المخزون الحالي %s", product.stock),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = trf(
+                            "إضافة %s", product.name
+                        ),
+                        tint = MzColors.Accent
+                    )
+                }
+            }
+            if (filteredProducts.isEmpty()) {
+                Text(
+                    tr("لا توجد منتجات مطابقة"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (lines.isNotEmpty()) {
+                HorizontalDivider()
+                Text(tr("أصناف الاستلام"), fontWeight = FontWeight.Bold)
+                lines.forEachIndexed { index, line ->
+                    AppCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(12.dp)
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    line.productName,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                IconButton(
+                                    onClick = {
+                                        lines = lines.filterIndexed { i, _ ->
+                                            i != index
+                                        }
+                                    },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = trf(
+                                            "حذف %s", line.productName
+                                        ),
+                                        tint = MzColors.Danger
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                QuantityStepper(
+                                    quantity = line.quantity,
+                                    onDecrease = {
+                                        lines = lines.mapIndexed { i, item ->
+                                            if (i == index) {
+                                                item.copy(
+                                                    quantity = (item.quantity - 1)
+                                                        .coerceAtLeast(1)
+                                                )
+                                            } else {
+                                                item
+                                            }
+                                        }
+                                    },
+                                    onIncrease = {
+                                        lines = lines.mapIndexed { i, item ->
+                                            if (i == index) {
+                                                item.copy(
+                                                    quantity = item.quantity + 1
+                                                )
+                                            } else {
+                                                item
+                                            }
+                                        }
+                                    }
+                                )
+                                AppTextField(
+                                    value = line.costText,
+                                    onValueChange = { value ->
+                                        lines = lines.mapIndexed { i, item ->
+                                            if (i == index) {
+                                                item.copy(costText = value)
+                                            } else {
+                                                item
+                                            }
+                                        }
+                                    },
+                                    label = trf(
+                                        "تكلفة الوحدة (%s)",
+                                        currency.symbol
+                                    ),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Decimal
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            MoneyRow(
+                                label = tr("إجمالي الصنف"),
+                                minor = (lineCosts[index] ?: 0L) *
+                                    line.quantity.toLong(),
+                                currency = currency
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+            MoneyRow(
+                label = tr("إجمالي المشتريات"),
+                minor = totalMinor,
+                currency = currency,
+                bold = true,
+                color = MzColors.Accent
+            )
+            AppTextField(
+                value = paidText,
+                onValueChange = { paidText = it },
+                label = trf("المدفوع الآن (%s)", currency.symbol),
+                supportingText = tr("اتركه فارغاً أو صفراً لو الشراء كله بالآجل"),
+                leadingIcon = Icons.Filled.Payments,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (paidMinor != null && totalMinor > 0) {
+                MoneyRow(
+                    label = tr("المتبقي مستحقاً للمورد"),
+                    minor = totalMinor - paidMinor,
+                    currency = currency,
+                    bold = true,
+                    color = if (totalMinor - paidMinor > 0) {
+                        MzColors.Warning
+                    } else {
+                        MzColors.Success
+                    }
+                )
+            }
+            AppTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = tr("ملاحظة (اختياري)"),
+                placeholder = tr("مثال: فاتورة المورد رقم 123"),
+                modifier = Modifier.fillMaxWidth()
+            )
+            error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(
+                    text = tr("إلغاء"),
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryButton(
+                    text = tr("تأكيد الاستلام"),
+                    icon = Icons.Filled.LocalShipping,
+                    onClick = {
+                        when {
+                            supplierId == 0L ->
+                                error = tr("اختر المورد أولاً")
+                            lines.isEmpty() ->
+                                error = tr("أضف صنفاً واحداً على الأقل")
+                            lineCosts.any { it == null || it < 0L } ->
+                                error = tr("راجع تكلفة كل صنف")
+                            paidMinor == null || (paidMinor ?: 0L) < 0L ->
+                                error = tr("المبلغ المدفوع غير صحيح")
+                            (paidMinor ?: 0L) > totalMinor ->
+                                error = tr(
+                                    "المدفوع أكبر من إجمالي المشتريات"
+                                )
+                            else -> onConfirm(
+                                supplierId,
+                                lines.mapIndexed { index, line ->
+                                    PurchaseItem(
+                                        productId = line.productId,
+                                        productName = line.productName,
+                                        costMinor = lineCosts[index] ?: 0L,
+                                        quantity = line.quantity
+                                    )
+                                },
+                                paidMinor ?: 0L,
+                                note.trim()
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1.4f)
+                )
             }
         }
     }

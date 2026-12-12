@@ -65,17 +65,44 @@ object ReceiptRenderer {
         r.divider()
         fun money(minor: Long): String = MoneyMath.format(minor, currency)
         for (item in items) {
-            r.wrapped(item.productName, r.bodySize, bold = true)
+            // v1.9.0: variant name, addons and weight on the item.
+            // priceMinor is the effective charged unit price; weight
+            // lines have quantity 1, so it is the weighed line price.
+            val title = if (item.variantName.isNotBlank()) {
+                item.productName + " — " + item.variantName
+            } else {
+                item.productName
+            }
+            r.wrapped(title, r.bodySize, bold = true)
+            if (item.addonsText.isNotBlank()) {
+                r.wrapped("+ " + item.addonsText, r.smallSize)
+            }
             val lineTotal = SaleCalculator.lineTotal(item.priceMinor, item.quantity)
-            r.row(
-                item.quantity.toString() + " × " + money(item.priceMinor),
-                money(lineTotal)
-            )
+            if (item.weightGrams > 0) {
+                r.row(
+                    InvoiceFormatter.formatWeightKg(item.weightGrams) +
+                        " " + tr("كجم"),
+                    money(lineTotal)
+                )
+            } else {
+                r.row(
+                    item.quantity.toString() + " × " + money(item.priceMinor),
+                    money(lineTotal)
+                )
+            }
         }
         r.divider()
         r.row(tr("المجموع الفرعي"), money(sale.subtotalMinor))
         if (sale.discountMinor > 0) {
             r.row(tr("الخصم"), money(sale.discountMinor))
+        }
+        if (sale.promoCode.isNotBlank() || sale.promoDiscountMinor > 0) {
+            val label = if (sale.promoCode.isNotBlank()) {
+                tr("خصم كود") + " " + sale.promoCode
+            } else {
+                tr("خصم الكود")
+            }
+            r.row(label, money(sale.promoDiscountMinor))
         }
         r.grandRow(tr("الإجمالي"), money(sale.totalMinor))
         r.row(tr("المدفوع"), money(sale.paidMinor))

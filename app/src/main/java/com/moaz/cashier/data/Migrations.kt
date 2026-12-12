@@ -16,6 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *        active); the old PIN login rows are dropped — they cannot be
  *        linked to a Firebase UID. Shop data is untouched; the first
  *        verified account to sign in becomes the manager again.
+ *  - v4: split payments, returns, shifts, held carts, audit log (v1.6.0).
+ *  - v5: variants, add-ons, promo codes, suppliers/purchases and
+ *        weighed (scale barcode) products (v1.9.0).
  */
 
 /** Seed rows for the currencies table (rates are editable defaults). */
@@ -274,6 +277,99 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
                 "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                 "`userName` TEXT NOT NULL, `action` TEXT NOT NULL, " +
                 "`details` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+    }
+}
+
+/**
+ * v5 (v1.9.0): product variants + add-ons, promo codes, suppliers with
+ * purchases and balance payments, weighed products (soldByWeight /
+ * scaleCode), variant/addon/weight snapshots on sale_items and promo
+ * fields on sales. Purely additive — every existing row is preserved.
+ *
+ * Column definitions mirror the Room entities exactly (same style as
+ * MIGRATION_3_4): added columns carry SQL defaults so old rows backfill,
+ * new tables have no SQL defaults because Room's generated CREATE TABLE
+ * for these entities has none either.
+ */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // ---- products: weighed selling ----
+        db.execSQL(
+            "ALTER TABLE products ADD COLUMN soldByWeight INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL(
+            "ALTER TABLE products ADD COLUMN scaleCode TEXT NOT NULL DEFAULT ''"
+        )
+
+        // ---- sale_items: variant / add-ons / weight snapshot ----
+        db.execSQL("ALTER TABLE sale_items ADD COLUMN variantId INTEGER")
+        db.execSQL(
+            "ALTER TABLE sale_items ADD COLUMN variantName TEXT NOT NULL DEFAULT ''"
+        )
+        db.execSQL(
+            "ALTER TABLE sale_items ADD COLUMN addonsText TEXT NOT NULL DEFAULT ''"
+        )
+        db.execSQL(
+            "ALTER TABLE sale_items ADD COLUMN weightGrams INTEGER NOT NULL DEFAULT 0"
+        )
+
+        // ---- sales: promo code ----
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN promoCode TEXT NOT NULL DEFAULT ''"
+        )
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN promoDiscountMinor INTEGER NOT NULL DEFAULT 0"
+        )
+
+        // ---- new tables ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `product_variants` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`productId` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, `costMinor` INTEGER NOT NULL, " +
+                "`stock` INTEGER NOT NULL, `barcode` TEXT NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `product_addons` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`productId` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, `active` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `promo_codes` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`code` TEXT NOT NULL, `type` TEXT NOT NULL, " +
+                "`value` INTEGER NOT NULL, `minTotalMinor` INTEGER NOT NULL, " +
+                "`expiryAt` INTEGER NOT NULL, `usageLimit` INTEGER NOT NULL, " +
+                "`usedCount` INTEGER NOT NULL, `active` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `suppliers` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, `phone` TEXT NOT NULL, " +
+                "`note` TEXT NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `purchases` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`supplierId` INTEGER NOT NULL, `totalMinor` INTEGER NOT NULL, " +
+                "`paidMinor` INTEGER NOT NULL, `note` TEXT NOT NULL, " +
+                "`createdByName` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `purchase_items` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`purchaseId` INTEGER NOT NULL, `productId` INTEGER NOT NULL, " +
+                "`productName` TEXT NOT NULL, `costMinor` INTEGER NOT NULL, " +
+                "`quantity` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `supplier_payments` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`supplierId` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
+                "`method` TEXT NOT NULL, `note` TEXT NOT NULL, " +
+                "`recordedByName` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
         )
     }
 }

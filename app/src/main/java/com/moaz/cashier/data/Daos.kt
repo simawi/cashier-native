@@ -45,6 +45,12 @@ interface ProductDao {
 
     @Query("UPDATE products SET stock = stock + :qty WHERE id = :id")
     suspend fun incrementStock(id: Long, qty: Int)
+
+    @Query("SELECT * FROM products WHERE scaleCode = :scaleCode AND scaleCode != '' LIMIT 1")
+    suspend fun getByScaleCode(scaleCode: String): Product?
+
+    @Query("UPDATE products SET costMinor = :costMinor WHERE id = :id")
+    suspend fun updateCost(id: Long, costMinor: Long)
 }
 
 @Dao
@@ -443,4 +449,175 @@ interface AuditLogDao {
 
     @Query("SELECT * FROM audit_log ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<AuditLogEntry>
+}
+
+@Dao
+interface VariantDao {
+    @Query("SELECT * FROM product_variants ORDER BY productId ASC, name ASC")
+    fun getAll(): Flow<List<ProductVariant>>
+
+    @Query("SELECT * FROM product_variants WHERE productId = :productId ORDER BY name ASC")
+    fun getByProduct(productId: Long): Flow<List<ProductVariant>>
+
+    @Query("SELECT * FROM product_variants WHERE productId = :productId ORDER BY name ASC")
+    suspend fun getByProductOnce(productId: Long): List<ProductVariant>
+
+    @Query("SELECT * FROM product_variants WHERE id = :id")
+    suspend fun getById(id: Long): ProductVariant?
+
+    @Query(
+        "SELECT * FROM product_variants WHERE barcode = :barcode " +
+            "AND barcode != '' LIMIT 1"
+    )
+    suspend fun getByBarcode(barcode: String): ProductVariant?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(variant: ProductVariant): Long
+
+    @Delete
+    suspend fun delete(variant: ProductVariant)
+
+    @Query("DELETE FROM product_variants WHERE productId = :productId")
+    suspend fun deleteByProduct(productId: Long)
+
+    @Query("UPDATE product_variants SET stock = stock - :qty WHERE id = :id")
+    suspend fun decrementStock(id: Long, qty: Int)
+
+    @Query("UPDATE product_variants SET stock = stock + :qty WHERE id = :id")
+    suspend fun incrementStock(id: Long, qty: Int)
+
+    @Query("SELECT * FROM product_variants ORDER BY productId ASC, name ASC")
+    suspend fun getAllOnce(): List<ProductVariant>
+}
+
+@Dao
+interface AddonDao {
+    @Query("SELECT * FROM product_addons ORDER BY productId ASC, name ASC")
+    fun getAll(): Flow<List<ProductAddon>>
+
+    @Query("SELECT * FROM product_addons WHERE productId = :productId ORDER BY name ASC")
+    fun getByProduct(productId: Long): Flow<List<ProductAddon>>
+
+    @Query("SELECT * FROM product_addons WHERE productId = :productId ORDER BY name ASC")
+    suspend fun getByProductOnce(productId: Long): List<ProductAddon>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(addon: ProductAddon): Long
+
+    @Delete
+    suspend fun delete(addon: ProductAddon)
+
+    @Query("DELETE FROM product_addons WHERE productId = :productId")
+    suspend fun deleteByProduct(productId: Long)
+
+    @Query("SELECT * FROM product_addons ORDER BY productId ASC, name ASC")
+    suspend fun getAllOnce(): List<ProductAddon>
+}
+
+@Dao
+interface PromoDao {
+    @Query("SELECT * FROM promo_codes ORDER BY code ASC")
+    fun getAll(): Flow<List<PromoCode>>
+
+    @Query("SELECT * FROM promo_codes WHERE code = :code COLLATE NOCASE LIMIT 1")
+    suspend fun getByCode(code: String): PromoCode?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(promo: PromoCode): Long
+
+    @Delete
+    suspend fun delete(promo: PromoCode)
+
+    @Query(
+        "UPDATE promo_codes SET usedCount = usedCount + 1 " +
+            "WHERE code = :code COLLATE NOCASE"
+    )
+    suspend fun incrementUsed(code: String)
+
+    @Query("SELECT * FROM promo_codes ORDER BY code ASC")
+    suspend fun getAllOnce(): List<PromoCode>
+}
+
+@Dao
+interface SupplierDao {
+    @Query("SELECT * FROM suppliers ORDER BY name ASC")
+    fun getAll(): Flow<List<Supplier>>
+
+    @Query("SELECT * FROM suppliers WHERE id = :id")
+    suspend fun getById(id: Long): Supplier?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(supplier: Supplier): Long
+
+    @Delete
+    suspend fun delete(supplier: Supplier)
+
+    @Query("SELECT * FROM suppliers ORDER BY name ASC")
+    suspend fun getAllOnce(): List<Supplier>
+}
+
+@Dao
+interface PurchaseDao {
+    @Query("SELECT * FROM purchases ORDER BY createdAt DESC")
+    fun getAllDesc(): Flow<List<Purchase>>
+
+    @Query("SELECT * FROM purchases WHERE supplierId = :supplierId ORDER BY createdAt DESC")
+    fun getBySupplier(supplierId: Long): Flow<List<Purchase>>
+
+    @Query("SELECT * FROM purchase_items WHERE purchaseId = :purchaseId")
+    suspend fun getItems(purchaseId: Long): List<PurchaseItem>
+
+    @Insert
+    suspend fun insertPurchase(purchase: Purchase): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPurchase(purchase: Purchase): Long
+
+    @Insert
+    suspend fun insertItems(items: List<PurchaseItem>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItems(items: List<PurchaseItem>)
+
+    @Query(
+        "SELECT * FROM supplier_payments WHERE supplierId = :supplierId " +
+            "ORDER BY createdAt DESC"
+    )
+    fun paymentsBySupplier(supplierId: Long): Flow<List<SupplierPayment>>
+
+    @Insert
+    suspend fun insertPayment(payment: SupplierPayment): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPayment(payment: SupplierPayment): Long
+
+    /** Total value of goods received from this supplier, minor units. */
+    @Query(
+        "SELECT COALESCE(SUM(totalMinor), 0) FROM purchases " +
+            "WHERE supplierId = :supplierId"
+    )
+    suspend fun totalPurchases(supplierId: Long): Long
+
+    /** Amount paid on the spot at receiving time, minor units. */
+    @Query(
+        "SELECT COALESCE(SUM(paidMinor), 0) FROM purchases " +
+            "WHERE supplierId = :supplierId"
+    )
+    suspend fun totalPaidOnPurchases(supplierId: Long): Long
+
+    /** Later balance-settling payments, minor units. */
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM supplier_payments " +
+            "WHERE supplierId = :supplierId"
+    )
+    suspend fun totalPayments(supplierId: Long): Long
+
+    @Query("SELECT * FROM purchases ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<Purchase>
+
+    @Query("SELECT * FROM purchase_items")
+    suspend fun getAllItemsOnce(): List<PurchaseItem>
+
+    @Query("SELECT * FROM supplier_payments ORDER BY createdAt DESC")
+    suspend fun getAllPaymentsOnce(): List<SupplierPayment>
 }

@@ -22,7 +22,11 @@ data class Product(
     val costMinor: Long = 0,
     val priceMinor: Long = 0,
     val stock: Int = 0,
-    val lowStockThreshold: Int = 5
+    val lowStockThreshold: Int = 5,
+    /** Sold by weight via scale barcodes (v1.9.0); priceMinor = price per kg. */
+    val soldByWeight: Boolean = false,
+    /** Item code embedded in scale barcodes for this product (v1.9.0). */
+    val scaleCode: String = ""
 )
 
 @Entity(tableName = "customers")
@@ -54,6 +58,10 @@ data class Sale(
     val currencyCode: String = "SDG",
     /** Name of the user who rang the sale (manager/employee audit). */
     val soldByName: String = "",
+    /** Promo code applied to this sale, "" when none (v1.9.0). */
+    val promoCode: String = "",
+    /** Promo part of discountMinor, in minor units (v1.9.0). */
+    val promoDiscountMinor: Long = 0,
     val voided: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
@@ -66,7 +74,17 @@ data class SaleItem(
     val productName: String = "",
     val priceMinor: Long = 0,
     val costMinor: Long = 0,
-    val quantity: Int = 1
+    val quantity: Int = 1,
+    /** Variant sold, when the line was a product variant (v1.9.0). */
+    val variantId: Long? = null,
+    val variantName: String = "",
+    /** Add-on names chosen on the line, comma-joined for receipts (v1.9.0). */
+    val addonsText: String = "",
+    /**
+     * Weighed quantity in grams (v1.9.0). Weight lines have quantity = 1
+     * and priceMinor = the computed line amount for [weightGrams].
+     */
+    val weightGrams: Int = 0
 )
 
 @Entity(tableName = "expenses")
@@ -189,11 +207,36 @@ object SyncOps {
     const val DELETE = "DELETE"
 }
 
-/** One line in the shopping cart (kept in memory, not a table). */
+/**
+ * One line in the shopping cart (kept in memory, not a table).
+ *
+ * v1.9.0: a line may carry a [variant] (its price replaces the product
+ * price), paid [addons] (added per unit), or a weighed amount
+ * ([weightGrams] > 0, quantity = 1, [linePriceMinor] = computed amount
+ * for the weight, or the price embedded in the scale barcode).
+ * [linePriceMinor], when set, is the full unit price of the line and
+ * overrides variant/product/addon pricing.
+ */
 data class CartLine(
     val product: Product,
-    val quantity: Int
-)
+    val quantity: Int,
+    val variant: ProductVariant? = null,
+    val addons: List<ProductAddon> = emptyList(),
+    val weightGrams: Int = 0,
+    val linePriceMinor: Long? = null
+) {
+    /** Price of one unit of this line, minor units (addons included). */
+    val unitPriceMinor: Long
+        get() = linePriceMinor
+            ?: ((variant?.priceMinor ?: product.priceMinor) +
+                addons.sumOf { it.priceMinor })
+
+    /** Line total, minor units. Weight lines have quantity = 1. */
+    val lineTotalMinor: Long
+        get() = unitPriceMinor * quantity.toLong()
+
+    val isWeightLine: Boolean get() = weightGrams > 0
+}
 
 /** Top-sellers report row. */
 data class TopSeller(
@@ -233,6 +276,19 @@ object SettingKeys {
     const val PRINTER_USB_NAME = "printer_usb_name"
     const val PRINTER_PAPER = "printer_paper"
     const val PRINTER_AUTO = "printer_auto"
+    // Scale (weighed) barcodes (v1.9.0). Booleans use "1" / "0" like
+    // PRINTER_AUTO. See util/ScaleBarcode.kt for the decoding rules.
+    const val SCALE_ENABLED = "scale_enabled" // default "0"
+    const val SCALE_PREFIXES = "scale_prefixes" // default "20,21,22"
+    const val SCALE_CODE_LENGTH = "scale_code_length" // default "5"
+    const val SCALE_VALUE_TYPE = "scale_value_type" // "weight" | "price"
+    const val SCALE_DECIMALS = "scale_decimals" // default "3"
+
+    const val SCALE_ENABLED_DEFAULT = "0"
+    const val SCALE_PREFIXES_DEFAULT = "20,21,22"
+    const val SCALE_CODE_LENGTH_DEFAULT = "5"
+    const val SCALE_VALUE_TYPE_DEFAULT = "weight"
+    const val SCALE_DECIMALS_DEFAULT = "3"
 }
 
 object Defaults {
@@ -349,6 +405,11 @@ object AuditActions {
     const val BACKUP_EXPORT = "BACKUP_EXPORT"
     const val BACKUP_RESTORE = "BACKUP_RESTORE"
     const val DEMO_DATA = "DEMO_DATA"
+    const val PROMO_SAVE = "PROMO_SAVE"
+    const val PROMO_DELETE = "PROMO_DELETE"
+    const val SUPPLIER_PAYMENT = "SUPPLIER_PAYMENT"
+    const val PURCHASE_RECEIVE = "PURCHASE_RECEIVE"
+    const val PRODUCT_IMPORT = "PRODUCT_IMPORT"
 }
 
 /** Per-employee sales/profit report row (v1.6.0). */
@@ -357,4 +418,94 @@ data class EmployeeStats(
     val salesCount: Int,
     val totalMinor: Long,
     val profitMinor: Long
+)
+
+/** A sellable variant of a product, e.g. size/colour (v1.9.0). */
+@Entity(tableName = "product_variants")
+data class ProductVariant(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val productId: Long,
+    val name: String,
+    val priceMinor: Long = 0,
+    val costMinor: Long = 0,
+    val stock: Int = 0,
+    val barcode: String = ""
+)
+
+/** A paid extra that can be added to a product on a sale line (v1.9.0). */
+@Entity(tableName = "product_addons")
+data class ProductAddon(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val productId: Long,
+    val name: String,
+    val priceMinor: Long = 0,
+    val active: Boolean = true
+)
+
+/**
+ * Discount code (v1.9.0). [type] is "percent" or "fixed". For percent,
+ * [value] is percent x100 (10% = 1000); for fixed, [value] is minor
+ * units. [expiryAt] 0 = no expiry; [usageLimit] 0 = unlimited.
+ */
+@Entity(tableName = "promo_codes")
+data class PromoCode(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val code: String,
+    val type: String = "percent",
+    val value: Long = 0,
+    val minTotalMinor: Long = 0,
+    val expiryAt: Long = 0,
+    val usageLimit: Int = 0,
+    val usedCount: Int = 0,
+    val active: Boolean = true
+)
+
+/** A goods supplier the shop buys stock from (v1.9.0). */
+@Entity(tableName = "suppliers")
+data class Supplier(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String = "",
+    val note: String = ""
+)
+
+/**
+ * Stock received from a supplier (v1.9.0). [paidMinor] is what was paid
+ * on the spot; the rest stays as supplier balance until settled through
+ * supplier_payments.
+ */
+@Entity(tableName = "purchases")
+data class Purchase(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val supplierId: Long,
+    val totalMinor: Long = 0,
+    val paidMinor: Long = 0,
+    val note: String = "",
+    val createdByName: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "purchase_items")
+data class PurchaseItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val purchaseId: Long = 0,
+    val productId: Long = 0,
+    /** Product name snapshot at receiving time. */
+    val productName: String = "",
+    /** Unit cost paid, minor units. */
+    val costMinor: Long = 0,
+    val quantity: Int = 0
+)
+
+/** A later payment settling part of a supplier balance (v1.9.0). */
+@Entity(tableName = "supplier_payments")
+data class SupplierPayment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val supplierId: Long,
+    val amountMinor: Long = 0,
+    /** cash | transfer */
+    val method: String = "cash",
+    val note: String = "",
+    val recordedByName: String = "",
+    val createdAt: Long = System.currentTimeMillis()
 )

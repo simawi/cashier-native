@@ -1,0 +1,450 @@
+package com.moaz.cashier.util
+
+import android.util.Xml
+import com.moaz.cashier.money.MoneyMath
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayInputStream
+import java.math.BigDecimal
+import java.util.zip.ZipInputStream
+
+/** One product row parsed from an import file; money in minor units. */
+data class ImportedProduct(
+    val name: String,
+    val priceMinor: Long = 0,
+    val costMinor: Long = 0,
+    val quantity: Int = 0,
+    val barcode: String = "",
+    val category: String = ""
+)
+
+/** Result of CashierRepository.importProducts. */
+data class ImportReport(
+    val added: Int,
+    val updated: Int,
+    val skipped: Int,
+    val messages: List<String>
+)
+
+/**
+ * Product import from CSV and XLSX files (v1.9.0).
+ *
+ * Headers are tolerant, Arabic or English, in any order:
+ * الاسم/name, السعر/price, التكلفة/cost, الكمية/quantity/stock,
+ * الباركود/barcode, التصنيف/category. A file without a recognisable
+ * header row is read positionally in that same column order.
+ * Money text is parsed with [MoneyMath.parse] using the base currency's
+ * decimal digits ([digits], default 2 = SDG piasters).
+ *
+ * XLSX is parsed by hand with java.util.zip + XmlPullParser instead of
+ * adding Apache POI: the format subset needed here (sharedStrings +
+ * first worksheet) is small, and POI would add several MB to the APK
+ * for one import screen. Inline strings and plain numeric cells are
+ * handled; formulas read their cached value; styling/dates are ignored.
+ */
+object ProductImporter {
+
+    private val NAME_HEADERS = setOf(
+        "الاسم", "اسم المنتج", "المنتج", "name", "product", "product name"
+    )
+    private val PRICE_HEADERS = setOf(
+        "السعر", "سعر البيع", "price", "selling price", "sale price"
+    )
+    private val COST_HEADERS = setOf(
+        "التكلفة", "سعر التكلفة", "سعر الشراء", "cost", "purchase price"
+    )
+    private val QUANTITY_HEADERS = setOf(
+        "الكمية", "المخزون", "quantity", "stock", "qty"
+    )
+    private val BARCODE_HEADERS = setOf(
+        "الباركود", "الكود", "barcode", "code", "ean"
+    )
+    private val CATEGORY_HEADERS = setOf(
+        "التصنيف", "الفئة", "القسم", "category", "group"
+    )
+
+    /** Ready-to-fill CSV template (BOM so Excel opens Arabic correctly). */
+    fun templateCsv(): String =
+        "\uFEFFالاسم,السعر,التكلفة,الكمية,الباركود,التصنيف\n" +
+            "سكر 1 كيلو,1500,1200,50,629100100001,مواد غذائية\n" +
+            "زيت طعام 1 لتر,3200,2800,30,629100100002,مواد غذائية\n"
+
+    /**
+     * Parses CSV text. Delimiter is auto-detected from the first line
+     * (comma, semicolon or tab — Excel in Arabic locales exports ";").
+     * Returns the products and human-readable row problems.
+     */
+    fun parseCsv(
+        text: String,
+        digits: Int = 2
+    ): Pair<List<ImportedProduct>, List<String>> {
+        val clean = text.removePrefix("\uFEFF")
+        if (clean.isBlank()) {
+            return emptyList<ImportedProduct>() to listOf("Empty file")
+        }
+        val delimiter = detectDelimiter(clean.lineSequence().first())
+        val rows = splitCsv(clean, delimiter)
+        return rowsToProducts(rows, digits)
+    }
+
+    /**
+     * Parses the first worksheet of an .xlsx file. Returns the products
+     * and human-readable problems; an unreadable file yields an empty
+     * list plus one error message instead of throwing.
+     */
+    fun parseXlsx(
+        bytes: ByteArray,
+        digits: Int = 2
+    ): Pair<List<ImportedProduct>, List<String>> {
+        return try {
+            val entries = unzipEntries(bytes)
+            val sharedStrings = entries["xl/sharedStrings.xml"]
+                ?.let { parseSharedStrings(it) }
+                ?: emptyList()
+            val sheetName = entries.keys
+                .filter {
+                    it.startsWith("xl/worksheets/") && it.endsWith(".xml")
+                }
+                .sorted()
+                .firstOrNull()
+                ?: return emptyList<ImportedProduct>() to
+                    listOf("No worksheet found in the XLSX file")
+            val rows = parseSheet(entries.getValue(sheetName), sharedStrings)
+            rowsToProducts(rows, digits)
+        } catch (e: Exception) {
+            emptyList<ImportedProduct>() to
+                listOf("Could not read the XLSX file: ${e.message ?: "error"}")
+        }
+    }
+
+    // ---- shared row handling ----
+
+    private fun rowsToProducts(
+        rows: List<List<String>>,
+        digits: Int
+    ): Pair<List<ImportedProduct>, List<String>> {
+        val messages = mutableListOf<String>()
+        val nonEmpty = rows.filter { row -> row.any { it.isNotBlank() } }
+        if (nonEmpty.isEmpty()) {
+            return emptyList<ImportedProduct>() to listOf("No data rows found")
+        }
+
+        // Map header names to column indexes when a header row exists.
+        val header = nonEmpty.first().map { normalizeHeader(it) }
+        fun columnOf(aliases: Set<String>): Int {
+            val normalized = aliases.map { normalizeHeader(it) }.toSet()
+            return header.indexOfFirst { it in normalized }
+        }
+        val nameCol = columnOf(NAME_HEADERS)
+        val hasHeader = nameCol >= 0 || columnOf(PRICE_HEADERS) >= 0
+        val columns = if (hasHeader) {
+            Columns(
+                name = nameCol,
+                price = columnOf(PRICE_HEADERS),
+                cost = columnOf(COST_HEADERS),
+                quantity = columnOf(QUANTITY_HEADERS),
+                barcode = columnOf(BARCODE_HEADERS),
+                category = columnOf(CATEGORY_HEADERS)
+            )
+        } else {
+            messages.add(
+                "No header row recognised; columns read in order: " +
+                    "name, price, cost, quantity, barcode, category"
+            )
+            Columns(0, 1, 2, 3, 4, 5)
+        }
+        if (columns.name < 0) {
+            return emptyList<ImportedProduct>() to
+                listOf("Name column (الاسم/name) not found in the header")
+        }
+        val dataRows = if (hasHeader) nonEmpty.drop(1) else nonEmpty
+
+        val products = mutableListOf<ImportedProduct>()
+        dataRows.forEachIndexed { index, row ->
+            val rowNo = index + (if (hasHeader) 2 else 1)
+            fun cell(col: Int): String =
+                if (col in row.indices) row[col].trim() else ""
+            val name = cell(columns.name)
+            if (name.isEmpty()) {
+                messages.add("Row $rowNo: empty name, skipped")
+                return@forEachIndexed
+            }
+            val price = parseMoney(cell(columns.price), digits)
+            val cost = parseMoney(cell(columns.cost), digits)
+            if (price == null || cost == null) {
+                messages.add("Row $rowNo ($name): invalid price/cost, skipped")
+                return@forEachIndexed
+            }
+            products.add(
+                ImportedProduct(
+                    name = name,
+                    priceMinor = price,
+                    costMinor = cost,
+                    quantity = parseQuantity(cell(columns.quantity)),
+                    barcode = cleanBarcode(cell(columns.barcode)),
+                    category = cell(columns.category)
+                )
+            )
+        }
+        return products to messages
+    }
+
+    private data class Columns(
+        val name: Int,
+        val price: Int,
+        val cost: Int,
+        val quantity: Int,
+        val barcode: Int,
+        val category: Int
+    )
+
+    private fun normalizeHeader(text: String): String =
+        text.trim().lowercase()
+            .replace("إ", "ا").replace("أ", "ا").replace("آ", "ا")
+            .replace("ة", "ه").replace("ى", "ي")
+            .replace(Regex("\\s+"), " ")
+
+    /** Blank money means 0; unparseable money means the row is invalid. */
+    private fun parseMoney(text: String, digits: Int): Long? {
+        if (text.isBlank()) return 0L
+        return MoneyMath.parse(text, digits)
+    }
+
+    private fun parseQuantity(text: String): Int {
+        if (text.isBlank()) return 0
+        val normalized = normalizeDigits(text)
+            .replace(",", "").replace("٬", "").trim()
+        val value = normalized.toBigDecimalOrNull() ?: return 0
+        return try {
+            value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+        } catch (e: ArithmeticException) {
+            0
+        }
+    }
+
+    /**
+     * Excel often stores barcodes as numbers, which come back as
+     * "629100100001.0" or "6.29100100001E11"; restore the plain digits.
+     */
+    private fun cleanBarcode(text: String): String {
+        val trimmed = normalizeDigits(text).replace(" ", "").trim()
+        if (trimmed.isEmpty()) return ""
+        val asNumber = trimmed.toBigDecimalOrNull()
+        return if (asNumber != null &&
+            trimmed.any { it == '.' || it == 'e' || it == 'E' }
+        ) {
+            asNumber.stripTrailingZeros().toPlainString()
+        } else {
+            trimmed
+        }
+    }
+
+    private fun String.toBigDecimalOrNull(): BigDecimal? = try {
+        BigDecimal(this)
+    } catch (e: NumberFormatException) {
+        null
+    }
+
+    private fun normalizeDigits(text: String): String {
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            sb.append(
+                when (ch) {
+                    in '٠'..'٩' -> '0' + (ch - '٠')
+                    in '۰'..'۹' -> '0' + (ch - '۰')
+                    else -> ch
+                }
+            )
+        }
+        return sb.toString()
+    }
+
+    // ---- CSV ----
+
+    private fun detectDelimiter(firstLine: String): Char {
+        val counts = listOf(',', ';', '\t').associateWith { delim ->
+            firstLine.count { it == delim }
+        }
+        return counts.maxByOrNull { it.value }?.key ?: ','
+    }
+
+    /** RFC-4180 style split: quoted fields, "" escapes, CRLF, newlines. */
+    private fun splitCsv(text: String, delimiter: Char): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val field = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        fun endField() {
+            row.add(field.toString())
+            field.setLength(0)
+        }
+        fun endRow() {
+            endField()
+            rows.add(row)
+            row = mutableListOf()
+        }
+        while (i < text.length) {
+            val ch = text[i]
+            when {
+                inQuotes -> when {
+                    ch == '"' && i + 1 < text.length && text[i + 1] == '"' -> {
+                        field.append('"')
+                        i++
+                    }
+                    ch == '"' -> inQuotes = false
+                    else -> field.append(ch)
+                }
+                ch == '"' && field.isEmpty() -> inQuotes = true
+                ch == delimiter -> endField()
+                ch == '\r' -> Unit // handled by the following \n
+                ch == '\n' -> endRow()
+                else -> field.append(ch)
+            }
+            i++
+        }
+        if (field.isNotEmpty() || row.isNotEmpty()) endRow()
+        return rows
+    }
+
+    // ---- XLSX (zip + XmlPullParser, no extra dependency) ----
+
+    private fun unzipEntries(bytes: ByteArray): Map<String, ByteArray> {
+        val entries = mutableMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val name = entry.name.replace('\\', '/')
+                if (name == "xl/sharedStrings.xml" ||
+                    (name.startsWith("xl/worksheets/") &&
+                        name.endsWith(".xml"))
+                ) {
+                    entries[name] = zip.readBytes()
+                }
+                entry = zip.nextEntry
+            }
+        }
+        return entries
+    }
+
+    /** Each si element is one shared string; rich text runs are joined. */
+    private fun parseSharedStrings(xml: ByteArray): List<String> {
+        val strings = mutableListOf<String>()
+        val parser = newParser(xml)
+        var current: StringBuilder? = null
+        var inText = false
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "si" -> current = StringBuilder()
+                    "t" -> inText = true
+                }
+                XmlPullParser.TEXT -> if (inText) current?.append(parser.text)
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "t" -> inText = false
+                    "si" -> {
+                        strings.add(current?.toString() ?: "")
+                        current = null
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return strings
+    }
+
+    /**
+     * Reads sheet rows into plain string cells. Cell types: s = shared
+     * string index, inlineStr = inline is/t text, str = formula cached
+     * string, b = boolean, otherwise the raw v text (numbers).
+     */
+    private fun parseSheet(
+        xml: ByteArray,
+        sharedStrings: List<String>
+    ): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val parser = newParser(xml)
+        var row: MutableList<String>? = null
+        var cellType = ""
+        var cellColumn = -1
+        var nextColumn = 0
+        var inValue = false
+        var inInlineText = false
+        val value = StringBuilder()
+
+        fun finishCell() {
+            val target = row ?: return
+            val column = if (cellColumn >= 0) cellColumn else nextColumn
+            while (target.size <= column) target.add("")
+            val raw = value.toString()
+            target[column] = when (cellType) {
+                "s" -> raw.toIntOrNull()
+                    ?.let { sharedStrings.getOrNull(it) } ?: ""
+                "b" -> if (raw == "1") "TRUE" else "FALSE"
+                else -> raw
+            }
+            nextColumn = column + 1
+            cellColumn = -1
+            cellType = ""
+            value.setLength(0)
+        }
+
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "row" -> {
+                        row = mutableListOf()
+                        nextColumn = 0
+                    }
+                    "c" -> {
+                        cellType = parser.getAttributeValue(null, "t") ?: ""
+                        cellColumn = columnIndex(
+                            parser.getAttributeValue(null, "r")
+                        )
+                        value.setLength(0)
+                    }
+                    "v" -> inValue = true
+                    "t" -> if (cellType == "inlineStr") inInlineText = true
+                }
+                XmlPullParser.TEXT -> {
+                    if (inValue || inInlineText) value.append(parser.text)
+                }
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "v" -> inValue = false
+                    "t" -> inInlineText = false
+                    "c" -> finishCell()
+                    "row" -> {
+                        row?.let { rows.add(it) }
+                        row = null
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return rows
+    }
+
+    /** "B3" -> 1, "AA10" -> 26; missing reference -> -1 (sequential). */
+    private fun columnIndex(reference: String?): Int {
+        if (reference.isNullOrEmpty()) return -1
+        var column = 0
+        var seenLetter = false
+        for (ch in reference) {
+            if (ch in 'A'..'Z' || ch in 'a'..'z') {
+                seenLetter = true
+                column = column * 26 + (ch.uppercaseChar() - 'A' + 1)
+            } else {
+                break
+            }
+        }
+        return if (seenLetter) column - 1 else -1
+    }
+
+    private fun newParser(xml: ByteArray): XmlPullParser {
+        val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.setInput(ByteArrayInputStream(xml), "UTF-8")
+        return parser
+    }
+}

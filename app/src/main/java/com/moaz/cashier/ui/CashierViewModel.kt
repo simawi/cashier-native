@@ -25,6 +25,9 @@ import com.moaz.cashier.data.Defaults
 import com.moaz.cashier.data.Expense
 import com.moaz.cashier.data.Payment
 import com.moaz.cashier.data.Product
+import com.moaz.cashier.data.ProductAddon
+import com.moaz.cashier.data.ProductVariant
+import com.moaz.cashier.data.PromoCode
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.data.SettingKeys
 import com.moaz.cashier.data.TopSeller
@@ -39,6 +42,8 @@ import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
 import com.moaz.cashier.sync.SyncResult
 import com.moaz.cashier.ui.theme.ThemeMode
+import com.moaz.cashier.util.ScaleBarcode
+import com.moaz.cashier.util.ScaleConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +52,21 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
+
+/**
+ * A product tap that needs a choice before it can enter the cart
+ * (v1.9.0): the product has variants and/or active addons. The POS
+ * screen renders this as a bottom sheet and answers with
+ * [CashierViewModel.confirmSelection] or
+ * [CashierViewModel.cancelPendingSelection].
+ * [preselectedVariantId] is set when a variant barcode was scanned.
+ */
+data class PendingCartSelection(
+    val product: Product,
+    val variants: List<ProductVariant>,
+    val addons: List<ProductAddon>,
+    val preselectedVariantId: Long? = null
+)
 
 /**
  * App state + actions.
@@ -93,6 +113,22 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     val lowStockProducts: StateFlow<List<Product>> = repo.lowStockProducts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // ---- Variants / addons / promo codes (v1.9.0) ----
+    val variants: StateFlow<List<ProductVariant>> = repo.observeVariants()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val addons: StateFlow<List<ProductAddon>> = repo.observeAddons()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val promos: StateFlow<List<PromoCode>> = repo.observePromos()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun variantsFor(productId: Long): List<ProductVariant> =
+        variants.value.filter { it.productId == productId }
+
+    fun addonsFor(productId: Long): List<ProductAddon> =
+        addons.value.filter { it.productId == productId && it.active }
 
     // ---- Settings ----
     private val settingsMap = repo.settingsFlow()
@@ -505,8 +541,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun firebaseSignOut() {
         firebaseAuth.signOut()
         _currentUser.value = null
-        _cart.value = emptyList()
-        _discountMinor.value = 0L
+        clearCartState()
         resolveAccountState()
         showMessage(tr("تم تسجيل الخروج"))
     }
@@ -523,37 +558,224 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         _uiMessage.value = null
     }
 
-    // ---- Cart ----
+    // ---- Cart (v1.9.0: variants, addons, weight, promo codes) ----
     private val _cart = MutableStateFlow<List<CartLine>>(emptyList())
     val cart: StateFlow<List<CartLine>> = _cart.asStateFlow()
 
     private val _discountMinor = MutableStateFlow(0L)
     val discountMinor: StateFlow<Long> = _discountMinor.asStateFlow()
 
+    /**
+     * Set when a tapped/scanned product needs a variant/addon choice;
+     * the POS screen renders it as a bottom sheet. Null otherwise.
+     */
+    private val _pendingSelection = MutableStateFlow<PendingCartSelection?>(null)
+    val pendingSelection: StateFlow<PendingCartSelection?> =
+        _pendingSelection.asStateFlow()
+
+    /**
+     * Set when a sold-by-weight product is tapped/scanned; the POS
+     * screen renders a weight-entry dialog for it. Null otherwise.
+     */
+    private val _pendingWeightProduct = MutableStateFlow<Product?>(null)
+    val pendingWeightProduct: StateFlow<Product?> =
+        _pendingWeightProduct.asStateFlow()
+
+    /** Promo code currently applied to the cart (null = none). */
+    private val _appliedPromo = MutableStateFlow<PromoCode?>(null)
+    val appliedPromo: StateFlow<PromoCode?> = _appliedPromo.asStateFlow()
+
+    /** Last promo validation error for the checkout sheet (Arabic). */
+    private val _promoError = MutableStateFlow<String?>(null)
+    val promoError: StateFlow<String?> = _promoError.asStateFlow()
+
+    /**
+     * Adds one unit of [product]. Weight products open the weight
+     * dialog; products with variants or active addons open the
+     * selection sheet; plain products go straight into the cart
+     * (merging with an identical plain line).
+     */
     fun addToCart(product: Product) {
+        if (product.soldByWeight) {
+            _pendingWeightProduct.value = product
+            return
+        }
+        val productVariants = variantsFor(product.id)
+        val productAddons = addonsFor(product.id)
+        if (productVariants.isNotEmpty() || productAddons.isNotEmpty()) {
+            _pendingSelection.value = PendingCartSelection(
+                product = product,
+                variants = productVariants,
+                addons = productAddons
+            )
+            return
+        }
+        addLine(CartLine(product, 1))
+    }
+
+    /** Confirms the variant/addon sheet and adds the configured line. */
+    fun confirmSelection(variant: ProductVariant?, addons: List<ProductAddon>) {
+        val pending = _pendingSelection.value ?: return
+        _pendingSelection.value = null
+        if (pending.variants.isNotEmpty() && variant == null) {
+            showMessage(tr("اختر نوع المنتج أولاً"))
+            return
+        }
+        addLine(
+            CartLine(
+                product = pending.product,
+                quantity = 1,
+                variant = variant,
+                addons = addons.filter { it.active }
+            )
+        )
+    }
+
+    fun cancelPendingSelection() {
+        _pendingSelection.value = null
+    }
+
+    fun cancelPendingWeight() {
+        _pendingWeightProduct.value = null
+    }
+
+    /**
+     * Price of [weightGrams] of a by-weight product whose
+     * [Product.priceMinor] is the price per kilogram:
+     * round(pricePerKgMinor * grams / 1000), half-up, minor units.
+     */
+    fun weightPriceMinor(product: Product, weightGrams: Int): Long {
+        if (weightGrams <= 0) return 0L
+        return (product.priceMinor * weightGrams.toLong() + 500L) / 1000L
+    }
+
+    /**
+     * Adds a by-weight line. Weight lines always have quantity 1 and
+     * an explicit [CartLine.linePriceMinor]; two weight lines never
+     * merge, so each weighed portion stays its own invoice line.
+     */
+    fun addWeightLine(product: Product, weightGrams: Int) {
+        _pendingWeightProduct.value = null
+        if (weightGrams <= 0) {
+            showMessage(tr("أدخل وزناً صحيحاً أكبر من صفر"))
+            return
+        }
+        val line = CartLine(
+            product = product,
+            quantity = 1,
+            weightGrams = weightGrams,
+            linePriceMinor = weightPriceMinor(product, weightGrams)
+        )
+        _cart.value = _cart.value + line
+        showMessage(trf("تمت إضافة %s", product.name))
+    }
+
+    /**
+     * Adds a scale-barcode line whose price is embedded in the
+     * barcode (valueType = price). [weightGrams] may be 0 when the
+     * scale label carries only a price.
+     */
+    private fun addEmbeddedPriceLine(
+        product: Product,
+        weightGrams: Int,
+        embeddedPriceMinor: Long
+    ) {
+        val line = CartLine(
+            product = product,
+            quantity = 1,
+            weightGrams = weightGrams.coerceAtLeast(0),
+            linePriceMinor = embeddedPriceMinor.coerceAtLeast(0L)
+        )
+        _cart.value = _cart.value + line
+        showMessage(trf("تمت إضافة %s", product.name))
+    }
+
+    /** Stock cap for a line: variant stock, else product stock. */
+    private fun stockCap(line: CartLine): Int =
+        line.variant?.stock ?: line.product.stock
+
+    /** True when two lines are the same configuration and may merge. */
+    private fun sameConfiguration(a: CartLine, b: CartLine): Boolean =
+        a.product.id == b.product.id &&
+            a.variant?.id == b.variant?.id &&
+            a.addons.map { it.id }.sorted() == b.addons.map { it.id }.sorted() &&
+            a.weightGrams == 0 && b.weightGrams == 0 &&
+            a.linePriceMinor == null && b.linePriceMinor == null
+
+    /**
+     * Inserts [line], merging quantity into an existing line with the
+     * identical variant + addons configuration. Different variants or
+     * addon sets stay separate lines. Quantity never exceeds stock.
+     */
+    private fun addLine(line: CartLine) {
+        val cap = stockCap(line)
+        if (cap <= 0) {
+            showMessage(trf("نفد من المخزون: %s", line.product.name))
+            return
+        }
         val current = _cart.value.toMutableList()
-        val index = current.indexOfFirst { it.product.id == product.id }
+        val index = current.indexOfFirst { sameConfiguration(it, line) }
         if (index >= 0) {
-            val line = current[index]
-            if (line.quantity < line.product.stock) {
-                current[index] = line.copy(quantity = line.quantity + 1)
+            val existing = current[index]
+            if (existing.quantity < cap) {
+                current[index] = existing.copy(
+                    quantity = minOf(cap, existing.quantity + line.quantity)
+                )
+            } else {
+                showMessage(trf("نفد من المخزون: %s", line.product.name))
+                return
             }
-        } else if (product.stock > 0) {
-            current.add(CartLine(product, 1))
+        } else {
+            current.add(line.copy(quantity = line.quantity.coerceIn(1, cap)))
         }
         _cart.value = current
     }
 
-    fun changeQuantity(productId: Long, delta: Int) {
+    /**
+     * Changes the quantity of one exact cart line (variant/addon
+     * configuration included). Weight/embedded-price lines keep
+     * quantity 1 — remove and re-weigh instead.
+     */
+    fun changeQuantity(line: CartLine, delta: Int) {
+        if (line.weightGrams > 0 || line.linePriceMinor != null) return
         val current = _cart.value.toMutableList()
-        val index = current.indexOfFirst { it.product.id == productId }
+        val index = current.indexOfFirst { sameConfiguration(it, line) }
         if (index < 0) return
-        val line = current[index]
-        val newQty = (line.quantity + delta).coerceIn(0, line.product.stock)
-        if (newQty == 0) current.removeAt(index) else current[index] = line.copy(quantity = newQty)
+        val existing = current[index]
+        val newQty = (existing.quantity + delta).coerceIn(0, stockCap(existing))
+        if (newQty == 0) {
+            current.removeAt(index)
+        } else {
+            current[index] = existing.copy(quantity = newQty)
+        }
         _cart.value = current
     }
 
+    /** Legacy product-id stepper: first plain line of the product. */
+    fun changeQuantity(productId: Long, delta: Int) {
+        val line = _cart.value.firstOrNull {
+            it.product.id == productId && it.variant == null &&
+                it.addons.isEmpty() && it.linePriceMinor == null
+        } ?: return
+        changeQuantity(line, delta)
+    }
+
+    /** Removes one exact cart line (one configuration). */
+    fun removeFromCart(line: CartLine) {
+        val current = _cart.value.toMutableList()
+        val index = current.indexOfFirst {
+            if (line.weightGrams > 0 || line.linePriceMinor != null) {
+                it == line
+            } else {
+                sameConfiguration(it, line)
+            }
+        }
+        if (index < 0) return
+        current.removeAt(index)
+        _cart.value = current
+    }
+
+    /** Legacy product-id removal: every line of the product. */
     fun removeFromCart(productId: Long) {
         _cart.value = _cart.value.filterNot { it.product.id == productId }
     }
@@ -562,12 +784,109 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         _discountMinor.value = value.coerceAtLeast(0L)
     }
 
-    fun cartSubtotalMinor(): Long = SaleCalculator.subtotal(
-        _cart.value.map { it.product.priceMinor to it.quantity }
-    )
+    fun cartSubtotalMinor(): Long = _cart.value.sumOf { it.lineTotalMinor }
 
-    fun cartTotalMinor(): Long =
-        SaleCalculator.total(cartSubtotalMinor(), _discountMinor.value)
+    // ---- Promo codes (v1.9.0; applying is allowed for employees) ----
+
+    /**
+     * Validates and applies a promo code. Errors are Arabic, shown in
+     * the checkout sheet ([promoError]) and as a snackbar message.
+     */
+    fun applyPromo(code: String) {
+        val clean = code.trim()
+        if (clean.isEmpty()) {
+            _promoError.value = tr("اكتب كود الخصم أولاً")
+            return
+        }
+        if (_cart.value.isEmpty()) {
+            _promoError.value = tr("السلة فارغة — اختر منتجاً أولاً")
+            return
+        }
+        viewModelScope.launch {
+            val promo = repo.promoByCode(clean)
+                ?: if (clean != clean.uppercase()) {
+                    repo.promoByCode(clean.uppercase())
+                } else {
+                    null
+                }
+            val error = when {
+                promo == null -> tr("كود الخصم غير موجود")
+                !promo.active -> tr("كود الخصم غير مفعّل")
+                promo.expiryAt > 0L &&
+                    promo.expiryAt < System.currentTimeMillis() ->
+                    tr("انتهت صلاحية كود الخصم")
+                promo.usageLimit > 0 && promo.usedCount >= promo.usageLimit ->
+                    tr("تم استنفاد عدد مرات استخدام كود الخصم")
+                cartSubtotalMinor() < promo.minTotalMinor -> trf(
+                    "كود الخصم يحتاج سلة بقيمة %s على الأقل",
+                    MoneyMath.format(promo.minTotalMinor, baseCurrency.value)
+                )
+                else -> null
+            }
+            if (error != null || promo == null) {
+                _promoError.value = error
+                if (error != null) showMessage(error)
+            } else {
+                _appliedPromo.value = promo
+                _promoError.value = null
+                showMessage(trf("تم تطبيق كود الخصم %s", promo.code))
+            }
+        }
+    }
+
+    fun removePromo() {
+        _appliedPromo.value = null
+        _promoError.value = null
+    }
+
+    /**
+     * Discount granted by the applied promo, in minor units.
+     * Percent promos take [PromoCode.value] (percent x100) of the
+     * subtotal, rounded half-up; fixed promos take the value as
+     * minor units. The result is capped so manual discount + promo
+     * discount never exceed the subtotal (promo applies after the
+     * manual discount). Returns 0 when the promo no longer qualifies
+     * (cart shrank below its minimum, expired, exhausted, inactive),
+     * so a stale promo never discounts or consumes a use.
+     */
+    fun promoDiscountMinor(): Long {
+        val promo = _appliedPromo.value ?: return 0L
+        val subtotal = cartSubtotalMinor()
+        if (!promo.active || subtotal <= 0L) return 0L
+        if (promo.expiryAt > 0L &&
+            promo.expiryAt < System.currentTimeMillis()
+        ) {
+            return 0L
+        }
+        if (promo.usageLimit > 0 && promo.usedCount >= promo.usageLimit) {
+            return 0L
+        }
+        if (subtotal < promo.minTotalMinor) return 0L
+        val raw = when (promo.type) {
+            "percent" -> (subtotal * promo.value + 5000L) / 10000L
+            "fixed" -> promo.value
+            else -> 0L
+        }
+        val manual = _discountMinor.value.coerceIn(0L, subtotal)
+        return raw.coerceIn(0L, subtotal - manual)
+    }
+
+    /** Total after manual discount, then promo discount. */
+    fun cartTotalMinor(): Long {
+        val subtotal = cartSubtotalMinor()
+        val afterManual = SaleCalculator.total(subtotal, _discountMinor.value)
+        return (afterManual - promoDiscountMinor()).coerceAtLeast(0L)
+    }
+
+    /** Clears cart, manual discount, promo and pending POS dialogs. */
+    private fun clearCartState() {
+        _cart.value = emptyList()
+        _discountMinor.value = 0L
+        _appliedPromo.value = null
+        _promoError.value = null
+        _pendingSelection.value = null
+        _pendingWeightProduct.value = null
+    }
 
     /**
      * Completes the sale and returns the new sale id (or -1).
@@ -584,6 +903,14 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val lines = _cart.value
         if (lines.isEmpty()) return
+        // Promo snapshot: the code is only sent (and a use consumed)
+        // when it actually grants a discount on this cart.
+        val promoDiscount = promoDiscountMinor()
+        val promoCode = if (promoDiscount > 0L) {
+            _appliedPromo.value?.code ?: ""
+        } else {
+            ""
+        }
         viewModelScope.launch {
             val id = repo.completeSale(
                 lines = lines,
@@ -596,11 +923,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 cashPaidMinor = cashPaidMinor,
                 transferPaidMinor = transferPaidMinor,
                 creditMinor = creditMinor,
-                shiftId = currentShiftId()
+                shiftId = currentShiftId(),
+                promoCode = promoCode,
+                promoDiscountMinor = promoDiscount
             )
             if (id > 0) {
-                _cart.value = emptyList()
-                _discountMinor.value = 0L
+                clearCartState()
                 showMessage(tr("تم البيع بنجاح"))
                 autoSync()
                 // Auto-print on the thermal printer when enabled (v1.8.0).
@@ -1150,13 +1478,26 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Holds the current cart under [label] and clears the POS. */
+    /**
+     * Holds the current cart under [label] and clears the POS.
+     *
+     * Limitation (v1.9.0): the held-cart schema stores only
+     * product + quantity per line, so variant/addon/weight
+     * configuration and any applied promo code cannot be preserved
+     * without a schema change. Such lines are held best-effort as
+     * plain product lines and the cashier is warned; the promo is
+     * dropped and must be re-applied after resuming.
+     */
     fun holdCurrentCart(label: String, customerId: Long?) {
         val lines = _cart.value
         if (lines.isEmpty()) {
             showMessage(tr("السلة فارغة — اختر منتجاً أولاً"))
             return
         }
+        val losesConfiguration = lines.any {
+            it.variant != null || it.addons.isNotEmpty() ||
+                it.weightGrams > 0 || it.linePriceMinor != null
+        } || _appliedPromo.value != null
         viewModelScope.launch {
             val id = repo.holdCart(
                 label = label.ifBlank {
@@ -1168,9 +1509,18 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 createdByName = _currentUser.value?.name ?: ""
             )
             if (id > 0) {
-                _cart.value = emptyList()
-                _discountMinor.value = 0L
-                showMessage(tr("تم تعليق الفاتورة"))
+                clearCartState()
+                showMessage(
+                    if (losesConfiguration) {
+                        tr(
+                            "تم تعليق الفاتورة — تنبيه: النوع والإضافات " +
+                                "والوزن وكود الخصم لا تُحفظ في الفاتورة " +
+                                "المعلّقة، أعد اختيارها عند الاسترجاع"
+                        )
+                    } else {
+                        tr("تم تعليق الفاتورة")
+                    }
+                )
             }
         }
     }
@@ -1186,6 +1536,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             }
             _cart.value = lines
             _discountMinor.value = held.discountMinor
+            // Held carts carry no promo (see holdCurrentCart).
+            _appliedPromo.value = null
+            _promoError.value = null
             repo.deleteHeldCart(held.id)
             showMessage(tr("تم استرجاع الفاتورة المعلّقة"))
             onDone(held.customerId)
@@ -1257,21 +1610,149 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     suspend fun productByBarcode(barcode: String): Product? =
         repo.productByBarcode(barcode)
 
-    /** Adds a scanned product to the cart; false when unknown/out of stock. */
+    /** Scale-barcode configuration from settings (v1.9.0). */
+    private fun scaleConfig(): ScaleConfig {
+        val map = settingsMap.value
+        return ScaleConfig(
+            enabled = map[SettingKeys.SCALE_ENABLED] == "1" ||
+                map[SettingKeys.SCALE_ENABLED].equals("true", ignoreCase = true),
+            prefixes = (map[SettingKeys.SCALE_PREFIXES] ?: "20,21,22")
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() },
+            codeLength = map[SettingKeys.SCALE_CODE_LENGTH]?.toIntOrNull() ?: 5,
+            valueType = map[SettingKeys.SCALE_VALUE_TYPE] ?: "weight",
+            decimals = map[SettingKeys.SCALE_DECIMALS]?.toIntOrNull() ?: 3
+        )
+    }
+
+    /**
+     * Adds a scanned/typed barcode to the cart; false when unknown
+     * or out of stock. Resolution order (v1.9.0):
+     * 1. a product barcode (weight products open the weight dialog,
+     *    variant/addon products open the selection sheet),
+     * 2. a variant barcode (that variant is preselected/added),
+     * 3. a scale barcode, when enabled in settings: decoded to a
+     *    product by its scale code, then added as a weight line or
+     *    an embedded-price line.
+     */
     fun addScannedToCart(barcode: String, onResult: (Boolean) -> Unit) {
+        val code = barcode.trim()
+        if (code.isEmpty()) {
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
-            val product = repo.productByBarcode(barcode)
-            if (product == null) {
-                showMessage(trf("لا يوجد منتج بالباركود %s", barcode))
-                onResult(false)
-            } else if (product.stock <= 0) {
-                showMessage(trf("نفد من المخزون: %s", product.name))
-                onResult(false)
-            } else {
-                addToCart(product)
-                showMessage(trf("تمت إضافة %s", product.name))
-                onResult(true)
+            val product = repo.productByBarcode(code)
+            if (product != null) {
+                val productVariants = variantsFor(product.id)
+                val available = when {
+                    product.soldByWeight -> true
+                    productVariants.isNotEmpty() ->
+                        productVariants.any { it.stock > 0 }
+                    else -> product.stock > 0
+                }
+                if (!available) {
+                    showMessage(trf("نفد من المخزون: %s", product.name))
+                    onResult(false)
+                } else {
+                    addToCart(product)
+                    if (!product.soldByWeight &&
+                        productVariants.isEmpty() &&
+                        addonsFor(product.id).isEmpty()
+                    ) {
+                        showMessage(trf("تمت إضافة %s", product.name))
+                    }
+                    onResult(true)
+                }
+                return@launch
             }
+
+            val variant = variants.value.firstOrNull {
+                it.barcode.isNotBlank() && it.barcode.trim() == code
+            }
+            if (variant != null) {
+                val owner = products.value.firstOrNull {
+                    it.id == variant.productId
+                }
+                when {
+                    owner == null -> {
+                        showMessage(trf("لا يوجد منتج بالباركود %s", code))
+                        onResult(false)
+                    }
+                    variant.stock <= 0 -> {
+                        showMessage(trf("نفد من المخزون: %s", owner.name))
+                        onResult(false)
+                    }
+                    addonsFor(owner.id).isNotEmpty() -> {
+                        _pendingSelection.value = PendingCartSelection(
+                            product = owner,
+                            variants = variantsFor(owner.id),
+                            addons = addonsFor(owner.id),
+                            preselectedVariantId = variant.id
+                        )
+                        onResult(true)
+                    }
+                    else -> {
+                        addLine(
+                            CartLine(product = owner, quantity = 1, variant = variant)
+                        )
+                        showMessage(
+                            trf("تمت إضافة %s", owner.name + " — " + variant.name)
+                        )
+                        onResult(true)
+                    }
+                }
+                return@launch
+            }
+
+            val config = scaleConfig()
+            val decoded = if (config.enabled) {
+                ScaleBarcode.decode(code, config)
+            } else {
+                null
+            }
+            if (decoded != null) {
+                val scaleProduct = products.value.firstOrNull {
+                    it.scaleCode.isNotBlank() &&
+                        it.scaleCode.trim() == decoded.itemCode.trim()
+                } ?: products.value.firstOrNull {
+                    it.scaleCode.isNotBlank() &&
+                        it.scaleCode.trim().trimStart('0') ==
+                        decoded.itemCode.trim().trimStart('0')
+                }
+                when {
+                    scaleProduct == null -> {
+                        showMessage(
+                            trf(
+                                "لا يوجد منتج بكود الميزان %s",
+                                decoded.itemCode
+                            )
+                        )
+                        onResult(false)
+                    }
+                    decoded.embeddedPriceMinor > 0L -> {
+                        addEmbeddedPriceLine(
+                            product = scaleProduct,
+                            weightGrams = decoded.weightGrams,
+                            embeddedPriceMinor = decoded.embeddedPriceMinor
+                        )
+                        onResult(true)
+                    }
+                    decoded.weightGrams > 0 -> {
+                        addWeightLine(scaleProduct, decoded.weightGrams)
+                        onResult(true)
+                    }
+                    else -> {
+                        showMessage(tr("باركود الميزان لا يحمل وزناً أو سعراً"))
+                        onResult(false)
+                    }
+                }
+                return@launch
+            }
+
+            showMessage(trf("لا يوجد منتج بالباركود %s", code))
+            onResult(false)
         }
     }
 

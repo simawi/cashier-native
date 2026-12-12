@@ -22,6 +22,13 @@ object InvoiceFormatter {
         else -> method
     }
 
+    /** Weight in kilograms with gram precision, e.g. 1250 -> "1.250". */
+    fun formatWeightKg(weightGrams: Int): String =
+        String.format(
+            Locale.US, "%d.%03d",
+            weightGrams / 1000, kotlin.math.abs(weightGrams % 1000)
+        )
+
     fun format(
         shopName: String,
         currency: CurrencyInfo,
@@ -43,15 +50,41 @@ object InvoiceFormatter {
         if (sale.soldByName.isNotBlank()) sb.appendLine("البائع: ${sale.soldByName}")
         sb.appendLine("--------------------")
         for (item in items) {
-            sb.appendLine(
-                "${item.productName} × ${item.quantity} = " +
-                    money(SaleCalculator.lineTotal(item.priceMinor, item.quantity))
+            // v1.9.0: variant, addons and weight ride on the item line.
+            // priceMinor is the effective charged unit price; weight
+            // lines have quantity 1, so it is the weighed line price.
+            val title = if (item.variantName.isNotBlank()) {
+                item.productName + " — " + item.variantName
+            } else {
+                item.productName
+            }
+            val amount = money(
+                SaleCalculator.lineTotal(item.priceMinor, item.quantity)
             )
+            if (item.weightGrams > 0) {
+                sb.appendLine(
+                    title + " (" + formatWeightKg(item.weightGrams) +
+                        " كجم) = " + amount
+                )
+            } else {
+                sb.appendLine(title + " × " + item.quantity + " = " + amount)
+            }
+            if (item.addonsText.isNotBlank()) {
+                sb.appendLine("  + " + item.addonsText)
+            }
         }
         sb.appendLine("--------------------")
         sb.appendLine("المجموع الفرعي: ${money(sale.subtotalMinor)}")
         if (sale.discountMinor > 0) {
             sb.appendLine("الخصم: ${money(sale.discountMinor)}")
+        }
+        if (sale.promoCode.isNotBlank() || sale.promoDiscountMinor > 0) {
+            val label = if (sale.promoCode.isNotBlank()) {
+                "خصم كود " + sale.promoCode
+            } else {
+                "خصم الكود"
+            }
+            sb.appendLine(label + ": " + money(sale.promoDiscountMinor))
         }
         sb.appendLine("الإجمالي: ${money(sale.totalMinor)}")
         sb.appendLine("المدفوع: ${money(sale.paidMinor)}")

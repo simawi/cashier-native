@@ -24,9 +24,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CashMovement::class,
         HeldCart::class,
         HeldCartItem::class,
-        AuditLogEntry::class
+        AuditLogEntry::class,
+        ProductVariant::class,
+        ProductAddon::class,
+        PromoCode::class,
+        Supplier::class,
+        Purchase::class,
+        PurchaseItem::class,
+        SupplierPayment::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -44,6 +51,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun cashMovementDao(): CashMovementDao
     abstract fun heldCartDao(): HeldCartDao
     abstract fun auditLogDao(): AuditLogDao
+    abstract fun variantDao(): VariantDao
+    abstract fun addonDao(): AddonDao
+    abstract fun promoDao(): PromoDao
+    abstract fun supplierDao(): SupplierDao
+    abstract fun purchaseDao(): PurchaseDao
 
     companion object {
         @Volatile
@@ -58,7 +70,10 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                     // Real migrations only — user data is never wiped by
                     // an upgrade (no destructive fallback).
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
+                        MIGRATION_4_5
+                    )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

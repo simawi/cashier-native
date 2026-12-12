@@ -7,6 +7,8 @@ import com.moaz.cashier.money.SaleCalculator
 import com.moaz.cashier.sync.JsonUtil
 import com.moaz.cashier.sync.SyncEngine
 import com.moaz.cashier.sync.SyncResult
+import com.moaz.cashier.util.ImportReport
+import com.moaz.cashier.util.ImportedProduct
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -140,6 +142,16 @@ class CashierRepository(private val db: AppDatabase) {
      * Completes a sale in minor units: inserts the sale + items, decrements
      * stock and records sync outbox entries, all in one transaction.
      * Returns the new sale id, or -1 on failure.
+     *
+     * v1.9.0: line prices come from [CartLine.unitPriceMinor] (variant /
+     * add-ons / weighed amount included). [discountMinor] is the manual
+     * discount only; [promoDiscountMinor] is added on top of it and both
+     * are stored on the sale (discountMinor = manual + promo). Stock:
+     * variant lines decrement variant stock, normal lines decrement
+     * product stock, weighed lines (weightGrams > 0) decrement nothing —
+     * product stock counts units, not grams, so subtracting 1 would
+     * corrupt it. A non-blank [promoCode] increments the code's
+     * usedCount inside the same transaction.
      */
     suspend fun completeSale(
         lines: List<CartLine>,
@@ -152,12 +164,17 @@ class CashierRepository(private val db: AppDatabase) {
         cashPaidMinor: Long = -1L,
         transferPaidMinor: Long = 0L,
         creditMinor: Long = -1L,
-        shiftId: Long? = null
+        shiftId: Long? = null,
+        promoCode: String = "",
+        promoDiscountMinor: Long = 0L
     ): Long {
         val subtotal = SaleCalculator.subtotal(
-            lines.map { it.product.priceMinor to it.quantity }
+            lines.map { it.unitPriceMinor to it.quantity }
         )
-        val total = SaleCalculator.total(subtotal, discountMinor)
+        val effectivePromoDiscount = promoDiscountMinor.coerceAtLeast(0L)
+        val effectiveDiscount = discountMinor.coerceAtLeast(0L) +
+            effectivePromoDiscount
+        val total = SaleCalculator.total(subtotal, effectiveDiscount)
         // Split payment (v1.6.0): cash + transfer + credit must cover the
         // total. Legacy single-method calls derive the split from
         // paymentMethod + paidMinor so old behaviour is unchanged.
@@ -180,7 +197,10 @@ class CashierRepository(private val db: AppDatabase) {
             customerId = customerId,
             paymentMethod = paymentMethod,
             subtotalMinor = subtotal,
-            discountMinor = discountMinor.coerceIn(0L, subtotal),
+            discountMinor = effectiveDiscount.coerceIn(0L, subtotal),
+            promoCode = promoCode.trim(),
+            promoDiscountMinor = effectivePromoDiscount
+                .coerceIn(0L, subtotal),
             totalMinor = total,
             paidMinor = (cash + transfer).coerceIn(0L, total),
             cashPaidMinor = cash,
@@ -200,24 +220,53 @@ class CashierRepository(private val db: AppDatabase) {
                     saleId = saleId,
                     productId = it.product.id,
                     productName = it.product.name,
-                    priceMinor = it.product.priceMinor,
-                    costMinor = it.product.costMinor,
-                    quantity = it.quantity
+                    priceMinor = it.unitPriceMinor,
+                    // Weighed line: cost scales with grams (cost is per kg).
+                    costMinor = if (it.weightGrams > 0) {
+                        (it.product.costMinor * it.weightGrams + 500) / 1000
+                    } else {
+                        it.variant?.costMinor ?: it.product.costMinor
+                    },
+                    quantity = it.quantity,
+                    variantId = it.variant?.id,
+                    variantName = it.variant?.name ?: "",
+                    addonsText = it.addons.joinToString(", ") { addon ->
+                        addon.name
+                    },
+                    weightGrams = it.weightGrams
                 )
             }
             db.saleDao().insertItems(items)
-            lines.forEach { db.productDao().decrementStock(it.product.id, it.quantity) }
+            lines.forEach { line ->
+                val variant = line.variant
+                when {
+                    variant != null -> db.variantDao()
+                        .decrementStock(variant.id, line.quantity)
+                    // Weighed goods: stock counts units, not grams.
+                    line.weightGrams > 0 -> Unit
+                    else -> db.productDao()
+                        .decrementStock(line.product.id, line.quantity)
+                }
+            }
+            if (promoCode.isNotBlank()) {
+                db.promoDao().incrementUsed(promoCode.trim())
+            }
             enqueueUpsert("sales", saleId, salePayload(storedSale))
             // Items get local ids from Room; re-read them for exact payloads.
             db.saleDao().getItemsForSale(saleId).forEach { item ->
                 enqueueUpsert("sale_items", item.id, saleItemPayload(item))
             }
-            // Stock changed: queue the updated product rows too.
-            lines.forEach { line ->
-                db.productDao().getById(line.product.id)?.let { updated ->
-                    enqueueUpsert("products", updated.id, productPayload(updated))
+            // Stock changed: queue the updated product rows too. Variant
+            // and weighed lines do not change product stock, so their
+            // product rows are unchanged (variants are not synced yet).
+            lines.filter { it.variant == null && it.weightGrams == 0 }
+                .forEach { line ->
+                    db.productDao().getById(line.product.id)?.let { updated ->
+                        enqueueUpsert(
+                            "products", updated.id, productPayload(updated)
+                        )
+                    }
                 }
-            }
         }
         return saleId
     }
@@ -462,6 +511,13 @@ class CashierRepository(private val db: AppDatabase) {
             sql.execSQL("DELETE FROM shifts")
             sql.execSQL("DELETE FROM held_cart_items")
             sql.execSQL("DELETE FROM held_carts")
+            sql.execSQL("DELETE FROM purchase_items")
+            sql.execSQL("DELETE FROM purchases")
+            sql.execSQL("DELETE FROM supplier_payments")
+            sql.execSQL("DELETE FROM suppliers")
+            sql.execSQL("DELETE FROM promo_codes")
+            sql.execSQL("DELETE FROM product_addons")
+            sql.execSQL("DELETE FROM product_variants")
             sql.execSQL("DELETE FROM sync_queue")
             // Settings, currencies and user account mappings are kept.
         }
@@ -702,6 +758,222 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun productByBarcode(barcode: String): Product? =
         db.productDao().getByBarcode(barcode.trim())
 
+    // ---- Variants / add-ons / promos / suppliers (v1.9.0) ----
+    // Note: these tables are not queued for cloud sync yet and are not
+    // part of the backup file format; they live on this device only
+    // until sync/backup are extended. Sales, products and sale items
+    // (including variant/weight snapshots) keep syncing as before.
+
+    fun observeVariants(): Flow<List<ProductVariant>> =
+        db.variantDao().getAll()
+
+    fun observeAddons(): Flow<List<ProductAddon>> = db.addonDao().getAll()
+
+    fun observePromos(): Flow<List<PromoCode>> = db.promoDao().getAll()
+
+    fun observeSuppliers(): Flow<List<Supplier>> = db.supplierDao().getAll()
+
+    fun observePurchases(): Flow<List<Purchase>> =
+        db.purchaseDao().getAllDesc()
+
+    fun variantsForProduct(productId: Long): Flow<List<ProductVariant>> =
+        db.variantDao().getByProduct(productId)
+
+    fun addonsForProduct(productId: Long): Flow<List<ProductAddon>> =
+        db.addonDao().getByProduct(productId)
+
+    fun purchasesForSupplier(supplierId: Long): Flow<List<Purchase>> =
+        db.purchaseDao().getBySupplier(supplierId)
+
+    fun supplierPayments(supplierId: Long): Flow<List<SupplierPayment>> =
+        db.purchaseDao().paymentsBySupplier(supplierId)
+
+    suspend fun saveVariant(v: ProductVariant): Long =
+        db.variantDao().upsert(v)
+
+    suspend fun deleteVariant(v: ProductVariant) =
+        db.variantDao().delete(v)
+
+    suspend fun saveAddon(a: ProductAddon): Long = db.addonDao().upsert(a)
+
+    suspend fun deleteAddon(a: ProductAddon) = db.addonDao().delete(a)
+
+    suspend fun savePromo(p: PromoCode): Long =
+        db.promoDao().upsert(p.copy(code = p.code.trim()))
+
+    suspend fun deletePromo(p: PromoCode) = db.promoDao().delete(p)
+
+    /** Case-insensitive lookup; validation (active/expiry/limit) is UI-side. */
+    suspend fun promoByCode(code: String): PromoCode? =
+        db.promoDao().getByCode(code.trim())
+
+    suspend fun saveSupplier(s: Supplier): Long =
+        db.supplierDao().upsert(s)
+
+    suspend fun deleteSupplier(s: Supplier) = db.supplierDao().delete(s)
+
+    /**
+     * Amount still owed to the supplier, minor units:
+     * purchases total - paid at receiving - later payments.
+     * Negative means the supplier was overpaid.
+     */
+    suspend fun supplierBalance(supplierId: Long): Long =
+        db.purchaseDao().totalPurchases(supplierId) -
+            db.purchaseDao().totalPaidOnPurchases(supplierId) -
+            db.purchaseDao().totalPayments(supplierId)
+
+    suspend fun recordSupplierPayment(p: SupplierPayment): Long =
+        db.purchaseDao().insertPayment(
+            p.copy(amountMinor = p.amountMinor.coerceAtLeast(0L))
+        )
+
+    suspend fun purchaseItems(purchaseId: Long): List<PurchaseItem> =
+        db.purchaseDao().getItems(purchaseId)
+
+    suspend fun variantByBarcode(barcode: String): ProductVariant? =
+        db.variantDao().getByBarcode(barcode.trim())
+
+    suspend fun productByScaleCode(scaleCode: String): Product? =
+        db.productDao().getByScaleCode(scaleCode.trim())
+
+    /**
+     * Receives stock from a supplier in one transaction: inserts the
+     * purchase + items, increases product stock and sets each product's
+     * cost to the latest received cost. [lines] carry productId,
+     * costMinor (unit) and quantity; purchaseId/productName are filled
+     * in here. Lines with quantity <= 0 or unknown product are ignored.
+     * Returns the purchase id, or -1 when no valid line was given.
+     */
+    suspend fun receivePurchase(
+        supplierId: Long,
+        lines: List<PurchaseItem>,
+        paidMinor: Long,
+        note: String,
+        createdByName: String
+    ): Long {
+        val valid = mutableListOf<Pair<Product, PurchaseItem>>()
+        for (line in lines) {
+            if (line.quantity <= 0) continue
+            val product = db.productDao().getById(line.productId) ?: continue
+            valid.add(product to line)
+        }
+        if (valid.isEmpty()) return -1L
+        val total = valid.sumOf { (_, line) ->
+            line.costMinor.coerceAtLeast(0L) * line.quantity.toLong()
+        }
+        var purchaseId = -1L
+        db.withTransaction {
+            purchaseId = db.purchaseDao().insertPurchase(
+                Purchase(
+                    supplierId = supplierId,
+                    totalMinor = total,
+                    paidMinor = paidMinor.coerceIn(0L, total),
+                    note = note.trim(),
+                    createdByName = createdByName
+                )
+            )
+            db.purchaseDao().insertItems(
+                valid.map { (product, line) ->
+                    PurchaseItem(
+                        purchaseId = purchaseId,
+                        productId = product.id,
+                        productName = product.name,
+                        costMinor = line.costMinor.coerceAtLeast(0L),
+                        quantity = line.quantity
+                    )
+                }
+            )
+            valid.forEach { (product, line) ->
+                db.productDao().incrementStock(product.id, line.quantity)
+                db.productDao().updateCost(
+                    product.id, line.costMinor.coerceAtLeast(0L)
+                )
+                db.productDao().getById(product.id)?.let { updated ->
+                    enqueueUpsert("products", updated.id, productPayload(updated))
+                }
+            }
+        }
+        return purchaseId
+    }
+
+    /**
+     * Imports products (CSV/XLSX rows parsed by util/ProductImporter).
+     * A row whose barcode matches an existing product updates it (name,
+     * price, cost, stock set to the file quantity, category when given;
+     * low-stock threshold and weighed settings are kept). Other rows are
+     * inserted. Invalid rows are skipped with a reason in the report.
+     */
+    suspend fun importProducts(rows: List<ImportedProduct>): ImportReport {
+        var added = 0
+        var updated = 0
+        var skipped = 0
+        val messages = mutableListOf<String>()
+        fun note(message: String) {
+            if (messages.size < 50) messages.add(message)
+        }
+        db.withTransaction {
+            rows.forEachIndexed { index, row ->
+                val rowNo = index + 1
+                when {
+                    row.name.isBlank() -> {
+                        skipped++
+                        note("Row $rowNo: empty name")
+                    }
+                    row.priceMinor < 0 || row.costMinor < 0 -> {
+                        skipped++
+                        note("Row $rowNo (${row.name}): negative price/cost")
+                    }
+                    row.quantity < 0 -> {
+                        skipped++
+                        note("Row $rowNo (${row.name}): negative quantity")
+                    }
+                    else -> {
+                        val barcode = row.barcode.trim()
+                        val existing = if (barcode.isNotEmpty()) {
+                            db.productDao().getByBarcode(barcode)
+                        } else {
+                            null
+                        }
+                        if (existing != null) {
+                            val merged = existing.copy(
+                                name = row.name.trim(),
+                                category = row.category.trim()
+                                    .ifEmpty { existing.category },
+                                costMinor = row.costMinor,
+                                priceMinor = row.priceMinor,
+                                stock = row.quantity
+                            )
+                            db.productDao().upsert(merged)
+                            enqueueUpsert(
+                                "products", merged.id, productPayload(merged)
+                            )
+                            updated++
+                        } else {
+                            val product = Product(
+                                name = row.name.trim(),
+                                barcode = barcode,
+                                category = row.category.trim(),
+                                costMinor = row.costMinor,
+                                priceMinor = row.priceMinor,
+                                stock = row.quantity
+                            )
+                            val id = db.productDao().upsert(product)
+                            enqueueUpsert(
+                                "products", id,
+                                productPayload(product.copy(id = id))
+                            )
+                            added++
+                        }
+                    }
+                }
+            }
+        }
+        if (messages.size == 50 && skipped > 50) {
+            messages.add("... and more skipped rows")
+        }
+        return ImportReport(added, updated, skipped, messages)
+    }
+
     // ---- Backup / export raw access (v1.6.0) ----
     suspend fun allProductsOnce() = db.productDao().getAllOnce()
     suspend fun allCustomersOnce() = db.customerDao().getAllOnce()
@@ -793,7 +1065,8 @@ class CashierRepository(private val db: AppDatabase) {
             "id" to p.id, "name" to p.name, "barcode" to p.barcode,
             "category" to p.category, "costMinor" to p.costMinor,
             "priceMinor" to p.priceMinor, "stock" to p.stock,
-            "lowStockThreshold" to p.lowStockThreshold
+            "lowStockThreshold" to p.lowStockThreshold,
+            "soldByWeight" to p.soldByWeight, "scaleCode" to p.scaleCode
         )
     )
 
@@ -812,6 +1085,8 @@ class CashierRepository(private val db: AppDatabase) {
             "cashPaidMinor" to s.cashPaidMinor,
             "transferPaidMinor" to s.transferPaidMinor,
             "creditMinor" to s.creditMinor, "shiftId" to s.shiftId,
+            "promoCode" to s.promoCode,
+            "promoDiscountMinor" to s.promoDiscountMinor,
             "currencyCode" to s.currencyCode, "soldByName" to s.soldByName,
             "voided" to s.voided, "createdAt" to s.createdAt
         )
@@ -821,7 +1096,9 @@ class CashierRepository(private val db: AppDatabase) {
         listOf(
             "id" to i.id, "saleId" to i.saleId, "productId" to i.productId,
             "productName" to i.productName, "priceMinor" to i.priceMinor,
-            "costMinor" to i.costMinor, "quantity" to i.quantity
+            "costMinor" to i.costMinor, "quantity" to i.quantity,
+            "variantId" to i.variantId, "variantName" to i.variantName,
+            "addonsText" to i.addonsText, "weightGrams" to i.weightGrams
         )
     )
 
