@@ -106,6 +106,8 @@ import com.moaz.cashier.ui.components.EditorSheet
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.ExportChoiceHost
+import com.moaz.cashier.ui.components.ExportRequest
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.LoadingSkeleton
@@ -119,7 +121,6 @@ import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzRadius
-import com.moaz.cashier.util.CsvExporter
 import com.moaz.cashier.util.ImportedProduct
 import com.moaz.cashier.util.ProductImporter
 import kotlinx.coroutines.CancellationException
@@ -153,6 +154,12 @@ fun ProductsScreen(
     var importReport by remember { mutableStateOf<ImportReportUi?>(null) }
     var importing by remember { mutableStateOf(false) }
     var showToolsMenu by remember { mutableStateOf(false) }
+    var exportRequest by remember { mutableStateOf<ExportRequest?>(null) }
+    ExportChoiceHost(
+        request = exportRequest,
+        onDismiss = { exportRequest = null },
+        onMessage = viewModel::showMessage
+    )
     val importPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -395,18 +402,11 @@ fun ProductsScreen(
                                         },
                                         onClick = {
                                             showToolsMenu = false
-                                            if (!CsvExporter.shareTextFile(
-                                                    context,
-                                                    "cashier-products-template.csv",
-                                                    ProductImporter.templateCsv(),
-                                                    "text/csv",
-                                                    tr("مشاركة قالب استيراد المنتجات")
-                                                )
-                                            ) {
-                                                viewModel.showMessage(
-                                                    tr("تعذّرت مشاركة الملف — حاول مجدداً")
-                                                )
-                                            }
+                                            exportRequest = ExportRequest(
+                                                title = tr("قالب الاستيراد"),
+                                                fileName = "cashier-products-template.csv",
+                                                mimeType = "text/csv"
+                                            ) { ProductImporter.templateCsv() }
                                         }
                                     )
                                 }

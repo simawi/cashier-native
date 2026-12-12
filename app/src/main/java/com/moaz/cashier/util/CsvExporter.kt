@@ -2,6 +2,7 @@ package com.moaz.cashier.util
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.EmployeeStats
@@ -140,6 +141,22 @@ object CsvExporter {
             )
         }
         return "\uFEFF" + sb.toString()
+    }
+
+    /**
+     * Writes [content] to a SAF document the user picked with
+     * CreateDocument («حفظ في الهاتف», v1.10.11). Returns false on
+     * any failure (never throws).
+     */
+    fun writeTextFile(context: Context, uri: Uri, content: String): Boolean {
+        return try {
+            val stream = context.contentResolver.openOutputStream(uri, "wt")
+                ?: return false
+            stream.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /**

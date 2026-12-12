@@ -109,6 +109,8 @@ import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.ExportChoiceHost
+import com.moaz.cashier.ui.components.ExportRequest
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
@@ -121,7 +123,6 @@ import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.ui.theme.MzSpacing
 import com.moaz.cashier.ui.theme.ThemeMode
-import com.moaz.cashier.util.CsvExporter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -178,6 +179,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         (context.applicationContext as CashierApp).repository
     }
     var pendingRestoreText by remember { mutableStateOf<String?>(null) }
+    var exportRequest by remember { mutableStateOf<ExportRequest?>(null) }
+    ExportChoiceHost(
+        request = exportRequest,
+        onDismiss = { exportRequest = null },
+        onMessage = viewModel::showMessage
+    )
     var auditShown by remember { mutableStateOf(10) }
     var auditExpanded by rememberSaveable { mutableStateOf(false) }
     var auditQuery by rememberSaveable { mutableStateOf("") }
@@ -725,27 +732,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 PrimaryButton(
                     text = tr("تصدير نسخة احتياطية"),
                     onClick = {
-                        scope.launch {
-                            val json = try {
-                                viewModel.buildBackupJson()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                viewModel.showMessage(
-                                    e.message?.takeIf { it.isNotBlank() }
-                                        ?.let { tr(it) }
-                                        ?: tr("تعذّر إنشاء النسخة الاحتياطية — حاول مجدداً")
-                                )
-                                return@launch
-                            }
-                            val shared = json != null &&
-                                CsvExporter.shareTextFile(context, "cashier-backup.json", json, "application/json", tr("مشاركة النسخة الاحتياطية"))
-                            if (!shared) {
-                                viewModel.showMessage(
-                                    tr("تعذّرت مشاركة الملف — حاول مجدداً")
-                                )
-                            }
-                        }
+                        exportRequest = ExportRequest(
+                            title = tr("تصدير نسخة احتياطية"),
+                            fileName = "cashier-backup.json",
+                            mimeType = "application/json",
+                            failureMessage = tr("تعذّر إنشاء النسخة الاحتياطية — حاول مجدداً")
+                        ) { viewModel.buildBackupJson() }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     icon = Icons.Filled.Backup
@@ -768,7 +760,13 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Text(tr("تصدير لملفات Excel / CSV"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
+                    onClick = {
+                        exportRequest = ExportRequest(
+                            title = tr("تصدير المبيعات Excel/CSV"),
+                            fileName = "cashier-sales.csv",
+                            mimeType = "text/csv"
+                        ) { viewModel.buildSalesCsv() }
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
@@ -777,7 +775,13 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-products.csv", viewModel.buildProductsCsv(), "text/csv", tr("تصدير المنتجات"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
+                    onClick = {
+                        exportRequest = ExportRequest(
+                            title = tr("تصدير المنتجات"),
+                            fileName = "cashier-products.csv",
+                            mimeType = "text/csv"
+                        ) { viewModel.buildProductsCsv() }
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
@@ -786,7 +790,13 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-customers.csv", viewModel.buildCustomersCsv(), "text/csv", tr("تصدير العملاء والديون"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
+                    onClick = {
+                        exportRequest = ExportRequest(
+                            title = tr("تصدير العملاء والديون"),
+                            fileName = "cashier-customers.csv",
+                            mimeType = "text/csv"
+                        ) { viewModel.buildCustomersCsv() }
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)

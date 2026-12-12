@@ -51,7 +51,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +68,8 @@ import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.ExportChoiceHost
+import com.moaz.cashier.ui.components.ExportRequest
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
@@ -83,8 +84,6 @@ import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.ui.theme.MzSpacing
-import com.moaz.cashier.util.CsvExporter
-import kotlinx.coroutines.launch
 
 /** Dark-safe semantic colors: the fixed logo palette is too dark on black. */
 @Composable
@@ -118,8 +117,12 @@ fun ReportsScreen(viewModel: CashierViewModel) {
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val currencies by viewModel.currencies.collectAsState()
     var displayCode by remember { mutableStateOf<String?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
+    var exportRequest by remember { mutableStateOf<ExportRequest?>(null) }
+    ExportChoiceHost(
+        request = exportRequest,
+        onDismiss = { exportRequest = null },
+        onMessage = viewModel::showMessage
+    )
     val displayCurrency = currencies.firstOrNull { it.code == displayCode }
         ?: baseCurrency
 
@@ -554,7 +557,11 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 val exportButtons: @Composable (Modifier) -> Unit = { buttonModifier ->
                     OutlinedButton(
                         onClick = {
-                            if (!CsvExporter.shareTextFile(context, "cashier-employees.csv", viewModel.buildEmployeeStatsCsv(), "text/csv", tr("تصدير تقرير الموظفين"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً"))
+                            exportRequest = ExportRequest(
+                                title = tr("تصدير تقرير الموظفين"),
+                                fileName = "cashier-employees.csv",
+                                mimeType = "text/csv"
+                            ) { viewModel.buildEmployeeStatsCsv() }
                         },
                         modifier = buttonModifier.heightIn(min = 52.dp)
                     ) {
@@ -568,9 +575,11 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                     }
                     OutlinedButton(
                         onClick = {
-                            scope.launch {
-                                if (!CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً"))
-                            }
+                            exportRequest = ExportRequest(
+                                title = tr("تصدير المبيعات Excel/CSV"),
+                                fileName = "cashier-sales.csv",
+                                mimeType = "text/csv"
+                            ) { viewModel.buildSalesCsv() }
                         },
                         modifier = buttonModifier.heightIn(min = 52.dp)
                     ) {
