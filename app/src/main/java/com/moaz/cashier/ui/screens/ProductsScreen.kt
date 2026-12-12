@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -54,6 +55,8 @@ import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -149,6 +152,7 @@ fun ProductsScreen(
     var importPreview by remember { mutableStateOf<ImportPreview?>(null) }
     var importReport by remember { mutableStateOf<ImportReportUi?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var showToolsMenu by remember { mutableStateOf(false) }
     val importPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -345,6 +349,69 @@ fun ProductsScreen(
                             color = cashierAccentTextColor(),
                             icon = Icons.Filled.Inventory
                         )
+                        if (isManager) {
+                            Box {
+                                IconButton(onClick = { showToolsMenu = true }) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = tr("أدوات المنتجات")
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showToolsMenu,
+                                    onDismissRequest = { showToolsMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (importing) {
+                                                    tr("جارٍ قراءة الملف…")
+                                                } else {
+                                                    tr("استيراد منتجات")
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                        },
+                                        enabled = !importing,
+                                        onClick = {
+                                            showToolsMenu = false
+                                            importPicker.launch(
+                                                arrayOf(
+                                                    "text/csv",
+                                                    "text/comma-separated-values",
+                                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                    "application/octet-stream",
+                                                    "*/*"
+                                                )
+                                            )
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(tr("قالب الاستيراد")) },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Description, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showToolsMenu = false
+                                            if (!CsvExporter.shareTextFile(
+                                                    context,
+                                                    "cashier-products-template.csv",
+                                                    ProductImporter.templateCsv(),
+                                                    "text/csv",
+                                                    tr("مشاركة قالب استيراد المنتجات")
+                                                )
+                                            ) {
+                                                viewModel.showMessage(
+                                                    tr("تعذّرت مشاركة الملف — حاول مجدداً")
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 )
             }
@@ -490,59 +557,6 @@ fun ProductsScreen(
                 }
             }
 
-            if (isManager) {
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SecondaryButton(
-                            text = if (importing) {
-                                tr("جارٍ قراءة الملف…")
-                            } else {
-                                tr("استيراد منتجات")
-                            },
-                            icon = Icons.Filled.UploadFile,
-                            enabled = !importing,
-                            onClick = {
-                                importPicker.launch(
-                                    arrayOf(
-                                        "text/csv",
-                                        "text/comma-separated-values",
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "application/octet-stream",
-                                        "*/*"
-                                    )
-                                )
-                            },
-                            modifier = Modifier.weight(1.2f)
-                        )
-                        SecondaryButton(
-                            text = tr("قالب الاستيراد"),
-                            icon = Icons.Filled.Description,
-                            onClick = {
-                                if (!CsvExporter.shareTextFile(
-                                        context,
-                                        "cashier-products-template.csv",
-                                        ProductImporter.templateCsv(),
-                                        "text/csv",
-                                        tr("مشاركة قالب استيراد المنتجات")
-                                    )
-                                ) {
-                                    viewModel.showMessage(
-                                        tr("تعذّرت مشاركة الملف — حاول مجدداً")
-                                    )
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        tr("الاستيراد من ملف CSV أو Excel — حمّل القالب، املأه، ثم استورده. المنتج الموجود بالباركود أو الاسم نفسه يُحدّث ولا يتكرر."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
             if (filtered.isEmpty() && searchOrFilterActive) {
                 // Searching/filtering must never claim there are no
                 // products at all; offer one tap back to the full list.
@@ -659,6 +673,11 @@ fun ProductsScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Text(
+                        tr("الاستيراد من ملف CSV أو Excel — حمّل القالب، املأه، ثم استورده. المنتج الموجود بالباركود أو الاسم نفسه يُحدّث ولا يتكرر."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
                         trf(
                             "تم العثور على %s منتج في الملف.",

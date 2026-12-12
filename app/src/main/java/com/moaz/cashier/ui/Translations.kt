@@ -753,6 +753,7 @@ object Translations {
         "تعذّرت قراءة الملف — تأكد أنه CSV أو Excel صالح" to "Could not read the file — make sure it is a valid CSV or Excel file",
         "جارٍ قراءة الملف…" to "Reading file…",
         "استيراد منتجات" to "Import products",
+        "أدوات المنتجات" to "Product tools",
         "قالب الاستيراد" to "Import template",
         "مشاركة قالب استيراد المنتجات" to "Share product import template",
         "الاستيراد من ملف CSV أو Excel — حمّل القالب، املأه، ثم استورده. المنتج الموجود بالباركود أو الاسم نفسه يُحدّث ولا يتكرر." to "Import from a CSV or Excel file — download the template, fill it in, then import it. An existing product with the same barcode or name is updated, not duplicated.",
