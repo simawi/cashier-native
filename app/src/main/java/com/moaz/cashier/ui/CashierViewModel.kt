@@ -2970,6 +2970,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             val (title, rows) = receipt
+            val retCustomerId = (returns.value.firstOrNull { it.id == returnId }
+                ?: repo.allReturnsOnce().firstOrNull { it.id == returnId })
+                ?.customerId
+            val retCustomerName = retCustomerId?.let {
+                repo.getCustomer(it)?.name
+            }
             com.moaz.cashier.util.InvoicePrinter.shareReceiptPdf(
                 context = context,
                 shopName = shopName.value,
@@ -2977,7 +2983,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 logoPath = shopLogoPath.value,
                 title = title,
                 rows = rows,
-                fileName = "return-" + returnId + ".pdf"
+                fileName = com.moaz.cashier.util.InvoicePrinter
+                    .returnFileName(retCustomerName, returnId)
             ) { ok ->
                 if (!ok) showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
             }

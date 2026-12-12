@@ -1527,7 +1527,9 @@ fun CashierScreen(
                                 if (pdfId != null) {
                                     pendingPdfSaleId = pdfId
                                     savePdfLauncher.launch(
-                                        "invoice-" + pdfId + ".pdf"
+                                        InvoicePrinter.invoiceFileName(
+                                            invoiceCustomerName, pdfId
+                                        )
                                     )
                                 }
                             },

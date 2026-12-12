@@ -195,6 +195,25 @@ object InvoicePrinter {
     // cache/exports and sends via FileProvider. Fully offline.
     // ------------------------------------------------------------------
 
+    /** «فاتورة-<اسم العميل>-<رقم>.pdf»; walk-in sales use «زبون». */
+    fun invoiceFileName(customerName: String?, saleId: Long): String =
+        "فاتورة-" + sanitizeFileName(customerName) + "-" + saleId + ".pdf"
+
+    /** «مرتجع-<اسم العميل>-<رقم>.pdf»; walk-in sales use «زبون». */
+    fun returnFileName(customerName: String?, returnId: Long): String =
+        "مرتجع-" + sanitizeFileName(customerName) + "-" + returnId + ".pdf"
+
+    private fun sanitizeFileName(name: String?): String {
+        val cleaned = name.orEmpty()
+            .replace(Regex("[\\/:*?\"<>|\u0000-\u001F]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.')
+            .take(60)
+            .trim()
+        return cleaned.ifBlank { "زبون" }
+    }
+
     /** Keeps PDF WebViews alive until rendering finishes. */
     private val pendingPdfWebViews = mutableSetOf<WebView>()
 
@@ -216,9 +235,17 @@ object InvoicePrinter {
         } catch (t: Throwable) {
             onResult(false); return
         }
-        renderHtmlToPdf(context, html, {
-            context.contentResolver.openOutputStream(uri, "wt")
-        }, onResult)
+        renderHtmlToPdf(
+            context, html,
+            openStream = {
+                context.contentResolver.openOutputStream(uri, "wt")
+            },
+            verifyWritten = {
+                context.contentResolver.openFileDescriptor(uri, "r")
+                    ?.use { it.statSize }
+            },
+            onResult = onResult
+        )
     }
 
     fun shareInvoicePdf(
@@ -238,7 +265,7 @@ object InvoicePrinter {
         } catch (t: Throwable) {
             onResult(false); return
         }
-        sharePdf(context, html, "invoice-" + sale.id + ".pdf", onResult)
+        sharePdf(context, html, invoiceFileName(customerName, sale.id), onResult)
     }
 
     fun saveReceiptPdf(
@@ -256,9 +283,17 @@ object InvoicePrinter {
         } catch (t: Throwable) {
             onResult(false); return
         }
-        renderHtmlToPdf(context, html, {
-            context.contentResolver.openOutputStream(uri, "wt")
-        }, onResult)
+        renderHtmlToPdf(
+            context, html,
+            openStream = {
+                context.contentResolver.openOutputStream(uri, "wt")
+            },
+            verifyWritten = {
+                context.contentResolver.openFileDescriptor(uri, "r")
+                    ?.use { it.statSize }
+            },
+            onResult = onResult
+        )
     }
 
     fun shareReceiptPdf(
@@ -287,7 +322,11 @@ object InvoicePrinter {
     ) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, fileName)
-        renderHtmlToPdf(context, html, { FileOutputStream(file) }) { ok ->
+        renderHtmlToPdf(
+            context, html,
+            openStream = { FileOutputStream(file) },
+            verifyWritten = { if (file.exists()) file.length() else null }
+        ) { ok ->
             if (!ok) {
                 onResult(false)
                 return@renderHtmlToPdf
@@ -321,14 +360,18 @@ object InvoicePrinter {
         context: Context,
         html: String,
         openStream: () -> OutputStream?,
+        verifyWritten: (() -> Long?)? = null,
         onResult: (Boolean) -> Unit
     ) {
         val mainHandler = Handler(Looper.getMainLooper())
         var finished = false
         lateinit var webView: WebView
+        lateinit var timeoutRunnable: Runnable
         fun finish(ok: Boolean) {
             if (finished) return
             finished = true
+            try { mainHandler.removeCallbacks(timeoutRunnable) }
+            catch (t: Throwable) { }
             pendingPdfWebViews.remove(webView)
             try { webView.destroy() } catch (t: Throwable) { }
             onResult(ok)
@@ -338,8 +381,12 @@ object InvoicePrinter {
             WebView.enableSlowWholeDocumentDraw()
             webView = WebView(context)
             pendingPdfWebViews.add(webView)
-            val density = context.resources.displayMetrics.density
-                .takeIf { it > 0f } ?: 1f
+            // Cap raster density at 2x: full device density made the
+            // off-screen WebView bitmap huge on high-DPI phones and
+            // could fail/OOM before any bytes reached the SAF file,
+            // leaving the 0-byte file CreateDocument had created.
+            val density = (context.resources.displayMetrics.density
+                .takeIf { it > 0f } ?: 1f).coerceAtMost(2f)
             val cssWidth = 794f
             val cssPageHeight = 1123f
             val widthPx = (cssWidth * density).roundToInt()
@@ -356,7 +403,8 @@ object InvoicePrinter {
             )
             webView.layout(0, 0, widthPx, pageHeightPx)
             // Safety net: never leave the user waiting forever.
-            mainHandler.postDelayed({ finish(false) }, 15_000L)
+            timeoutRunnable = Runnable { finish(false) }
+            mainHandler.postDelayed(timeoutRunnable, 30_000L)
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (finished) return
@@ -398,7 +446,8 @@ object InvoicePrinter {
                                     val ok = try {
                                         writePdf(
                                             view, widthPx, heightPx,
-                                            pageHeightPx, openStream
+                                            pageHeightPx, openStream,
+                                            verifyWritten
                                         )
                                     } catch (t: Throwable) {
                                         false
@@ -423,7 +472,8 @@ object InvoicePrinter {
         widthPx: Int,
         heightPx: Int,
         pageHeightPx: Int,
-        openStream: () -> OutputStream?
+        openStream: () -> OutputStream?,
+        verifyWritten: (() -> Long?)? = null
     ): Boolean {
         val document = PdfDocument()
         try {
@@ -452,8 +502,30 @@ object InvoicePrinter {
                 canvas.restore()
                 document.finishPage(page)
             }
+            // Render fully to memory FIRST and prove the bytes are a
+            // real PDF before touching the destination: SAF
+            // CreateDocument creates an empty file up front, so any
+            // failure while streaming straight into it left a 0-byte
+            // «invoice» behind (owner screenshot, v1.10.16).
+            val buffer = ByteArrayOutputStream()
+            document.writeTo(buffer)
+            val bytes = buffer.toByteArray()
+            if (bytes.size < 1024 ||
+                !bytes.copyOfRange(0, 4).contentEquals(
+                    "%PDF".toByteArray(Charsets.US_ASCII)
+                )
+            ) {
+                return false
+            }
             val stream = openStream() ?: return false
-            stream.use { document.writeTo(it) }
+            stream.use {
+                it.write(bytes)
+                it.flush()
+            }
+            // Prove the destination really holds the bytes (some SAF
+            // providers report success on a truncated write).
+            val written = try { verifyWritten?.invoke() } catch (t: Throwable) { null }
+            if (written != null && written < bytes.size) return false
             return true
         } finally {
             document.close()

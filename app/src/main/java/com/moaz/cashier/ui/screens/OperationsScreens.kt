@@ -597,7 +597,9 @@ private fun SaleDetailSheet(
                     text = tr("حفظ PDF"),
                     icon = Icons.Filled.PictureAsPdf,
                     onClick = {
-                        savePdfLauncher.launch("invoice-" + sale.id + ".pdf")
+                        savePdfLauncher.launch(
+                            InvoicePrinter.invoiceFileName(customerName, sale.id)
+                        )
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -723,6 +725,7 @@ private fun ReturnForm(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val allCustomers by viewModel.customers.collectAsState()
     val returnable = remember(sale.id) { mutableStateMapOf<Long, Int>() }
     val quantities = remember(sale.id) { mutableStateMapOf<Long, Int>() }
     val restock = remember(sale.id) { mutableStateMapOf<Long, Boolean>() }
@@ -1003,7 +1006,12 @@ private fun ReturnForm(
                         onClick = {
                             pendingPdfReturnId = returnId
                             saveReturnPdfLauncher.launch(
-                                "return-" + returnId + ".pdf"
+                                InvoicePrinter.returnFileName(
+                                    allCustomers.firstOrNull {
+                                        it.id == sale.customerId
+                                    }?.name,
+                                    returnId
+                                )
                             )
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
