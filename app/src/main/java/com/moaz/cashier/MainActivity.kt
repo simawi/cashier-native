@@ -80,8 +80,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.moaz.cashier.auth.FirebaseGateState
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.screens.AuthScreen
 import com.moaz.cashier.ui.screens.CashierScreen
 import com.moaz.cashier.ui.screens.CustomersScreen
 import com.moaz.cashier.ui.screens.DashboardAction
@@ -91,6 +93,7 @@ import com.moaz.cashier.ui.screens.LoginScreen
 import com.moaz.cashier.ui.screens.ProductsScreen
 import com.moaz.cashier.ui.screens.ReportsScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
+import com.moaz.cashier.ui.screens.VerifyEmailScreen
 import com.moaz.cashier.ui.theme.CashierTheme
 import com.moaz.cashier.ui.theme.MzColors
 
@@ -116,6 +119,7 @@ class MainActivity : ComponentActivity() {
                     LocalLayoutDirection provides LayoutDirection.Rtl
                 ) {
                     val authChecked by viewModel.authChecked.collectAsState()
+                    val firebaseGate by viewModel.firebaseGate.collectAsState()
                     val currentUser by viewModel.currentUser.collectAsState()
                     val snackbarHostState = remember { SnackbarHostState() }
                     val uiMessage by viewModel.uiMessage.collectAsState()
@@ -127,18 +131,27 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // Gate order: owner account (Firebase email) first,
+                    // then the local manager/employee PIN flow. A signed-in
+                    // verified owner passes the Firebase gate offline from
+                    // the persisted session.
                     when {
                         !authChecked -> LoadingScreen()
+                        firebaseGate is FirebaseGateState.SignedOut -> {
+                            GateScaffold(snackbarHostState) {
+                                AuthScreen(viewModel)
+                            }
+                        }
+                        firebaseGate is FirebaseGateState.NeedsVerification -> {
+                            val gate =
+                                firebaseGate as FirebaseGateState.NeedsVerification
+                            GateScaffold(snackbarHostState) {
+                                VerifyEmailScreen(viewModel, gate.email)
+                            }
+                        }
                         currentUser == null -> {
-                            Scaffold(
-                                containerColor = MaterialTheme.colorScheme.background,
-                                snackbarHost = {
-                                    AppSnackbarHost(snackbarHostState)
-                                }
-                            ) { padding ->
-                                Box(modifier = Modifier.padding(padding)) {
-                                    LoginScreen(viewModel)
-                                }
+                            GateScaffold(snackbarHostState) {
+                                LoginScreen(viewModel)
                             }
                         }
                         else -> {
@@ -632,6 +645,22 @@ private fun TopBarIconButton(
     ) {
         IconButton(onClick = onClick, modifier = Modifier.size(42.dp)) {
             Icon(icon, contentDescription = description, modifier = Modifier.size(21.dp))
+        }
+    }
+}
+
+/** Full-screen gate (owner account / verify email / PIN) with snackbars. */
+@Composable
+private fun GateScaffold(
+    snackbarHostState: SnackbarHostState,
+    content: @Composable () -> Unit
+) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { AppSnackbarHost(snackbarHostState) }
+    ) { padding ->
+        Box(modifier = Modifier.padding(padding)) {
+            content()
         }
     }
 }

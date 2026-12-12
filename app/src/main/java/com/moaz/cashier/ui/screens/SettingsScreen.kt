@@ -19,7 +19,9 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Save
@@ -103,6 +105,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     var supabaseKey by remember(savedKey) { mutableStateOf(savedKey) }
 
     var showAddEmployee by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
     var resetPinFor by remember { mutableStateOf<User?>(null) }
     var showClearStep1 by remember { mutableStateOf(false) }
     var showClearStep2 by remember { mutableStateOf(false) }
@@ -124,6 +127,55 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     )
                 }
             )
+        }
+
+        // ---- Owner account (Firebase) ----
+        item {
+            SettingsSection(
+                title = "حساب صاحب المحل",
+                subtitle = "حسابك بالإيميل — الدخول اليومي للموظفين بالرقم السري",
+                icon = Icons.Filled.Email,
+                color = MzColors.Primary
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InitialAvatar(viewModel.firebaseEmail ?: "؟", size = 46.dp)
+                    Spacer(modifier = Modifier.size(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            viewModel.firebaseEmail ?: "غير مسجل الدخول",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        StatusPill(
+                            text = "إيميل مؤكد",
+                            color = MzColors.Success,
+                            icon = Icons.Filled.Email
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { showSignOutConfirm = true },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Logout,
+                        contentDescription = null,
+                        tint = MzColors.Danger
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("تسجيل الخروج من الحساب", color = MzColors.Danger)
+                }
+                Text(
+                    "تسجيل الخروج يطلب الدخول بالإيميل وكلمة السر من جديد. " +
+                        "بيانات المحل تبقى محفوظة على الهاتف كما هي.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         // ---- Shop data ----
@@ -438,6 +490,32 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
             }
         }
+    }
+
+    // ---- Full sign-out confirm (Firebase + PIN) ----
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = { Text("تسجيل الخروج من الحساب") },
+            text = {
+                Text(
+                    "سيتم تسجيل خروجك من حساب صاحب المحل (${viewModel.firebaseEmail ?: ""}) " +
+                        "ومن جلسة الرقم السري الحالية. للدخول مجدداً ستحتاج الإيميل " +
+                        "وكلمة السر واتصالاً بالإنترنت. بيانات المحل لن تُمسح. متأكد؟"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSignOutConfirm = false
+                    viewModel.firebaseSignOut()
+                }) { Text("نعم، سجّل الخروج", color = MzColors.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) {
+                    Text("إلغاء")
+                }
+            }
+        )
     }
 
     // ---- Add employee dialog ----

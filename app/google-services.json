@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "327885690887",
+    "project_id": "cashier-mz",
+    "storage_bucket": "cashier-mz.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:327885690887:android:d237ecc36de5f70199f2a2",
+        "android_client_info": {
+          "package_name": "com.moaz.cashier"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQqzHuYdPKZ9KDGTQVBaccEKUdZiIl6I0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:327885690887:android:5c1e900a275830c699f2a2",
+        "android_client_info": {
+          "package_name": "com.mz.cashier"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQqzHuYdPKZ9KDGTQVBaccEKUdZiIl6I0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

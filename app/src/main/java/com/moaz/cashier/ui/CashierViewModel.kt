@@ -3,6 +3,8 @@ package com.moaz.cashier.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.moaz.cashier.auth.FirebaseAuthManager
+import com.moaz.cashier.auth.FirebaseGateState
 import com.moaz.cashier.auth.PinHasher
 import com.moaz.cashier.data.CartLine
 import com.moaz.cashier.data.CurrencyRate
@@ -306,6 +308,105 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         val user = _currentUser.value ?: return false
         if (!user.isManager) return false
         return PinHasher.verify(PinHasher.normalizePin(pin), user.pinSalt, user.pinHash)
+    }
+
+    // ---- Owner account (Firebase Auth, spec 4.1.1) ----
+    // The owner signs in once with email + password and confirms the email
+    // via the link Firebase sends; employees keep using the PIN above.
+    // The gate is decided from the locally persisted session, so a signed-in
+    // verified owner opens the app offline. Only auth actions need internet.
+    private val firebaseAuth = FirebaseAuthManager()
+
+    private val _firebaseGate =
+        MutableStateFlow<FirebaseGateState>(firebaseAuth.gateState())
+    val firebaseGate: StateFlow<FirebaseGateState> = _firebaseGate.asStateFlow()
+
+    /** Signed-in owner email, for display in Settings. */
+    val firebaseEmail: String?
+        get() = firebaseAuth.currentEmail()
+
+    init {
+        firebaseAuth.addAuthStateListener {
+            _firebaseGate.value = firebaseAuth.gateState()
+        }
+    }
+
+    private fun refreshFirebaseGate() {
+        _firebaseGate.value = firebaseAuth.gateState()
+    }
+
+    /** onResult(null) on success; otherwise a clear Arabic error message. */
+    fun firebaseRegister(
+        email: String,
+        password: String,
+        onResult: (String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            firebaseAuth.register(email.trim(), password)
+                .onSuccess {
+                    refreshFirebaseGate()
+                    onResult(null)
+                }
+                .onFailure { onResult(firebaseAuth.arabicError(it)) }
+        }
+    }
+
+    /** onResult(null) on success; otherwise a clear Arabic error message. */
+    fun firebaseLogin(
+        email: String,
+        password: String,
+        onResult: (String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            firebaseAuth.login(email.trim(), password)
+                .onSuccess {
+                    refreshFirebaseGate()
+                    onResult(null)
+                }
+                .onFailure { onResult(firebaseAuth.arabicError(it)) }
+        }
+    }
+
+    /** onResult(null) on success; otherwise a clear Arabic error message. */
+    fun firebaseSendPasswordReset(email: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            firebaseAuth.sendPasswordReset(email.trim())
+                .onSuccess { onResult(null) }
+                .onFailure { onResult(firebaseAuth.arabicError(it)) }
+        }
+    }
+
+    /** onResult(null) on success; otherwise a clear Arabic error message. */
+    fun firebaseResendVerification(onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            firebaseAuth.resendVerification()
+                .onSuccess { onResult(null) }
+                .onFailure { onResult(firebaseAuth.arabicError(it)) }
+        }
+    }
+
+    /**
+     * "لقد أكدت حسابي": reloads the user and checks verification.
+     * onResult(verified, errorMessage) — errorMessage is null unless the
+     * check itself failed (e.g. no internet).
+     */
+    fun firebaseCheckVerified(onResult: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            firebaseAuth.reloadAndCheckVerified()
+                .onSuccess { verified ->
+                    refreshFirebaseGate()
+                    onResult(verified, null)
+                }
+                .onFailure { onResult(false, firebaseAuth.arabicError(it)) }
+        }
+    }
+
+    /** Full sign-out: Firebase session + local PIN session. */
+    fun firebaseSignOut() {
+        firebaseAuth.signOut()
+        logout()
+        refreshFirebaseGate()
+        showMessage("تم تسجيل الخروج من حساب صاحب المحل")
     }
 
     // ---- Snackbar messages ----

@@ -1,0 +1,673 @@
+package com.moaz.cashier.ui.screens
+
+import android.util.Patterns
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.moaz.cashier.R
+import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.AppTextField
+import com.moaz.cashier.ui.components.IconBadge
+import com.moaz.cashier.ui.components.PrimaryButton
+import com.moaz.cashier.ui.components.SecondaryButton
+import com.moaz.cashier.ui.theme.MzColors
+import kotlinx.coroutines.delay
+
+/**
+ * Owner-account gate (spec 4.1.1): real registration/login with email +
+ * password via Firebase Auth, with a verification link sent to the email.
+ * Shown before the manager/employee PIN flow; once the owner is signed in
+ * and verified, the session persists and the app opens offline.
+ */
+
+private enum class AuthMode { LOGIN, REGISTER, FORGOT }
+
+@Composable
+fun AuthScreen(viewModel: CashierViewModel) {
+    var mode by remember { mutableStateOf(AuthMode.LOGIN) }
+
+    AuthScaffold(viewModel = viewModel) {
+        when (mode) {
+            AuthMode.LOGIN -> LoginForm(
+                viewModel = viewModel,
+                onRegister = { mode = AuthMode.REGISTER },
+                onForgot = { mode = AuthMode.FORGOT }
+            )
+            AuthMode.REGISTER -> RegisterForm(
+                viewModel = viewModel,
+                onLogin = { mode = AuthMode.LOGIN }
+            )
+            AuthMode.FORGOT -> ForgotPasswordForm(
+                viewModel = viewModel,
+                onBack = { mode = AuthMode.LOGIN }
+            )
+        }
+    }
+}
+
+/** Shown while the signed-in owner's email is not confirmed yet. */
+@Composable
+fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
+    var checking by remember { mutableStateOf(false) }
+    var resending by remember { mutableStateOf(false) }
+    var cooldown by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(cooldown) {
+        if (cooldown > 0) {
+            delay(1000)
+            cooldown -= 1
+        }
+    }
+
+    AuthScaffold(viewModel = viewModel) {
+        AppCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(20.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                IconBadge(
+                    icon = Icons.Filled.MarkEmailRead,
+                    color = MzColors.Accent,
+                    size = 64.dp,
+                    iconSize = 32.dp
+                )
+                Text(
+                    "أكّد إيميلك",
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    "أرسلنا رابط تأكيد إلى:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    email,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MzColors.Primary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "افتح بريدك الإلكتروني ودوس على رابط التأكيد، " +
+                        "وبعدها ارجع هنا ودوس «لقد أكدت حسابي». " +
+                        "لو ما وصلك الإيميل، شوف مجلد الرسائل غير المرغوبة (Spam).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                error?.let { AuthErrorBanner(it) }
+                info?.let { AuthSuccessBanner(it) }
+                PrimaryButton(
+                    text = "لقد أكدت حسابي",
+                    onClick = {
+                        if (checking) return@PrimaryButton
+                        checking = true
+                        error = null
+                        info = null
+                        viewModel.firebaseCheckVerified { verified, message ->
+                            checking = false
+                            when {
+                                verified -> Unit // gate flips to the PIN flow
+                                message != null -> error = message
+                                else -> error =
+                                    "لسه ما تأكد الإيميل — افتح رابط التأكيد " +
+                                        "في بريدك أولاً ثم حاول مجدداً"
+                            }
+                        }
+                    },
+                    loading = checking,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.CheckCircle
+                )
+                SecondaryButton(
+                    text = when {
+                        resending -> "جارٍ الإرسال…"
+                        cooldown > 0 -> "إعادة الإرسال بعد $cooldown ثانية"
+                        else -> "إعادة إرسال رابط التأكيد"
+                    },
+                    onClick = {
+                        if (resending || cooldown > 0) return@SecondaryButton
+                        resending = true
+                        error = null
+                        info = null
+                        viewModel.firebaseResendVerification { message ->
+                            resending = false
+                            if (message == null) {
+                                cooldown = 60
+                                info = "أرسلنا رابط تأكيد جديد إلى إيميلك"
+                            } else {
+                                error = message
+                            }
+                        }
+                    },
+                    enabled = !resending && cooldown == 0 && !checking,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.Send
+                )
+                TextButton(
+                    onClick = { viewModel.firebaseSignOut() },
+                    enabled = !checking && !resending
+                ) {
+                    Icon(
+                        Icons.Filled.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("تسجيل الخروج واستخدام حساب آخر")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginForm(
+    viewModel: CashierViewModel,
+    onRegister: () -> Unit,
+    onForgot: () -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(20.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuthFormHeader(
+                title = "تسجيل دخول صاحب المحل",
+                subtitle = "ادخل بإيميلك وكلمة السر للمتابعة"
+            )
+            EmailField(
+                value = email,
+                onValueChange = { email = it },
+                enabled = !loading
+            )
+            PasswordField(
+                value = password,
+                onValueChange = { password = it },
+                label = "كلمة السر",
+                enabled = !loading
+            )
+            error?.let { AuthErrorBanner(it) }
+            PrimaryButton(
+                text = "دخول",
+                onClick = {
+                    if (loading) return@PrimaryButton
+                    error = validateEmail(email)
+                    if (error == null && password.isEmpty()) {
+                        error = "اكتب كلمة السر"
+                    }
+                    if (error != null) return@PrimaryButton
+                    loading = true
+                    viewModel.firebaseLogin(email, password) { message ->
+                        loading = false
+                        if (message != null) error = message
+                        // On success the gate moves to verify or PIN flow.
+                    }
+                },
+                loading = loading,
+                modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Filled.Login
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onForgot, enabled = !loading) {
+                    Text("نسيت كلمة السر؟")
+                }
+                TextButton(onClick = onRegister, enabled = !loading) {
+                    Text("إنشاء حساب جديد")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RegisterForm(
+    viewModel: CashierViewModel,
+    onLogin: () -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(20.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuthFormHeader(
+                title = "إنشاء حساب صاحب المحل",
+                subtitle = "حيوصلك رابط تأكيد على إيميلك لإكمال التسجيل"
+            )
+            EmailField(
+                value = email,
+                onValueChange = { email = it },
+                enabled = !loading
+            )
+            PasswordField(
+                value = password,
+                onValueChange = { password = it },
+                label = "كلمة السر (6 أحرف أو أكثر)",
+                enabled = !loading
+            )
+            PasswordField(
+                value = confirmPassword,
+                onValueChange = { confirmPassword = it },
+                label = "تأكيد كلمة السر",
+                enabled = !loading
+            )
+            error?.let { AuthErrorBanner(it) }
+            PrimaryButton(
+                text = "إنشاء الحساب",
+                onClick = {
+                    if (loading) return@PrimaryButton
+                    error = validateEmail(email)
+                        ?: when {
+                            password.length < 6 ->
+                                "كلمة السر يجب أن تكون 6 أحرف أو أكثر"
+                            password != confirmPassword ->
+                                "كلمة السر وتأكيدها غير متطابقين"
+                            else -> null
+                        }
+                    if (error != null) return@PrimaryButton
+                    loading = true
+                    viewModel.firebaseRegister(email, password) { message ->
+                        loading = false
+                        if (message != null) error = message
+                        // On success the gate moves to the verify screen.
+                    }
+                },
+                loading = loading,
+                modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Filled.PersonAdd
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "عندك حساب؟",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = onLogin, enabled = !loading) {
+                    Text("سجّل الدخول")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgotPasswordForm(
+    viewModel: CashierViewModel,
+    onBack: () -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var sent by remember { mutableStateOf(false) }
+
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(20.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuthFormHeader(
+                title = "استعادة كلمة السر",
+                subtitle = "اكتب إيميلك وحنرسل ليك رابط تعيين كلمة سر جديدة"
+            )
+            EmailField(
+                value = email,
+                onValueChange = { email = it },
+                enabled = !loading
+            )
+            error?.let { AuthErrorBanner(it) }
+            if (sent) {
+                AuthSuccessBanner(
+                    "أرسلنا رابط استعادة كلمة السر إلى إيميلك — افتحه واتبع الخطوات"
+                )
+            }
+            PrimaryButton(
+                text = "إرسال رابط الاستعادة",
+                onClick = {
+                    if (loading) return@PrimaryButton
+                    error = validateEmail(email)
+                    if (error != null) return@PrimaryButton
+                    loading = true
+                    sent = false
+                    viewModel.firebaseSendPasswordReset(email) { message ->
+                        loading = false
+                        if (message == null) sent = true else error = message
+                    }
+                },
+                loading = loading,
+                modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Filled.LockReset
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TextButton(onClick = onBack, enabled = !loading) {
+                    Text("رجوع لتسجيل الدخول")
+                }
+            }
+        }
+    }
+}
+
+/** Shared gradient + logo header, matching the PIN login screen. */
+@Composable
+private fun AuthScaffold(
+    viewModel: CashierViewModel,
+    content: @Composable () -> Unit
+) {
+    val shopName by viewModel.shopName.collectAsState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.58f),
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 520.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .shadow(
+                            elevation = 12.dp,
+                            shape = RoundedCornerShape(24.dp),
+                            clip = false
+                        )
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color.Black)
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                ) {
+                    Image(
+                        painter = painterResource(
+                            R.drawable.file_000000007d488211985af202f3499654
+                        ),
+                        contentDescription = "شعار CASHIER by MZ",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.width(292.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+                Text(
+                    text = shopName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = "CASHIER by MZ  •  حساب صاحب المحل",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(28.dp))
+
+                content()
+
+                Spacer(modifier = Modifier.height(22.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        "تسجيل الدخول مرة واحدة — بعدها يعمل التطبيق دون إنترنت",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthFormHeader(title: String, subtitle: String) {
+    Column {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun EmailField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean
+) {
+    AppTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = "الإيميل",
+        placeholder = "name@example.com",
+        leadingIcon = Icons.Filled.Email,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Email,
+            autoCorrect = false
+        ),
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun PasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    enabled: Boolean
+) {
+    var visible by remember { mutableStateOf(false) }
+    AppTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = label,
+        leadingIcon = Icons.Filled.Lock,
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(
+                    imageVector = if (visible) {
+                        Icons.Filled.VisibilityOff
+                    } else {
+                        Icons.Filled.Visibility
+                    },
+                    contentDescription = if (visible) {
+                        "إخفاء كلمة السر"
+                    } else {
+                        "إظهار كلمة السر"
+                    }
+                )
+            }
+        },
+        visualTransformation = if (visible) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            autoCorrect = false
+        ),
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+private fun validateEmail(email: String): String? {
+    val trimmed = email.trim()
+    return when {
+        trimmed.isEmpty() -> "اكتب الإيميل"
+        !Patterns.EMAIL_ADDRESS.matcher(trimmed).matches() ->
+            "صيغة الإيميل غير صحيحة"
+        else -> null
+    }
+}
+
+@Composable
+private fun AuthErrorBanner(message: String) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.ErrorOutline,
+                contentDescription = null,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthSuccessBanner(message: String) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MzColors.SuccessSoft,
+        contentColor = MzColors.Success,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.CheckCircle,
+                contentDescription = null,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
