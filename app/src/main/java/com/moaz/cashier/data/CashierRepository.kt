@@ -97,7 +97,10 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun customerDebt(customerId: Long): Long {
         val credit = db.saleDao().creditBalanceForCustomer(customerId)
         val paid = db.paymentDao().totalByCustomer(customerId)
-        return SaleCalculator.debtAfterPayment(credit, paid)
+        val debtReturns = db.saleReturnDao().getAllOnce()
+            .filter { it.customerId == customerId && it.refundMethod == "debt" }
+            .sumOf { it.totalMinor }
+        return SaleCalculator.debtAfterPayment(credit, paid + debtReturns)
     }
 
     /** Total outstanding customer debt across all customers (minor units). */
@@ -105,10 +108,15 @@ class CashierRepository(private val db: AppDatabase) {
         val credits = db.saleDao().creditBalancesByCustomer()
         val payments = db.paymentDao().totalsByCustomer()
             .associate { it.customerId to it.totalMinor }
+        val debtReturns = db.saleReturnDao().getAllOnce()
+            .filter { it.refundMethod == "debt" && it.customerId != null }
+            .groupBy { it.customerId!! }
+            .mapValues { entry -> entry.value.sumOf { it.totalMinor } }
         return credits.sumOf { credit ->
             SaleCalculator.debtAfterPayment(
                 credit.balanceMinor,
-                payments[credit.customerId] ?: 0L
+                (payments[credit.customerId] ?: 0L) +
+                    (debtReturns[credit.customerId] ?: 0L)
             )
         }
     }
@@ -140,19 +148,45 @@ class CashierRepository(private val db: AppDatabase) {
         discountMinor: Long,
         paidMinor: Long,
         currencyCode: String,
-        soldByName: String
+        soldByName: String,
+        cashPaidMinor: Long = -1L,
+        transferPaidMinor: Long = 0L,
+        creditMinor: Long = -1L,
+        shiftId: Long? = null
     ): Long {
         val subtotal = SaleCalculator.subtotal(
             lines.map { it.product.priceMinor to it.quantity }
         )
         val total = SaleCalculator.total(subtotal, discountMinor)
+        // Split payment (v1.6.0): cash + transfer + credit must cover the
+        // total. Legacy single-method calls derive the split from
+        // paymentMethod + paidMinor so old behaviour is unchanged.
+        val cash = when {
+            cashPaidMinor >= 0 -> cashPaidMinor
+            paymentMethod == "transfer" -> 0L
+            else -> paidMinor.coerceIn(0L, total)
+        }.coerceIn(0L, total)
+        val transfer = when {
+            cashPaidMinor >= 0 -> transferPaidMinor
+            paymentMethod == "transfer" -> paidMinor.coerceIn(0L, total)
+            else -> 0L
+        }.coerceIn(0L, total - cash)
+        val credit = if (creditMinor >= 0) {
+            creditMinor.coerceIn(0L, total - cash - transfer)
+        } else {
+            (total - cash - transfer).coerceAtLeast(0L)
+        }
         val sale = Sale(
             customerId = customerId,
             paymentMethod = paymentMethod,
             subtotalMinor = subtotal,
             discountMinor = discountMinor.coerceIn(0L, subtotal),
             totalMinor = total,
-            paidMinor = paidMinor.coerceIn(0L, total),
+            paidMinor = (cash + transfer).coerceIn(0L, total),
+            cashPaidMinor = cash,
+            transferPaidMinor = transfer,
+            creditMinor = credit,
+            shiftId = shiftId,
             currencyCode = currencyCode,
             soldByName = soldByName,
             createdAt = System.currentTimeMillis()
@@ -225,7 +259,19 @@ class CashierRepository(private val db: AppDatabase) {
         db.saleDao().totalSalesBetween(from, to)
 
     suspend fun totalProfitBetween(from: Long, to: Long): Long =
-        db.saleDao().totalProfitBetween(from, to)
+        db.saleDao().totalProfitBetween(from, to) -
+            db.saleReturnDao().returnedProfitBetween(from, to)
+
+    suspend fun totalReturnsBetween(from: Long, to: Long): Long =
+        db.saleReturnDao().totalBetween(from, to)
+
+    suspend fun employeeStatsBetween(from: Long, to: Long): List<EmployeeStats> =
+        db.saleDao().salesByEmployeeBetween(from, to).map { row ->
+            row.copy(
+                profitMinor = db.saleDao()
+                    .profitByEmployeeBetween(from, to, row.soldByName)
+            )
+        }
 
     suspend fun totalExpensesBetween(from: Long, to: Long): Long =
         db.expenseDao().totalBetween(from, to)
@@ -410,10 +456,336 @@ class CashierRepository(private val db: AppDatabase) {
             sql.execSQL("DELETE FROM expenses")
             sql.execSQL("DELETE FROM customers")
             sql.execSQL("DELETE FROM products")
+            sql.execSQL("DELETE FROM sale_return_items")
+            sql.execSQL("DELETE FROM sale_returns")
+            sql.execSQL("DELETE FROM cash_movements")
+            sql.execSQL("DELETE FROM shifts")
+            sql.execSQL("DELETE FROM held_cart_items")
+            sql.execSQL("DELETE FROM held_carts")
             sql.execSQL("DELETE FROM sync_queue")
             // Settings, currencies and user account mappings are kept.
         }
     }
+
+
+    // ---- Returns / exchange (v1.6.0) ----
+    val returns: Flow<List<SaleReturn>> = db.saleReturnDao().getAllDesc()
+
+    suspend fun returnsForSale(saleId: Long): List<SaleReturn> =
+        db.saleReturnDao().getBySale(saleId)
+
+    suspend fun returnItems(returnId: Long): List<SaleReturnItem> =
+        db.saleReturnDao().getItems(returnId)
+
+    /** Quantity of one sale item that can still be returned. */
+    suspend fun returnableQty(item: SaleItem): Int =
+        (item.quantity - db.saleReturnDao().returnedQtyForItem(item.id))
+            .coerceAtLeast(0)
+
+    /**
+     * Records a return against [sale]: validates quantities against what
+     * was sold minus what was already returned, restocks items flagged
+     * restocked, and queues sync entries. [lines] = (saleItem, qty, restock).
+     * Returns the new return id, or -1 when nothing valid was selected.
+     * Refund "debt" only reduces the customer's balance (no cash moves);
+     * "cash" is money handed back from the drawer.
+     */
+    suspend fun createReturn(
+        sale: Sale,
+        lines: List<Triple<SaleItem, Int, Boolean>>,
+        refundMethod: String,
+        reason: String,
+        createdByName: String,
+        shiftId: Long?
+    ): Long {
+        val valid = mutableListOf<Triple<SaleItem, Int, Boolean>>()
+        for ((item, qty, restock) in lines) {
+            val allowed = returnableQty(item)
+            val take = qty.coerceIn(0, allowed)
+            if (take > 0) valid.add(Triple(item, take, restock))
+        }
+        if (valid.isEmpty()) return -1L
+        // A return can never refund more than the sale total.
+        val total = valid.sumOf { (item, qty, _) ->
+            SaleCalculator.lineTotal(item.priceMinor, qty)
+        }.coerceAtMost(sale.totalMinor)
+        var returnId = -1L
+        db.withTransaction {
+            returnId = db.saleReturnDao().insert(
+                SaleReturn(
+                    saleId = sale.id,
+                    customerId = sale.customerId,
+                    totalMinor = total,
+                    refundMethod = refundMethod,
+                    reason = reason.trim(),
+                    createdByName = createdByName,
+                    shiftId = shiftId
+                )
+            )
+            val items = valid.map { (item, qty, restock) ->
+                SaleReturnItem(
+                    returnId = returnId,
+                    saleItemId = item.id,
+                    productId = item.productId,
+                    productName = item.productName,
+                    priceMinor = item.priceMinor,
+                    costMinor = item.costMinor,
+                    quantity = qty,
+                    restocked = restock
+                )
+            }
+            db.saleReturnDao().insertItems(items)
+            valid.forEach { (item, qty, restock) ->
+                if (restock && item.productId > 0) {
+                    db.productDao().incrementStock(item.productId, qty)
+                    db.productDao().getById(item.productId)?.let { updated ->
+                        enqueueUpsert("products", updated.id, productPayload(updated))
+                    }
+                }
+            }
+            db.saleReturnDao().getBySale(sale.id)
+                .firstOrNull { it.id == returnId }?.let { stored ->
+                    enqueueUpsert("sale_returns", stored.id, returnPayload(stored))
+                }
+            db.saleReturnDao().getItems(returnId).forEach { item ->
+                enqueueUpsert("sale_return_items", item.id, returnItemPayload(item))
+            }
+        }
+        return returnId
+    }
+
+    // ---- Shifts & drawer (v1.6.0) ----
+    fun openShift(uid: String): Flow<Shift?> = db.shiftDao().openShiftForUser(uid)
+    val recentShifts: Flow<List<Shift>> = db.shiftDao().recentShifts()
+    fun cashMovements(shiftId: Long): Flow<List<CashMovement>> =
+        db.cashMovementDao().getByShift(shiftId)
+
+    suspend fun openShift(user: User, openingCashMinor: Long): Long {
+        db.shiftDao().openShiftForUserOnce(user.uid)?.let { return it.id }
+        return db.shiftDao().insert(
+            Shift(
+                userUid = user.uid,
+                userName = user.name,
+                openingCashMinor = openingCashMinor.coerceAtLeast(0L)
+            )
+        )
+    }
+
+    suspend fun addCashMovement(movement: CashMovement): Long =
+        db.cashMovementDao().insert(movement)
+
+    /** Drawer math for one shift, all minor units. */
+    data class ShiftSummary(
+        val shift: Shift,
+        val cashSalesMinor: Long,
+        val transferSalesMinor: Long,
+        val creditSalesMinor: Long,
+        val salesCount: Int,
+        val cashReturnsMinor: Long,
+        val debtCollectedCashMinor: Long,
+        val debtCollectedTransferMinor: Long,
+        val expensesMinor: Long,
+        val cashInMinor: Long,
+        val cashOutMinor: Long,
+        val expectedCashMinor: Long
+    )
+
+    suspend fun shiftSummary(shift: Shift): ShiftSummary {
+        val from = shift.openedAt
+        val to = shift.closedAt ?: System.currentTimeMillis()
+        val sales = db.saleDao().getBetween(from, to)
+            .filter { it.shiftId == shift.id || it.soldByName == shift.userName }
+        val cashReturns = db.saleReturnDao()
+            .totalBetweenByMethod(from, to, "cash")
+        val debtCash = db.paymentDao().totalBetweenByMethod(from, to, "cash")
+        val debtTransfer = db.paymentDao().totalBetweenByMethod(from, to, "transfer")
+        val expenses = db.expenseDao().totalBetween(from, to)
+        val cashIn = db.cashMovementDao().totalByShiftAndType(shift.id, "in")
+        val cashOut = db.cashMovementDao().totalByShiftAndType(shift.id, "out")
+        val cashSales = sales.sumOf { it.cashPaidMinor }
+        val expected = shift.openingCashMinor + cashSales + debtCash +
+            cashIn - cashReturns - expenses - cashOut
+        return ShiftSummary(
+            shift = shift,
+            cashSalesMinor = cashSales,
+            transferSalesMinor = sales.sumOf { it.transferPaidMinor },
+            creditSalesMinor = sales.sumOf { it.creditMinor },
+            salesCount = sales.size,
+            cashReturnsMinor = cashReturns,
+            debtCollectedCashMinor = debtCash,
+            debtCollectedTransferMinor = debtTransfer,
+            expensesMinor = expenses,
+            cashInMinor = cashIn,
+            cashOutMinor = cashOut,
+            expectedCashMinor = expected
+        )
+    }
+
+    /** Closes the shift with the counted cash; returns the Z summary. */
+    suspend fun closeShift(
+        shift: Shift,
+        countedCashMinor: Long,
+        note: String
+    ): ShiftSummary {
+        val closed = shift.copy(
+            closedAt = System.currentTimeMillis(),
+            countedCashMinor = countedCashMinor.coerceAtLeast(0L),
+            note = note.trim()
+        )
+        val summary = shiftSummary(closed)
+        val finalShift = closed.copy(
+            expectedCashMinor = summary.expectedCashMinor,
+            differenceMinor = closed.countedCashMinor!! - summary.expectedCashMinor
+        )
+        db.shiftDao().update(finalShift)
+        return summary.copy(shift = finalShift)
+    }
+
+    // ---- Held carts (v1.6.0) ----
+    val heldCarts: Flow<List<HeldCart>> = db.heldCartDao().getAllDesc()
+
+    suspend fun holdCart(
+        label: String,
+        lines: List<CartLine>,
+        customerId: Long?,
+        discountMinor: Long,
+        createdByName: String
+    ): Long {
+        if (lines.isEmpty()) return -1L
+        var id = -1L
+        db.withTransaction {
+            id = db.heldCartDao().insert(
+                HeldCart(
+                    label = label.trim(),
+                    customerId = customerId,
+                    discountMinor = discountMinor.coerceAtLeast(0L),
+                    createdByName = createdByName
+                )
+            )
+            db.heldCartDao().insertItems(
+                lines.map {
+                    HeldCartItem(
+                        heldCartId = id,
+                        productId = it.product.id,
+                        quantity = it.quantity
+                    )
+                }
+            )
+        }
+        return id
+    }
+
+    /** Loads a held cart back into cart lines (fresh product rows/prices). */
+    suspend fun heldCartLines(heldCartId: Long): List<CartLine> =
+        db.heldCartDao().getItems(heldCartId).mapNotNull { item ->
+            db.productDao().getById(item.productId)?.let { product ->
+                CartLine(product, item.quantity.coerceIn(1, maxOf(product.stock, 1)))
+            }
+        }
+
+    suspend fun deleteHeldCart(id: Long) {
+        db.withTransaction {
+            db.heldCartDao().deleteItems(id)
+            db.heldCartDao().delete(id)
+        }
+    }
+
+    // ---- Audit log (v1.6.0) ----
+    val auditLog: Flow<List<AuditLogEntry>> = db.auditLogDao().recent()
+
+    suspend fun audit(userName: String, action: String, details: String) {
+        db.auditLogDao().insert(
+            AuditLogEntry(userName = userName, action = action, details = details)
+        )
+    }
+
+    suspend fun productByBarcode(barcode: String): Product? =
+        db.productDao().getByBarcode(barcode.trim())
+
+    // ---- Backup / export raw access (v1.6.0) ----
+    suspend fun allProductsOnce() = db.productDao().getAllOnce()
+    suspend fun allCustomersOnce() = db.customerDao().getAllOnce()
+    suspend fun allSalesOnce() = db.saleDao().getAllOnce()
+    suspend fun allSaleItemsOnce() = db.saleDao().getAllItemsOnce()
+    suspend fun allExpensesOnce() = db.expenseDao().getAllOnce()
+    suspend fun allPaymentsOnce() = db.paymentDao().getAllOnce()
+    suspend fun allReturnsOnce() = db.saleReturnDao().getAllOnce()
+    suspend fun allReturnItemsOnce() = db.saleReturnDao().getAllItemsOnce()
+    suspend fun allShiftsOnce() = db.shiftDao().getAllOnce()
+    suspend fun allCashMovementsOnce() = db.cashMovementDao().getAllOnce()
+    suspend fun allAuditOnce() = db.auditLogDao().getAllOnce()
+    suspend fun allCurrenciesOnce() = db.currencyDao().getAllOnce()
+    suspend fun allSettingsOnce() = db.settingDao().getAllOnce()
+
+    /** Replaces shop data from a backup inside one transaction. */
+    suspend fun restoreBackup(data: BackupData) {
+        db.withTransaction {
+            val sql = db.openHelper.writableDatabase
+            listOf(
+                "sale_return_items", "sale_returns", "cash_movements",
+                "shifts", "held_cart_items", "held_carts", "sale_items",
+                "sales", "payments", "expenses", "customers", "products",
+                "sync_queue"
+            ).forEach { sql.execSQL("DELETE FROM $it") }
+            data.products.forEach { db.productDao().upsert(it) }
+            data.customers.forEach { db.customerDao().upsert(it) }
+            data.sales.forEach { db.saleDao().upsertSale(it) }
+            if (data.saleItems.isNotEmpty()) db.saleDao().upsertItems(data.saleItems)
+            data.expenses.forEach { db.expenseDao().upsert(it) }
+            data.payments.forEach { db.paymentDao().upsert(it) }
+            data.returns.forEach { db.saleReturnDao().upsert(it) }
+            if (data.returnItems.isNotEmpty()) {
+                db.saleReturnDao().upsertItems(data.returnItems)
+            }
+            data.shifts.forEach { db.shiftDao().upsert(it) }
+            data.cashMovements.forEach { db.cashMovementDao().upsert(it) }
+            data.currencies.forEach { db.currencyDao().upsert(it) }
+            data.settings.forEach { (key, value) ->
+                db.settingDao().upsert(Setting(key, value))
+            }
+            // Queue everything for sync so the cloud copy matches the restore.
+            data.products.forEach {
+                enqueueUpsert("products", it.id, productPayload(it))
+            }
+            data.customers.forEach {
+                enqueueUpsert("customers", it.id, customerPayload(it))
+            }
+            data.sales.forEach { enqueueUpsert("sales", it.id, salePayload(it)) }
+            data.saleItems.forEach {
+                enqueueUpsert("sale_items", it.id, saleItemPayload(it))
+            }
+            data.expenses.forEach {
+                enqueueUpsert("expenses", it.id, expensePayload(it))
+            }
+            data.payments.forEach {
+                enqueueUpsert("payments", it.id, paymentPayload(it))
+            }
+            data.returns.forEach {
+                enqueueUpsert("sale_returns", it.id, returnPayload(it))
+            }
+            data.returnItems.forEach {
+                enqueueUpsert("sale_return_items", it.id, returnItemPayload(it))
+            }
+        }
+    }
+
+    private fun returnPayload(r: SaleReturn): String = JsonUtil.obj(
+        listOf(
+            "id" to r.id, "saleId" to r.saleId, "customerId" to r.customerId,
+            "totalMinor" to r.totalMinor, "refundMethod" to r.refundMethod,
+            "reason" to r.reason, "createdByName" to r.createdByName,
+            "shiftId" to r.shiftId, "createdAt" to r.createdAt
+        )
+    )
+
+    private fun returnItemPayload(i: SaleReturnItem): String = JsonUtil.obj(
+        listOf(
+            "id" to i.id, "returnId" to i.returnId, "saleItemId" to i.saleItemId,
+            "productId" to i.productId, "productName" to i.productName,
+            "priceMinor" to i.priceMinor, "costMinor" to i.costMinor,
+            "quantity" to i.quantity, "restocked" to i.restocked
+        )
+    )
 
     // ---- Sync payloads (JSON, minor units) ----
     private fun productPayload(p: Product): String = JsonUtil.obj(
@@ -437,6 +809,9 @@ class CashierRepository(private val db: AppDatabase) {
             "paymentMethod" to s.paymentMethod,
             "subtotalMinor" to s.subtotalMinor, "discountMinor" to s.discountMinor,
             "totalMinor" to s.totalMinor, "paidMinor" to s.paidMinor,
+            "cashPaidMinor" to s.cashPaidMinor,
+            "transferPaidMinor" to s.transferPaidMinor,
+            "creditMinor" to s.creditMinor, "shiftId" to s.shiftId,
             "currencyCode" to s.currencyCode, "soldByName" to s.soldByName,
             "voided" to s.voided, "createdAt" to s.createdAt
         )
@@ -454,6 +829,7 @@ class CashierRepository(private val db: AppDatabase) {
         listOf(
             "id" to e.id, "title" to e.title, "category" to e.category,
             "amountMinor" to e.amountMinor, "note" to e.note,
+            "createdByName" to e.createdByName,
             "createdAt" to e.createdAt
         )
     )
@@ -462,6 +838,7 @@ class CashierRepository(private val db: AppDatabase) {
         listOf(
             "id" to p.id, "customerId" to p.customerId,
             "amountMinor" to p.amountMinor, "note" to p.note,
+            "method" to p.method, "recordedByName" to p.recordedByName,
             "createdAt" to p.createdAt
         )
     )
@@ -474,3 +851,20 @@ class CashierRepository(private val db: AppDatabase) {
         )
     )
 }
+
+
+/** Full shop-data snapshot for backup export/restore (v1.6.0). */
+data class BackupData(
+    val products: List<Product>,
+    val customers: List<Customer>,
+    val sales: List<Sale>,
+    val saleItems: List<SaleItem>,
+    val expenses: List<Expense>,
+    val payments: List<Payment>,
+    val returns: List<SaleReturn>,
+    val returnItems: List<SaleReturnItem>,
+    val shifts: List<Shift>,
+    val cashMovements: List<CashMovement>,
+    val currencies: List<CurrencyRate>,
+    val settings: Map<String, String>
+)

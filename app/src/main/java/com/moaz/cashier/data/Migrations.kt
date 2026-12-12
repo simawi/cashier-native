@@ -182,3 +182,98 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         )
     }
 }
+
+/**
+ * v4 (v1.6.0 Tier-A): split-payment columns on sales, returns, shifts +
+ * cash movements, held carts, audit log, payment method / actor columns.
+ * Existing rows are backfilled from the old single paymentMethod so debt
+ * and drawer math stay correct for historical sales. Shop data preserved.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN cashPaidMinor INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN transferPaidMinor INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN creditMinor INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL("ALTER TABLE sales ADD COLUMN shiftId INTEGER")
+        // Backfill: cash sales were paid in cash; transfer in transfer;
+        // credit sales keep their down payment as cash and the rest as debt.
+        db.execSQL(
+            "UPDATE sales SET cashPaidMinor = paidMinor WHERE paymentMethod = 'cash'"
+        )
+        db.execSQL(
+            "UPDATE sales SET transferPaidMinor = paidMinor " +
+                "WHERE paymentMethod = 'transfer'"
+        )
+        db.execSQL(
+            "UPDATE sales SET cashPaidMinor = paidMinor, " +
+                "creditMinor = MAX(totalMinor - paidMinor, 0) " +
+                "WHERE paymentMethod = 'credit'"
+        )
+        db.execSQL(
+            "ALTER TABLE expenses ADD COLUMN createdByName TEXT NOT NULL DEFAULT ''"
+        )
+        db.execSQL(
+            "ALTER TABLE payments ADD COLUMN method TEXT NOT NULL DEFAULT 'cash'"
+        )
+        db.execSQL(
+            "ALTER TABLE payments ADD COLUMN recordedByName TEXT NOT NULL DEFAULT ''"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sale_returns` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`saleId` INTEGER NOT NULL, `customerId` INTEGER, " +
+                "`totalMinor` INTEGER NOT NULL, `refundMethod` TEXT NOT NULL, " +
+                "`reason` TEXT NOT NULL, `createdByName` TEXT NOT NULL, " +
+                "`shiftId` INTEGER, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sale_return_items` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`returnId` INTEGER NOT NULL, `saleItemId` INTEGER NOT NULL, " +
+                "`productId` INTEGER NOT NULL, `productName` TEXT NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, `costMinor` INTEGER NOT NULL, " +
+                "`quantity` INTEGER NOT NULL, `restocked` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `shifts` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`userUid` TEXT NOT NULL, `userName` TEXT NOT NULL, " +
+                "`openingCashMinor` INTEGER NOT NULL, " +
+                "`openedAt` INTEGER NOT NULL, `closedAt` INTEGER, " +
+                "`countedCashMinor` INTEGER, `expectedCashMinor` INTEGER, " +
+                "`differenceMinor` INTEGER, `note` TEXT NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `cash_movements` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`shiftId` INTEGER NOT NULL, `type` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `reason` TEXT NOT NULL, " +
+                "`createdByName` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `held_carts` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`label` TEXT NOT NULL, `customerId` INTEGER, " +
+                "`discountMinor` INTEGER NOT NULL, " +
+                "`createdByName` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `held_cart_items` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`heldCartId` INTEGER NOT NULL, `productId` INTEGER NOT NULL, " +
+                "`quantity` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `audit_log` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`userName` TEXT NOT NULL, `action` TEXT NOT NULL, " +
+                "`details` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+    }
+}

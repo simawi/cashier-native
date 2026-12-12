@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Store
@@ -77,7 +79,9 @@ enum class DashboardAction {
     OPEN_PRODUCTS,
     OPEN_CUSTOMERS,
     OPEN_EXPENSES,
-    OPEN_REPORTS
+    OPEN_REPORTS,
+    OPEN_SALES_HISTORY,
+    OPEN_SHIFT
 }
 
 /**
@@ -250,6 +254,27 @@ fun DashboardScreen(
                         onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
                     )
                 }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                QuickActionCard(
+                    title = tr("الفواتير والمرتجعات"),
+                    subtitle = tr("سجل البيع والإرجاع"),
+                    icon = Icons.Filled.AssignmentReturn,
+                    color = Color(0xFF2563EB),
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(DashboardAction.OPEN_SALES_HISTORY) }
+                )
+                QuickActionCard(
+                    title = tr("الوردية والصندوق"),
+                    subtitle = tr("فتح وإغلاق وتقرير Z"),
+                    icon = Icons.Filled.PointOfSale,
+                    color = Color(0xFF0F766E),
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(DashboardAction.OPEN_SHIFT) }
+                )
             }
         }
 

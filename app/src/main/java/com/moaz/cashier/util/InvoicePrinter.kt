@@ -85,6 +85,94 @@ object InvoicePrinter {
         }
     }
 
+
+    /**
+     * Prints a generic receipt (return receipt, Z-report) as titled
+     * label/value rows. A null value renders a section heading row.
+     * Never throws.
+     */
+    fun printReceipt(
+        context: Context,
+        shopName: String,
+        phone: String,
+        logoPath: String?,
+        title: String,
+        rows: List<Pair<String, String?>>
+    ) {
+        try {
+            val sb = StringBuilder()
+            sb.append("<!DOCTYPE html><html dir=\"rtl\" lang=\"ar\"><head>")
+            sb.append("<meta charset=\"utf-8\">")
+            sb.append(
+                "<style>body{font-family:sans-serif;margin:24px;color:#111}" +
+                    "h1{font-size:22px;text-align:center;margin:4px 0}" +
+                    "h2{font-size:17px;text-align:center;margin:2px 0 12px}" +
+                    ".phone{text-align:center;color:#555;margin-bottom:12px}" +
+                    "table{width:100%;border-collapse:collapse}" +
+                    "td{padding:7px 4px;border-bottom:1px solid #ddd;font-size:15px}" +
+                    "td.v{text-align:left;font-weight:bold;white-space:nowrap}" +
+                    "tr.head td{background:#eef4fb;font-weight:bold}" +
+                    "img.logo{display:block;margin:0 auto;max-height:80px}</style>"
+            )
+            sb.append("</head><body>")
+            logoDataUri(logoPath)?.let { uri ->
+                sb.append("<img class=\"logo\" src=\"").append(uri).append("\">")
+            }
+            sb.append("<h1>").append(escapeHtml(shopName)).append("</h1>")
+            if (phone.isNotBlank()) {
+                sb.append("<div class=\"phone\">")
+                    .append(escapeHtml(phone)).append("</div>")
+            }
+            sb.append("<h2>").append(escapeHtml(title)).append("</h2>")
+            sb.append("<table>")
+            for ((label, value) in rows) {
+                if (value == null) {
+                    sb.append("<tr class=\"head\"><td colspan=\"2\">")
+                        .append(escapeHtml(label)).append("</td></tr>")
+                } else {
+                    sb.append("<tr><td>").append(escapeHtml(label))
+                        .append("</td><td class=\"v\">")
+                        .append(escapeHtml(value)).append("</td></tr>")
+                }
+            }
+            sb.append("</table>")
+            sb.append(
+                "<p style=\"text-align:center;color:#777\">CASHIER by MZ</p>"
+            )
+            sb.append("</body></html>")
+
+            val jobName = "$title - $shopName"
+            val webView = WebView(context)
+            pendingWebView = webView
+            webView.settings.javaScriptEnabled = false
+            webView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    try {
+                        if (pendingWebView === view) {
+                            val printManager = context.getSystemService(
+                                Context.PRINT_SERVICE
+                            ) as? PrintManager ?: return
+                            val adapter = view.createPrintDocumentAdapter(jobName)
+                            val attributes = PrintAttributes.Builder()
+                                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                                .build()
+                            printManager.print(jobName, adapter, attributes)
+                        }
+                    } catch (e: Exception) {
+                        // Printing must never crash the app.
+                    } finally {
+                        if (pendingWebView === view) pendingWebView = null
+                    }
+                }
+            }
+            webView.loadDataWithBaseURL(null, sb.toString(), "text/html", "UTF-8", null)
+        } catch (e: Exception) {
+            // Printing must never crash the app.
+        }
+    }
+
     private fun buildHtml(
         shopName: String,
         phone: String,

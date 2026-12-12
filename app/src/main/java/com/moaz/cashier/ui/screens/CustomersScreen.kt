@@ -27,8 +27,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
@@ -43,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -96,6 +99,7 @@ fun CustomersScreen(
     val uiMessage by viewModel.uiMessage.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
+    val shopName by viewModel.shopName.collectAsState()
     val isManager = currentUser?.isManager == true
 
     var query by remember { mutableStateOf("") }
@@ -304,11 +308,22 @@ fun CustomersScreen(
                 }
             } else {
                 items(filtered, key = { it.id }) { customer ->
+                    val oldestCreditAt = sales
+                        .filter {
+                            it.customerId == customer.id &&
+                                it.creditMinor > 0 && !it.voided
+                        }
+                        .minOfOrNull { it.createdAt }
                     CustomerCard(
                         customer = customer,
                         debtMinor = debts[customer.id] ?: 0L,
                         currency = baseCurrency,
                         isManager = isManager,
+                        shopName = shopName,
+                        debtAgeDays = oldestCreditAt?.let {
+                            ((System.currentTimeMillis() - it) / 86_400_000L)
+                                .coerceAtLeast(0L)
+                        },
                         onPay = { paying = customer },
                         onDelete = { toDelete = customer }
                     )
@@ -415,13 +430,17 @@ private fun CustomerCard(
     debtMinor: Long,
     currency: CurrencyInfo,
     isManager: Boolean,
+    shopName: String,
+    debtAgeDays: Long?,
     onPay: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     AppCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp)
     ) {
+      Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             InitialAvatar(customer.name, size = 54.dp)
             Spacer(modifier = Modifier.width(12.dp))
@@ -471,6 +490,28 @@ private fun CustomerCard(
                         icon = Icons.Filled.CheckCircle
                     )
                 }
+                if (debtMinor > 0 && debtAgeDays != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.History,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MzColors.Warning
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            when (debtAgeDays) {
+                                0L -> tr("أقدم دين: اليوم")
+                                1L -> tr("أقدم دين: من يوم")
+                                else -> trf("أقدم دين: من %s يوم", debtAgeDays)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MzColors.Warning,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
@@ -518,7 +559,52 @@ private fun CustomerCard(
                 }
             }
         }
+        if (debtMinor > 0 && customer.phone.isNotBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    val digits = normalizeWhatsAppPhone(customer.phone)
+                    if (digits.isNotBlank()) {
+                        val message = trf(
+                            "السلام عليكم %s، معاك %s. بنذكّرك بلطف إنو عندك رصيد مستحق قدره %s. شاكرين تعاملك معانا، ومتى ما يناسبك السداد مرحب بيك.",
+                            customer.name,
+                            shopName.ifBlank { tr("محلنا") },
+                            MoneyMath.format(debtMinor, currency)
+                        )
+                        try {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(
+                                        "https://wa.me/" + digits +
+                                            "?text=" + android.net.Uri.encode(message)
+                                    )
+                                )
+                            )
+                        } catch (e: Exception) {
+                            // No browser/WhatsApp to open the link; nothing is sent.
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Chat,
+                    contentDescription = null,
+                    tint = Color(0xFF128C7E)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(tr("واتساب تذكير"), color = Color(0xFF128C7E))
+            }
+        }
+      }
     }
+}
+
+/** Digits-only international number for wa.me (local 0… becomes Sudan 249…). */
+private fun normalizeWhatsAppPhone(phone: String): String {
+    val digits = phone.filter { it.isDigit() }
+    return if (digits.startsWith("0")) "249" + digits.drop(1) else digits
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

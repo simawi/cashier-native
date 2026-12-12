@@ -36,6 +36,15 @@ interface ProductDao {
 
     @Query("SELECT * FROM products WHERE stock <= lowStockThreshold ORDER BY stock ASC")
     fun getLowStock(): Flow<List<Product>>
+
+    @Query("SELECT * FROM products ORDER BY name ASC")
+    suspend fun getAllOnce(): List<Product>
+
+    @Query("SELECT * FROM products WHERE barcode = :barcode LIMIT 1")
+    suspend fun getByBarcode(barcode: String): Product?
+
+    @Query("UPDATE products SET stock = stock + :qty WHERE id = :id")
+    suspend fun incrementStock(id: Long, qty: Int)
 }
 
 @Dao
@@ -54,6 +63,9 @@ interface CustomerDao {
 
     @Delete
     suspend fun delete(customer: Customer)
+
+    @Query("SELECT * FROM customers ORDER BY name ASC")
+    suspend fun getAllOnce(): List<Customer>
 }
 
 @Dao
@@ -111,18 +123,41 @@ interface SaleDao {
     suspend fun topSellersBetween(from: Long, to: Long): List<TopSeller>
 
     @Query(
-        "SELECT COALESCE(SUM(totalMinor - paidMinor), 0) FROM sales " +
-            "WHERE customerId = :customerId AND paymentMethod = 'credit' AND voided = 0"
+        "SELECT COALESCE(SUM(creditMinor), 0) FROM sales " +
+            "WHERE customerId = :customerId AND voided = 0"
     )
     suspend fun creditBalanceForCustomer(customerId: Long): Long
 
     @Query(
         "SELECT customerId AS customerId, " +
-            "COALESCE(SUM(totalMinor - paidMinor), 0) AS balanceMinor FROM sales " +
-            "WHERE customerId IS NOT NULL AND paymentMethod = 'credit' AND voided = 0 " +
+            "COALESCE(SUM(creditMinor), 0) AS balanceMinor FROM sales " +
+            "WHERE customerId IS NOT NULL AND creditMinor > 0 AND voided = 0 " +
             "GROUP BY customerId"
     )
     suspend fun creditBalancesByCustomer(): List<CustomerCredit>
+
+    @Query(
+        "SELECT soldByName, COUNT(*) AS salesCount, " +
+            "COALESCE(SUM(totalMinor), 0) AS totalMinor, 0 AS profitMinor " +
+            "FROM sales WHERE createdAt BETWEEN :from AND :to AND voided = 0 " +
+            "GROUP BY soldByName ORDER BY totalMinor DESC"
+    )
+    suspend fun salesByEmployeeBetween(from: Long, to: Long): List<EmployeeStats>
+
+    @Query(
+        "SELECT COALESCE(SUM((sale_items.priceMinor - sale_items.costMinor) " +
+            "* sale_items.quantity), 0) FROM sale_items " +
+            "INNER JOIN sales ON sale_items.saleId = sales.id " +
+            "WHERE sales.createdAt BETWEEN :from AND :to AND sales.voided = 0 " +
+            "AND sales.soldByName = :name"
+    )
+    suspend fun profitByEmployeeBetween(from: Long, to: Long, name: String): Long
+
+    @Query("SELECT * FROM sale_items")
+    suspend fun getAllItemsOnce(): List<SaleItem>
+
+    @Query("SELECT * FROM sales ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<Sale>
 }
 
 @Dao
@@ -144,6 +179,15 @@ interface ExpenseDao {
 
     @Delete
     suspend fun delete(expense: Expense)
+
+    @Query("SELECT * FROM expenses ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<Expense>
+
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM expenses " +
+            "WHERE createdAt BETWEEN :from AND :to"
+    )
+    suspend fun totalBetweenOnce(from: Long, to: Long): Long
 }
 
 @Dao
@@ -169,6 +213,15 @@ interface PaymentDao {
 
     @Delete
     suspend fun delete(payment: Payment)
+
+    @Query("SELECT * FROM payments ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<Payment>
+
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM payments " +
+            "WHERE createdAt BETWEEN :from AND :to AND method = :method"
+    )
+    suspend fun totalBetweenByMethod(from: Long, to: Long, method: String): Long
 }
 
 @Dao
@@ -181,6 +234,9 @@ interface SettingDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(setting: Setting)
+
+    @Query("SELECT * FROM settings")
+    suspend fun getAllOnce(): List<Setting>
 }
 
 @Dao
@@ -243,4 +299,148 @@ interface SyncQueueDao {
 
     @Query("DELETE FROM sync_queue WHERE syncedAt IS NOT NULL AND syncedAt < :before")
     suspend fun deleteSyncedBefore(before: Long)
+}
+
+
+@Dao
+interface SaleReturnDao {
+    @Query("SELECT * FROM sale_returns ORDER BY createdAt DESC")
+    fun getAllDesc(): Flow<List<SaleReturn>>
+
+    @Query("SELECT * FROM sale_returns WHERE saleId = :saleId ORDER BY createdAt DESC")
+    suspend fun getBySale(saleId: Long): List<SaleReturn>
+
+    @Query("SELECT * FROM sale_return_items WHERE returnId = :returnId")
+    suspend fun getItems(returnId: Long): List<SaleReturnItem>
+
+    @Query(
+        "SELECT COALESCE(SUM(quantity), 0) FROM sale_return_items " +
+            "WHERE saleItemId = :saleItemId"
+    )
+    suspend fun returnedQtyForItem(saleItemId: Long): Int
+
+    @Insert
+    suspend fun insert(ret: SaleReturn): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(ret: SaleReturn): Long
+
+    @Insert
+    suspend fun insertItems(items: List<SaleReturnItem>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItems(items: List<SaleReturnItem>)
+
+    @Query(
+        "SELECT COALESCE(SUM(totalMinor), 0) FROM sale_returns " +
+            "WHERE createdAt BETWEEN :from AND :to"
+    )
+    suspend fun totalBetween(from: Long, to: Long): Long
+
+    @Query(
+        "SELECT COALESCE(SUM(totalMinor), 0) FROM sale_returns " +
+            "WHERE createdAt BETWEEN :from AND :to AND refundMethod = :method"
+    )
+    suspend fun totalBetweenByMethod(from: Long, to: Long, method: String): Long
+
+    @Query(
+        "SELECT COALESCE(SUM((priceMinor - costMinor) * quantity), 0) " +
+            "FROM sale_return_items INNER JOIN sale_returns " +
+            "ON sale_return_items.returnId = sale_returns.id " +
+            "WHERE sale_returns.createdAt BETWEEN :from AND :to"
+    )
+    suspend fun returnedProfitBetween(from: Long, to: Long): Long
+
+    @Query("SELECT * FROM sale_returns ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<SaleReturn>
+
+    @Query("SELECT * FROM sale_return_items")
+    suspend fun getAllItemsOnce(): List<SaleReturnItem>
+}
+
+@Dao
+interface ShiftDao {
+    @Query(
+        "SELECT * FROM shifts WHERE userUid = :uid AND closedAt IS NULL " +
+            "ORDER BY openedAt DESC LIMIT 1"
+    )
+    fun openShiftForUser(uid: String): Flow<Shift?>
+
+    @Query(
+        "SELECT * FROM shifts WHERE userUid = :uid AND closedAt IS NULL " +
+            "ORDER BY openedAt DESC LIMIT 1"
+    )
+    suspend fun openShiftForUserOnce(uid: String): Shift?
+
+    @Query("SELECT * FROM shifts ORDER BY openedAt DESC LIMIT 30")
+    fun recentShifts(): Flow<List<Shift>>
+
+    @Insert
+    suspend fun insert(shift: Shift): Long
+
+    @Update
+    suspend fun update(shift: Shift)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(shift: Shift): Long
+
+    @Query("SELECT * FROM shifts ORDER BY openedAt DESC")
+    suspend fun getAllOnce(): List<Shift>
+}
+
+@Dao
+interface CashMovementDao {
+    @Query("SELECT * FROM cash_movements WHERE shiftId = :shiftId ORDER BY createdAt ASC")
+    fun getByShift(shiftId: Long): Flow<List<CashMovement>>
+
+    @Insert
+    suspend fun insert(movement: CashMovement): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(movement: CashMovement): Long
+
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM cash_movements " +
+            "WHERE shiftId = :shiftId AND type = :type"
+    )
+    suspend fun totalByShiftAndType(shiftId: Long, type: String): Long
+
+    @Query("SELECT * FROM cash_movements ORDER BY createdAt ASC")
+    suspend fun getAllOnce(): List<CashMovement>
+}
+
+@Dao
+interface HeldCartDao {
+    @Query("SELECT * FROM held_carts ORDER BY createdAt DESC")
+    fun getAllDesc(): Flow<List<HeldCart>>
+
+    @Query("SELECT * FROM held_cart_items WHERE heldCartId = :heldCartId")
+    suspend fun getItems(heldCartId: Long): List<HeldCartItem>
+
+    @Insert
+    suspend fun insert(cart: HeldCart): Long
+
+    @Insert
+    suspend fun insertItems(items: List<HeldCartItem>)
+
+    @Query("DELETE FROM held_cart_items WHERE heldCartId = :heldCartId")
+    suspend fun deleteItems(heldCartId: Long)
+
+    @Query("DELETE FROM held_carts WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface AuditLogDao {
+    @Query("SELECT * FROM audit_log ORDER BY createdAt DESC LIMIT 300")
+    fun recent(): Flow<List<AuditLogEntry>>
+
+    @Insert
+    suspend fun insert(entry: AuditLogEntry): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: AuditLogEntry): Long
+
+    @Query("SELECT * FROM audit_log ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<AuditLogEntry>
 }

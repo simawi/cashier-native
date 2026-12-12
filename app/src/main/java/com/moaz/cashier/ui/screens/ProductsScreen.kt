@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -69,6 +70,7 @@ import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
@@ -608,6 +610,7 @@ private fun ProductEditorSheet(
         mutableStateOf(product?.lowStockThreshold?.toString() ?: "5")
     }
     var error by remember { mutableStateOf<String?>(null) }
+    var showScanner by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -659,6 +662,15 @@ private fun ProductEditorSheet(
                     onValueChange = { barcode = it },
                     label = tr("الباركود"),
                     leadingIcon = Icons.Filled.QrCode2,
+                    trailingIcon = {
+                        IconButton(onClick = { showScanner = true }) {
+                            Icon(
+                                Icons.Filled.QrCodeScanner,
+                                contentDescription = tr("مسح الباركود بالكاميرا"),
+                                tint = MzColors.Accent
+                            )
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 AppTextField(
@@ -770,5 +782,15 @@ private fun ProductEditorSheet(
                 )
             }
         }
+    }
+
+    if (showScanner) {
+        BarcodeScannerDialog(
+            onDismiss = { showScanner = false },
+            onScanned = { code ->
+                barcode = code
+                showScanner = false
+            }
+        )
     }
 }

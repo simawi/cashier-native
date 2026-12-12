@@ -8,7 +8,17 @@ import com.moaz.cashier.auth.FirebaseGateState
 import com.moaz.cashier.auth.AccountAccess
 import com.moaz.cashier.auth.AccountDecision
 import com.moaz.cashier.auth.AccountState
+import com.moaz.cashier.data.AuditActions
+import com.moaz.cashier.data.AuditLogEntry
+import com.moaz.cashier.data.BackupData
 import com.moaz.cashier.data.CartLine
+import com.moaz.cashier.data.CashMovement
+import com.moaz.cashier.data.EmployeeStats
+import com.moaz.cashier.data.HeldCart
+import com.moaz.cashier.data.Sale
+import com.moaz.cashier.data.SaleItem
+import com.moaz.cashier.data.SaleReturn
+import com.moaz.cashier.data.Shift
 import com.moaz.cashier.data.CurrencyRate
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.Defaults
@@ -225,6 +235,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun isManager(): Boolean = _currentUser.value?.isManager == true
 
+    /** Writes one audit-log row for a sensitive action (v1.6.0). */
+    private fun audit(action: String, details: String) {
+        val name = _currentUser.value?.name ?: return
+        viewModelScope.launch { repo.audit(name, action, details) }
+    }
+
     /** Signed-in account email, for display in Settings. */
     val firebaseEmail: String?
         get() = firebaseAuth.currentEmail()
@@ -368,6 +384,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                             active = true
                         )
                     )
+                    audit(
+                        AuditActions.EMPLOYEE_CREATE,
+                        name.trim() + " (" + created.email + ")"
+                    )
                     showMessage(
                         if (created.verificationEmailSent) {
                             tr("تم إنشاء حساب الموظف — أرسلنا رابط التأكيد إلى إيميله")
@@ -384,6 +404,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun setUserActive(user: User, active: Boolean) {
         if (!AccountAccess.canModifyEmployee(_currentUser.value, user)) return
+        audit(
+            if (active) AuditActions.EMPLOYEE_ENABLE
+            else AuditActions.EMPLOYEE_DISABLE,
+            user.name + " (" + user.email + ")"
+        )
         viewModelScope.launch {
             repo.updateUser(user.copy(active = active))
             showMessage(if (active) tr("تم تفعيل الموظف") else tr("تم إيقاف الموظف"))
@@ -396,6 +421,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
      */
     fun removeEmployee(user: User) {
         if (!AccountAccess.canModifyEmployee(_currentUser.value, user)) return
+        audit(
+            AuditActions.EMPLOYEE_REMOVE,
+            user.name + " (" + user.email + ")"
+        )
         viewModelScope.launch {
             repo.deleteUser(user)
             showMessage(tr("تمت إزالة الموظف من هذا المحل"))
@@ -544,6 +573,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         customerId: Long?,
         paymentMethod: String,
         paidMinor: Long,
+        cashPaidMinor: Long = -1L,
+        transferPaidMinor: Long = 0L,
+        creditMinor: Long = -1L,
         onDone: (Long) -> Unit
     ) {
         val lines = _cart.value
@@ -556,7 +588,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 discountMinor = _discountMinor.value,
                 paidMinor = paidMinor,
                 currencyCode = baseCurrency.value.code,
-                soldByName = _currentUser.value?.name ?: ""
+                soldByName = _currentUser.value?.name ?: "",
+                cashPaidMinor = cashPaidMinor,
+                transferPaidMinor = transferPaidMinor,
+                creditMinor = creditMinor,
+                shiftId = currentShiftId()
             )
             if (id > 0) {
                 _cart.value = emptyList()
@@ -574,6 +610,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             showMessage(tr("تعديل المنتجات والأسعار للمدير فقط"))
             return
         }
+        audit(
+            AuditActions.PRODUCT_SAVE,
+            product.name + " — " +
+                MoneyMath.format(product.priceMinor, baseCurrency.value)
+        )
         viewModelScope.launch {
             repo.saveProduct(product)
             showMessage(tr("تم حفظ المنتج"))
@@ -583,6 +624,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteProduct(product: Product) {
         if (!isManager()) return
+        audit(AuditActions.PRODUCT_DELETE, product.name)
         viewModelScope.launch {
             repo.deleteProduct(product)
             showMessage(tr("تم حذف المنتج"))
@@ -600,6 +642,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteCustomer(customer: Customer) {
         if (!isManager()) return
+        audit(AuditActions.CUSTOMER_DELETE, customer.name)
         viewModelScope.launch {
             repo.deleteCustomer(customer)
             showMessage(tr("تم حذف العميل"))
@@ -607,8 +650,17 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun recordPayment(payment: Payment) {
+        audit(
+            AuditActions.DEBT_PAYMENT,
+            MoneyMath.format(payment.amountMinor, baseCurrency.value) +
+                " — " + payment.method
+        )
         viewModelScope.launch {
-            repo.recordPayment(payment)
+            repo.recordPayment(
+                payment.copy(
+                    recordedByName = _currentUser.value?.name ?: ""
+                )
+            )
             showMessage(tr("تم تسجيل الدفعة"))
             autoSync()
         }
@@ -622,7 +674,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun addExpense(expense: Expense) {
         if (!isManager()) return
         viewModelScope.launch {
-            repo.addExpense(expense)
+            repo.addExpense(
+                expense.copy(createdByName = _currentUser.value?.name ?: "")
+            )
             showMessage(tr("تم تسجيل المصروف"))
             autoSync()
         }
@@ -630,6 +684,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteExpense(expense: Expense) {
         if (!isManager()) return
+        audit(
+            AuditActions.EXPENSE_DELETE,
+            expense.title + " — " +
+                MoneyMath.format(expense.amountMinor, baseCurrency.value)
+        )
         viewModelScope.launch {
             repo.deleteExpense(expense)
             showMessage(tr("تم حذف المصروف"))
@@ -643,7 +702,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         val expensesTotalMinor: Long,
         val outstandingDebtMinor: Long,
         val topSellers: List<TopSeller>,
-        val dailyTotals: List<Pair<Long, Long>> // day-start millis -> total minor
+        val dailyTotals: List<Pair<Long, Long>>, // day-start millis -> total minor
+        val employeeStats: List<EmployeeStats> = emptyList(),
+        val returnsTotalMinor: Long = 0L
     )
 
     private val _report = MutableStateFlow<ReportData?>(null)
@@ -694,7 +755,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 dayStart to total
             }
             _report.value = ReportData(
-                salesTotal, profit, expensesTotal, outstandingDebt, top, daily
+                salesTotal, profit, expensesTotal, outstandingDebt, top, daily,
+                employeeStats = repo.employeeStatsBetween(start, end),
+                returnsTotalMinor = repo.totalReturnsBetween(start, end)
             )
         }
     }
@@ -785,6 +848,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     // ---- Demo data / wipe (manager-only) ----
     fun loadDemoData(onDone: () -> Unit = {}) {
         if (!isManager()) return
+        audit(AuditActions.DEMO_DATA, tr("تحميل البيانات التجريبية"))
         viewModelScope.launch {
             repo.loadDemoData()
             showMessage(tr("تم تحميل البيانات التجريبية"))
@@ -810,6 +874,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearAllData(onDone: () -> Unit = {}) {
         if (!isManager()) return
+        audit(AuditActions.CLEAR_DATA, tr("مسح كل بيانات المحل"))
         viewModelScope.launch {
             repo.clearAllData()
             showMessage(tr("تم مسح كل البيانات"))
@@ -849,5 +914,379 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             items = items,
             customerName = customerName
         )
+    }
+
+    // ---- v1.6.0: returns, shifts, held carts, audit, backup/export ----
+    val returns: StateFlow<List<SaleReturn>> = repo.returns
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val heldCarts: StateFlow<List<HeldCart>> = repo.heldCarts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val auditLog: StateFlow<List<AuditLogEntry>> = repo.auditLog
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recentShifts: StateFlow<List<Shift>> = repo.recentShifts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _openShift = MutableStateFlow<Shift?>(null)
+    val openShift: StateFlow<Shift?> = _openShift.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            var shiftJob: kotlinx.coroutines.Job? = null
+            _currentUser.collect { user ->
+                shiftJob?.cancel()
+                if (user == null) {
+                    _openShift.value = null
+                } else {
+                    shiftJob = viewModelScope.launch {
+                        repo.openShift(user.uid).collect {
+                            _openShift.value = it
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun currentShiftId(): Long? = _openShift.value?.id
+
+    fun cashMovements(shiftId: Long) = repo.cashMovements(shiftId)
+
+    fun openShift(openingCashMinor: Long, onDone: (Boolean) -> Unit = {}) {
+        val user = _currentUser.value ?: run { onDone(false); return }
+        viewModelScope.launch {
+            repo.openShift(user, openingCashMinor)
+            audit(
+                AuditActions.SHIFT_OPEN,
+                MoneyMath.format(openingCashMinor, baseCurrency.value)
+            )
+            showMessage(tr("تم فتح الوردية"))
+            onDone(true)
+        }
+    }
+
+    fun addCashMovement(type: String, amountMinor: Long, reason: String) {
+        val shift = _openShift.value ?: run {
+            showMessage(tr("افتح وردية أولاً"))
+            return
+        }
+        if (amountMinor <= 0) {
+            showMessage(tr("أدخل مبلغاً صحيحاً أكبر من صفر"))
+            return
+        }
+        audit(
+            AuditActions.CASH_MOVEMENT,
+            type + " " + MoneyMath.format(amountMinor, baseCurrency.value) +
+                " — " + reason
+        )
+        viewModelScope.launch {
+            repo.addCashMovement(
+                CashMovement(
+                    shiftId = shift.id,
+                    type = type,
+                    amountMinor = amountMinor,
+                    reason = reason.trim(),
+                    createdByName = _currentUser.value?.name ?: ""
+                )
+            )
+            showMessage(tr("تم تسجيل حركة الكاش"))
+        }
+    }
+
+    suspend fun shiftSummary(shift: Shift) = repo.shiftSummary(shift)
+
+    fun closeShift(
+        countedCashMinor: Long,
+        note: String,
+        onDone: (CashierRepository.ShiftSummary?) -> Unit
+    ) {
+        val shift = _openShift.value ?: run { onDone(null); return }
+        viewModelScope.launch {
+            val summary = repo.closeShift(shift, countedCashMinor, note)
+            audit(
+                AuditActions.SHIFT_CLOSE,
+                trf(
+                    "المتوقع %s — المعدود %s — الفرق %s",
+                    MoneyMath.format(summary.expectedCashMinor, baseCurrency.value),
+                    MoneyMath.format(countedCashMinor, baseCurrency.value),
+                    MoneyMath.format(
+                        summary.shift.differenceMinor ?: 0L, baseCurrency.value
+                    )
+                )
+            )
+            showMessage(tr("تم إغلاق الوردية"))
+            onDone(summary)
+        }
+    }
+
+    /** Holds the current cart under [label] and clears the POS. */
+    fun holdCurrentCart(label: String, customerId: Long?) {
+        val lines = _cart.value
+        if (lines.isEmpty()) {
+            showMessage(tr("السلة فارغة — اختر منتجاً أولاً"))
+            return
+        }
+        viewModelScope.launch {
+            val id = repo.holdCart(
+                label = label.ifBlank {
+                    trf("فاتورة معلّقة %s", heldCarts.value.size + 1)
+                },
+                lines = lines,
+                customerId = customerId,
+                discountMinor = _discountMinor.value,
+                createdByName = _currentUser.value?.name ?: ""
+            )
+            if (id > 0) {
+                _cart.value = emptyList()
+                _discountMinor.value = 0L
+                showMessage(tr("تم تعليق الفاتورة"))
+            }
+        }
+    }
+
+    /** Resumes a held cart into the POS (replacing the current cart). */
+    fun resumeHeldCart(held: HeldCart, onDone: (Long?) -> Unit = {}) {
+        viewModelScope.launch {
+            val lines = repo.heldCartLines(held.id)
+            if (lines.isEmpty()) {
+                showMessage(tr("منتجات الفاتورة المعلّقة لم تعد موجودة"))
+                onDone(null)
+                return@launch
+            }
+            _cart.value = lines
+            _discountMinor.value = held.discountMinor
+            repo.deleteHeldCart(held.id)
+            showMessage(tr("تم استرجاع الفاتورة المعلّقة"))
+            onDone(held.customerId)
+        }
+    }
+
+    fun deleteHeldCart(held: HeldCart) {
+        viewModelScope.launch {
+            repo.deleteHeldCart(held.id)
+            showMessage(tr("تم حذف الفاتورة المعلّقة"))
+        }
+    }
+
+    suspend fun saleWithItems(saleId: Long): Pair<Sale?, List<SaleItem>> =
+        repo.getSaleWithItems(saleId)
+
+    suspend fun returnableQty(item: SaleItem): Int = repo.returnableQty(item)
+
+    fun createReturn(
+        sale: Sale,
+        lines: List<Triple<SaleItem, Int, Boolean>>,
+        refundMethod: String,
+        reason: String,
+        onDone: (Long) -> Unit
+    ) {
+        viewModelScope.launch {
+            val id = repo.createReturn(
+                sale = sale,
+                lines = lines,
+                refundMethod = refundMethod,
+                reason = reason,
+                createdByName = _currentUser.value?.name ?: "",
+                shiftId = currentShiftId()
+            )
+            if (id > 0) {
+                audit(
+                    AuditActions.SALE_RETURN,
+                    trf("فاتورة %s — %s", sale.id, refundMethod)
+                )
+                showMessage(tr("تم تسجيل المرتجع"))
+                autoSync()
+            } else {
+                showMessage(tr("اختر كمية صالحة للإرجاع"))
+            }
+            onDone(id)
+        }
+    }
+
+    /** Void (cancel) a whole sale — manager only, audited. */
+    fun voidSale(sale: Sale) {
+        if (!isManager()) {
+            showMessage(tr("إلغاء الفواتير للمدير فقط"))
+            return
+        }
+        audit(
+            AuditActions.SALE_VOID,
+            trf(
+                "فاتورة %s — %s", sale.id,
+                MoneyMath.format(sale.totalMinor, baseCurrency.value)
+            )
+        )
+        viewModelScope.launch {
+            repo.voidSale(sale.id)
+            showMessage(tr("تم إلغاء الفاتورة"))
+            autoSync()
+        }
+    }
+
+    suspend fun productByBarcode(barcode: String): Product? =
+        repo.productByBarcode(barcode)
+
+    /** Adds a scanned product to the cart; false when unknown/out of stock. */
+    fun addScannedToCart(barcode: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val product = repo.productByBarcode(barcode)
+            if (product == null) {
+                showMessage(trf("لا يوجد منتج بالباركود %s", barcode))
+                onResult(false)
+            } else if (product.stock <= 0) {
+                showMessage(trf("نفد من المخزون: %s", product.name))
+                onResult(false)
+            } else {
+                addToCart(product)
+                showMessage(trf("تمت إضافة %s", product.name))
+                onResult(true)
+            }
+        }
+    }
+
+    // ---- Backup / export (manager only) ----
+    suspend fun buildBackupJson(): String? {
+        if (!isManager()) return null
+        val data = BackupData(
+            products = repo.allProductsOnce(),
+            customers = repo.allCustomersOnce(),
+            sales = repo.allSalesOnce(),
+            saleItems = repo.allSaleItemsOnce(),
+            expenses = repo.allExpensesOnce(),
+            payments = repo.allPaymentsOnce(),
+            returns = repo.allReturnsOnce(),
+            returnItems = repo.allReturnItemsOnce(),
+            shifts = repo.allShiftsOnce(),
+            cashMovements = repo.allCashMovementsOnce(),
+            currencies = repo.allCurrenciesOnce(),
+            settings = repo.allSettingsOnce().associate { it.key to it.value }
+        )
+        audit(AuditActions.BACKUP_EXPORT, shopName.value)
+        return com.moaz.cashier.util.BackupManager.export(data, shopName.value)
+    }
+
+    fun restoreBackupJson(text: String, onDone: (Boolean) -> Unit) {
+        if (!isManager()) {
+            onDone(false)
+            return
+        }
+        val data = com.moaz.cashier.util.BackupManager.parse(text)
+        if (data == null) {
+            showMessage(tr("الملف ليس نسخة احتياطية صالحة من CASHIER by MZ"))
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            repo.restoreBackup(data)
+            audit(
+                AuditActions.BACKUP_RESTORE,
+                trf(
+                    "%s منتج — %s فاتورة",
+                    data.products.size, data.sales.size
+                )
+            )
+            showMessage(tr("تمت استعادة النسخة الاحتياطية"))
+            autoSync()
+            onDone(true)
+        }
+    }
+
+    suspend fun buildSalesCsv(): String =
+        com.moaz.cashier.util.CsvExporter.salesCsv(
+            repo.allSalesOnce(),
+            repo.allCustomersOnce().associate { it.id to it.name },
+            baseCurrency.value
+        )
+
+    suspend fun buildProductsCsv(): String =
+        com.moaz.cashier.util.CsvExporter.productsCsv(
+            repo.allProductsOnce(), baseCurrency.value
+        )
+
+    suspend fun buildCustomersCsv(): String {
+        val customers = repo.allCustomersOnce()
+        val debts = customers.associate { it.id to repo.customerDebt(it.id) }
+        return com.moaz.cashier.util.CsvExporter.customersCsv(
+            customers, debts, baseCurrency.value
+        )
+    }
+
+    fun buildEmployeeStatsCsv(): String =
+        com.moaz.cashier.util.CsvExporter.employeeStatsCsv(
+            _report.value?.employeeStats ?: emptyList(), baseCurrency.value
+        )
+
+    /** Printable return receipt rows for InvoicePrinter.printReceipt. */
+    suspend fun returnReceiptRows(
+        returnId: Long
+    ): Pair<String, List<Pair<String, String?>>>? {
+        val ret = returns.value.firstOrNull { it.id == returnId }
+            ?: repo.allReturnsOnce().firstOrNull { it.id == returnId }
+            ?: return null
+        val items = repo.returnItems(returnId)
+        val currency = baseCurrency.value
+        val rows = mutableListOf<Pair<String, String?>>()
+        rows.add(trf("مرتجع رقم %s", ret.id) to trf("من فاتورة %s", ret.saleId))
+        items.forEach { item ->
+            rows.add(
+                item.productName + " × " + item.quantity to
+                    MoneyMath.format(
+                        SaleCalculator.lineTotal(item.priceMinor, item.quantity),
+                        currency
+                    )
+            )
+        }
+        rows.add(
+            tr("إجمالي المرتجع") to MoneyMath.format(ret.totalMinor, currency)
+        )
+        rows.add(
+            tr("طريقة الرد") to if (ret.refundMethod == "debt") {
+                tr("خصم من دين العميل")
+            } else {
+                tr("نقداً")
+            }
+        )
+        if (ret.reason.isNotBlank()) rows.add(tr("السبب") to ret.reason)
+        if (ret.createdByName.isNotBlank()) {
+            rows.add(tr("بواسطة") to ret.createdByName)
+        }
+        return tr("إيصال مرتجع") to rows
+    }
+
+    /** Printable Z-report rows for InvoicePrinter.printReceipt. */
+    fun zReportRows(
+        summary: CashierRepository.ShiftSummary
+    ): Pair<String, List<Pair<String, String?>>> {
+        val currency = baseCurrency.value
+        fun money(minor: Long) = MoneyMath.format(minor, currency)
+        val shift = summary.shift
+        val rows = mutableListOf<Pair<String, String?>>()
+        rows.add(tr("الكاشير") to shift.userName)
+        rows.add(tr("عدد الفواتير") to summary.salesCount.toString())
+        rows.add(tr("مبيعات نقدية") to money(summary.cashSalesMinor))
+        rows.add(tr("مبيعات تحويل") to money(summary.transferSalesMinor))
+        rows.add(tr("مبيعات بالدين") to money(summary.creditSalesMinor))
+        rows.add(tr("مرتجعات نقدية") to money(summary.cashReturnsMinor))
+        rows.add(
+            tr("تحصيل ديون نقداً") to money(summary.debtCollectedCashMinor)
+        )
+        rows.add(
+            tr("تحصيل ديون تحويل") to money(summary.debtCollectedTransferMinor)
+        )
+        rows.add(tr("مصروفات") to money(summary.expensesMinor))
+        rows.add(tr("فكة افتتاحية") to money(shift.openingCashMinor))
+        rows.add(tr("إدخال كاش") to money(summary.cashInMinor))
+        rows.add(tr("إخراج كاش") to money(summary.cashOutMinor))
+        rows.add(tr("الكاش المتوقع") to money(summary.expectedCashMinor))
+        shift.countedCashMinor?.let {
+            rows.add(tr("الكاش المعدود") to money(it))
+        }
+        shift.differenceMinor?.let {
+            rows.add(tr("الفرق زيادة/نقص") to money(it))
+        }
+        if (shift.note.isNotBlank()) rows.add(tr("ملاحظة") to shift.note)
+        return tr("تقرير إغلاق الوردية Z") to rows
     }
 }

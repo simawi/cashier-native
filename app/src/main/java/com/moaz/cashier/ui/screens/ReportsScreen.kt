@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.People
@@ -40,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +77,8 @@ import com.moaz.cashier.ui.components.SectionHeader
 import com.moaz.cashier.ui.components.StatCard
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.util.CsvExporter
+import kotlinx.coroutines.launch
 
 /** Reports — manager only, with KPI cards, chart and ranked top sellers. */
 @Composable
@@ -92,6 +98,8 @@ fun ReportsScreen(viewModel: CashierViewModel) {
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val currencies by viewModel.currencies.collectAsState()
     var displayCode by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val displayCurrency = currencies.firstOrNull { it.code == displayCode }
         ?: baseCurrency
 
@@ -268,6 +276,27 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatCard(
+                        label = tr("إجمالي المرتجعات"),
+                        minor = convert(data.returnsTotalMinor),
+                        currency = displayCurrency,
+                        icon = Icons.Filled.Undo,
+                        color = Color(0xFFB45309),
+                        subtitle = periodLabel,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatCard(
+                        label = tr("صافي المبيعات بعد المرتجعات"),
+                        minor = convert(data.salesTotalMinor - data.returnsTotalMinor),
+                        currency = displayCurrency,
+                        icon = Icons.Filled.TrendingUp,
+                        color = MzColors.Accent,
+                        subtitle = periodLabel,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 AppCard(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = if (data.outstandingDebtMinor > 0) {
@@ -361,6 +390,110 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+
+            item {
+                SectionHeader(
+                    title = tr("تقارير الموظفين"),
+                    subtitle = trf("مبيعات وربح كل موظف في %s", periodLabel)
+                )
+            }
+            if (data.employeeStats.isEmpty()) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.People,
+                            title = tr("لا توجد مبيعات موظفين بعد"),
+                            message = tr("ستظهر مبيعات كل موظف هنا بعد تسجيل عمليات بيع في الفترة.")
+                        )
+                    }
+                }
+            } else {
+                itemsIndexed(
+                    data.employeeStats,
+                    key = { index, stat -> "${stat.soldByName}-$index" }
+                ) { _, stat ->
+                    AppCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            InitialAvatar(stat.soldByName.ifBlank { "؟" }, size = 50.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stat.soldByName.ifBlank { tr("بدون اسم") },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    trf("%s فاتورة", stat.salesCount),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        tr("الربح") + ": ",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    MoneyText(
+                                        convert(stat.profitMinor),
+                                        displayCurrency,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MzColors.Success
+                                    )
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    tr("إجمالي المبيعات"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                MoneyText(
+                                    convert(stat.totalMinor),
+                                    displayCurrency,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            CsvExporter.shareTextFile(context, "cashier-employees.csv", viewModel.buildEmployeeStatsCsv(), "text/csv", tr("تصدير تقرير الموظفين"))
+                        },
+                        modifier = Modifier.weight(1f).height(52.dp)
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("تصدير تقرير الموظفين"), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(52.dp)
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("تصدير المبيعات Excel/CSV"), maxLines = 1)
                     }
                 }
             }

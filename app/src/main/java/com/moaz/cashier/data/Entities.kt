@@ -37,12 +37,19 @@ data class Customer(
 data class Sale(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val customerId: Long? = null,
-    /** cash | transfer | credit */
+    /** cash | transfer | credit | split (v1.6.0) */
     val paymentMethod: String = "cash",
     val subtotalMinor: Long = 0,
     val discountMinor: Long = 0,
     val totalMinor: Long = 0,
     val paidMinor: Long = 0,
+    /** Split payment breakdown (v1.6.0); paidMinor = cash + transfer. */
+    val cashPaidMinor: Long = 0,
+    val transferPaidMinor: Long = 0,
+    /** Amount left as customer debt on this sale (0 when fully paid). */
+    val creditMinor: Long = 0,
+    /** Open shift this sale belongs to, when one was open (v1.6.0). */
+    val shiftId: Long? = null,
     /** Base currency code the amounts are stored in (e.g. "SDG"). */
     val currencyCode: String = "SDG",
     /** Name of the user who rang the sale (manager/employee audit). */
@@ -69,6 +76,7 @@ data class Expense(
     val category: String = "",
     val amountMinor: Long = 0,
     val note: String = "",
+    val createdByName: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -77,6 +85,9 @@ data class Payment(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val customerId: Long = 0,
     val amountMinor: Long = 0,
+    /** cash | transfer (debt collection method, v1.6.0) */
+    val method: String = "cash",
+    val recordedByName: String = "",
     val note: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
@@ -218,3 +229,121 @@ object Defaults {
     const val BASE_CURRENCY = "SDG"
     const val PHONE = ""
 }
+
+/** A return/exchange against an original sale (v1.6.0). */
+@Entity(tableName = "sale_returns")
+data class SaleReturn(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val saleId: Long = 0,
+    val customerId: Long? = null,
+    val totalMinor: Long = 0,
+    /** cash = refund handed back; debt = reduced from customer debt. */
+    val refundMethod: String = "cash",
+    val reason: String = "",
+    val createdByName: String = "",
+    val shiftId: Long? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "sale_return_items")
+data class SaleReturnItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val returnId: Long = 0,
+    val saleItemId: Long = 0,
+    val productId: Long = 0,
+    val productName: String = "",
+    val priceMinor: Long = 0,
+    val costMinor: Long = 0,
+    val quantity: Int = 1,
+    /** False when the goods came back damaged and stay out of stock. */
+    val restocked: Boolean = true
+)
+
+/** One cashier shift with drawer reconciliation / Z-report (v1.6.0). */
+@Entity(tableName = "shifts")
+data class Shift(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val userUid: String = "",
+    val userName: String = "",
+    val openingCashMinor: Long = 0,
+    val openedAt: Long = System.currentTimeMillis(),
+    val closedAt: Long? = null,
+    val countedCashMinor: Long? = null,
+    val expectedCashMinor: Long? = null,
+    val differenceMinor: Long? = null,
+    val note: String = ""
+) {
+    val isOpen: Boolean get() = closedAt == null
+}
+
+/** Cash put into / taken out of the drawer during a shift (v1.6.0). */
+@Entity(tableName = "cash_movements")
+data class CashMovement(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val shiftId: Long = 0,
+    /** in | out */
+    val type: String = "in",
+    val amountMinor: Long = 0,
+    val reason: String = "",
+    val createdByName: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/** A parked (held) cart, persisted so it survives app restarts (v1.6.0). */
+@Entity(tableName = "held_carts")
+data class HeldCart(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val label: String = "",
+    val customerId: Long? = null,
+    val discountMinor: Long = 0,
+    val createdByName: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "held_cart_items")
+data class HeldCartItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val heldCartId: Long = 0,
+    val productId: Long = 0,
+    val quantity: Int = 1
+)
+
+/** Sensitive-action audit trail, manager-only viewer (v1.6.0). */
+@Entity(tableName = "audit_log")
+data class AuditLogEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val userName: String = "",
+    /** Stable action key, e.g. SALE_RETURN, PRODUCT_DELETE (see AuditActions). */
+    val action: String = "",
+    val details: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+object AuditActions {
+    const val SALE_RETURN = "SALE_RETURN"
+    const val SALE_VOID = "SALE_VOID"
+    const val PRODUCT_SAVE = "PRODUCT_SAVE"
+    const val PRODUCT_DELETE = "PRODUCT_DELETE"
+    const val CUSTOMER_DELETE = "CUSTOMER_DELETE"
+    const val DEBT_PAYMENT = "DEBT_PAYMENT"
+    const val EXPENSE_DELETE = "EXPENSE_DELETE"
+    const val SHIFT_OPEN = "SHIFT_OPEN"
+    const val SHIFT_CLOSE = "SHIFT_CLOSE"
+    const val CASH_MOVEMENT = "CASH_MOVEMENT"
+    const val EMPLOYEE_CREATE = "EMPLOYEE_CREATE"
+    const val EMPLOYEE_DISABLE = "EMPLOYEE_DISABLE"
+    const val EMPLOYEE_ENABLE = "EMPLOYEE_ENABLE"
+    const val EMPLOYEE_REMOVE = "EMPLOYEE_REMOVE"
+    const val CLEAR_DATA = "CLEAR_DATA"
+    const val BACKUP_EXPORT = "BACKUP_EXPORT"
+    const val BACKUP_RESTORE = "BACKUP_RESTORE"
+    const val DEMO_DATA = "DEMO_DATA"
+}
+
+/** Per-employee sales/profit report row (v1.6.0). */
+data class EmployeeStats(
+    val soldByName: String,
+    val salesCount: Int,
+    val totalMinor: Long,
+    val profitMinor: Long
+)

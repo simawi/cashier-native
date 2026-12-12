@@ -1,0 +1,157 @@
+package com.moaz.cashier.util
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import com.moaz.cashier.data.Customer
+import com.moaz.cashier.data.EmployeeStats
+import com.moaz.cashier.data.Product
+import com.moaz.cashier.data.Sale
+import com.moaz.cashier.money.CurrencyInfo
+import com.moaz.cashier.money.MoneyMath
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * CSV export (opens in Excel) + share-sheet helpers (v1.6.0).
+ * Amounts are written as plain major-unit numbers for spreadsheets.
+ */
+object CsvExporter {
+
+    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+
+    private fun esc(value: String): String =
+        "\"" + value.replace("\"", "\"\"") + "\""
+
+    private fun row(vararg cells: String): String =
+        cells.joinToString(",") { esc(it) }
+
+    private fun amount(minor: Long, currency: CurrencyInfo): String =
+        MoneyMath.formatPlain(minor, currency.digits)
+
+    fun salesCsv(
+        sales: List<Sale>,
+        customersById: Map<Long, String>,
+        currency: CurrencyInfo
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine(
+            row(
+                "invoice", "date", "customer", "method", "subtotal",
+                "discount", "total", "cash", "transfer", "credit",
+                "currency", "soldBy"
+            )
+        )
+        sales.filter { !it.voided }.forEach { s ->
+            sb.appendLine(
+                row(
+                    s.id.toString(),
+                    dateFormat.format(Date(s.createdAt)),
+                    s.customerId?.let { customersById[it] } ?: "",
+                    s.paymentMethod,
+                    amount(s.subtotalMinor, currency),
+                    amount(s.discountMinor, currency),
+                    amount(s.totalMinor, currency),
+                    amount(s.cashPaidMinor, currency),
+                    amount(s.transferPaidMinor, currency),
+                    amount(s.creditMinor, currency),
+                    s.currencyCode,
+                    s.soldByName
+                )
+            )
+        }
+        return sb.toString()
+    }
+
+    fun productsCsv(products: List<Product>, currency: CurrencyInfo): String {
+        val sb = StringBuilder()
+        sb.appendLine(
+            row(
+                "id", "name", "barcode", "category", "cost", "price",
+                "stock", "lowStockThreshold", "currency"
+            )
+        )
+        products.forEach { p ->
+            sb.appendLine(
+                row(
+                    p.id.toString(), p.name, p.barcode, p.category,
+                    amount(p.costMinor, currency),
+                    amount(p.priceMinor, currency),
+                    p.stock.toString(), p.lowStockThreshold.toString(),
+                    currency.code
+                )
+            )
+        }
+        return sb.toString()
+    }
+
+    fun customersCsv(
+        customers: List<Customer>,
+        debtById: Map<Long, Long>,
+        currency: CurrencyInfo
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine(row("id", "name", "phone", "note", "debt", "currency"))
+        customers.forEach { c ->
+            sb.appendLine(
+                row(
+                    c.id.toString(), c.name, c.phone, c.note,
+                    amount(debtById[c.id] ?: 0L, currency), currency.code
+                )
+            )
+        }
+        return sb.toString()
+    }
+
+    fun employeeStatsCsv(
+        stats: List<EmployeeStats>,
+        currency: CurrencyInfo
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine(
+            row("employee", "salesCount", "totalSales", "profit", "currency")
+        )
+        stats.forEach { s ->
+            sb.appendLine(
+                row(
+                    s.soldByName, s.salesCount.toString(),
+                    amount(s.totalMinor, currency),
+                    amount(s.profitMinor, currency), currency.code
+                )
+            )
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Writes [content] to cache and opens the Android share sheet.
+     * Returns false when sharing is unavailable (never throws).
+     */
+    fun shareTextFile(
+        context: Context,
+        fileName: String,
+        content: String,
+        mimeType: String,
+        chooserTitle: String
+    ): Boolean {
+        return try {
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = File(dir, fileName)
+            file.writeText(content, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(
+                context, context.packageName + ".fileprovider", file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, chooserTitle))
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+}

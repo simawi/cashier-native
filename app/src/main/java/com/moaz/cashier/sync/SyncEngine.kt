@@ -240,6 +240,10 @@ class SyncEngine(private val db: AppDatabase) {
                             discountMinor = row.longField("discountMinor", 0),
                             totalMinor = row.longField("totalMinor", 0),
                             paidMinor = row.longField("paidMinor", 0),
+                            cashPaidMinor = row.longField("cashPaidMinor", 0),
+                            transferPaidMinor = row.longField("transferPaidMinor", 0),
+                            creditMinor = row.longField("creditMinor", 0),
+                            shiftId = row.longFieldOrNull("shiftId"),
                             currencyCode = row.stringField("currencyCode") ?: "SDG",
                             soldByName = row.stringField("soldByName") ?: "",
                             voided = row.boolField("voided"),
@@ -266,6 +270,7 @@ class SyncEngine(private val db: AppDatabase) {
                             category = row.stringField("category") ?: "",
                             amountMinor = row.longField("amountMinor", 0),
                             note = row.stringField("note") ?: "",
+                            createdByName = row.stringField("createdByName") ?: "",
                             createdAt = row.longField("createdAt", System.currentTimeMillis())
                         )
                     )
@@ -274,8 +279,38 @@ class SyncEngine(private val db: AppDatabase) {
                             id = row.longField("id", 0),
                             customerId = row.longField("customerId", 0),
                             amountMinor = row.longField("amountMinor", 0),
+                            method = row.stringField("method") ?: "cash",
+                            recordedByName = row.stringField("recordedByName") ?: "",
                             note = row.stringField("note") ?: "",
                             createdAt = row.longField("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                    "sale_returns" -> db.saleReturnDao().upsert(
+                        com.moaz.cashier.data.SaleReturn(
+                            id = row.longField("id", 0),
+                            saleId = row.longField("saleId", 0),
+                            customerId = row.longFieldOrNull("customerId"),
+                            totalMinor = row.longField("totalMinor", 0),
+                            refundMethod = row.stringField("refundMethod") ?: "cash",
+                            reason = row.stringField("reason") ?: "",
+                            createdByName = row.stringField("createdByName") ?: "",
+                            shiftId = row.longFieldOrNull("shiftId"),
+                            createdAt = row.longField("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                    "sale_return_items" -> db.saleReturnDao().upsertItems(
+                        listOf(
+                            com.moaz.cashier.data.SaleReturnItem(
+                                id = row.longField("id", 0),
+                                returnId = row.longField("returnId", 0),
+                                saleItemId = row.longField("saleItemId", 0),
+                                productId = row.longField("productId", 0),
+                                productName = row.stringField("productName") ?: "",
+                                priceMinor = row.longField("priceMinor", 0),
+                                costMinor = row.longField("costMinor", 0),
+                                quantity = row.intField("quantity", 1),
+                                restocked = row.boolField("restocked")
+                            )
                         )
                     )
                     else -> continue
@@ -326,7 +361,8 @@ class SyncEngine(private val db: AppDatabase) {
         /** Pull order respects references (sales before their items). */
         private val PULL_COLLECTIONS = listOf(
             "currencies", "products", "customers",
-            "sales", "sale_items", "expenses", "payments"
+            "sales", "sale_items", "expenses", "payments",
+            "sale_returns", "sale_return_items"
         )
 
         /** Per-call network timeout so offline sync never hangs the UI. */

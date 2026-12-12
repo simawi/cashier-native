@@ -5,6 +5,10 @@
     <!-- Firebase Auth + Firestore cloud sync. The app works fully offline
          when sync is not configured. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Barcode scanning in POS / product editor (v1.6.0). Optional:
+         the app works fully without a camera. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
         android:name=".CashierApp"
@@ -27,6 +31,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Shares exported CSV / backup files (v1.6.0). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

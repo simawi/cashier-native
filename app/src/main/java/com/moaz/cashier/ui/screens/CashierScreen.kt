@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -49,8 +50,13 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -90,6 +96,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.moaz.cashier.data.HeldCart
 import com.moaz.cashier.data.Product
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.data.SaleItem
@@ -98,6 +105,7 @@ import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
@@ -112,6 +120,9 @@ import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MoneyLargeStyle
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.util.InvoicePrinter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 /**
@@ -120,7 +131,11 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CashierScreen(viewModel: CashierViewModel) {
+fun CashierScreen(
+    viewModel: CashierViewModel,
+    onOpenSalesHistory: () -> Unit = {},
+    onOpenShift: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val products by viewModel.products.collectAsState()
@@ -132,6 +147,8 @@ fun CashierScreen(viewModel: CashierViewModel) {
     val shopLogoPath by viewModel.shopLogoPath.collectAsState()
     val currencies by viewModel.currencies.collectAsState()
     val displayCurrencyCode by viewModel.displayCurrencyCode.collectAsState()
+    val heldCarts by viewModel.heldCarts.collectAsState()
+    val discountMinorState by viewModel.discountMinor.collectAsState()
 
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
@@ -147,8 +164,17 @@ fun CashierScreen(viewModel: CashierViewModel) {
     var invoiceCustomerName by remember { mutableStateOf<String?>(null) }
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showCheckout by remember { mutableStateOf(false) }
+    var splitCashText by remember { mutableStateOf("") }
+    var splitTransferText by remember { mutableStateOf("") }
+    var splitCreditText by remember { mutableStateOf("") }
+    var showScanner by remember { mutableStateOf(false) }
+    var showHoldDialog by remember { mutableStateOf(false) }
+    var holdLabelText by remember { mutableStateOf("") }
+    var showHeldList by remember { mutableStateOf(false) }
+    var pendingResume by remember { mutableStateOf<HeldCart?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val heldSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val categories = remember(products) {
         products.map { it.category.trim() }
@@ -177,6 +203,17 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     .thenBy { it.name.lowercase() }
             )
     }
+    LaunchedEffect(discountMinorState) {
+        val typed = MoneyMath.parse(discountText, baseCurrency.digits) ?: 0L
+        if (typed != discountMinorState) {
+            discountText = if (discountMinorState == 0L) {
+                ""
+            } else {
+                MoneyMath.formatPlain(discountMinorState, baseCurrency.digits)
+            }
+        }
+    }
+
     val cartQuantities = remember(cart) {
         cart.associate { it.product.id to it.quantity }
     }
@@ -188,6 +225,14 @@ fun CashierScreen(viewModel: CashierViewModel) {
     val remainingMinor = (totalMinor - paidMinor).coerceAtLeast(0L)
     val displayCurrency = currencies.firstOrNull { it.code == displayCurrencyCode }
         ?: baseCurrency
+    val splitCashMinor = MoneyMath.parse(splitCashText, baseCurrency.digits) ?: 0L
+    val splitTransferMinor =
+        MoneyMath.parse(splitTransferText, baseCurrency.digits) ?: 0L
+    val splitCreditMinor = MoneyMath.parse(splitCreditText, baseCurrency.digits) ?: 0L
+    val splitAllocatedMinor = splitCashMinor + splitTransferMinor + splitCreditMinor
+    val splitRemainingMinor = totalMinor - splitAllocatedMinor
+    val splitFieldsValid = listOf(splitCashText, splitTransferText, splitCreditText)
+        .all { it.isBlank() || MoneyMath.parse(it, baseCurrency.digits) != null }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -197,19 +242,88 @@ fun CashierScreen(viewModel: CashierViewModel) {
                 title = tr("نقطة البيع"),
                 subtitle = tr("اختر المنتجات ثم أكمل الدفع"),
                 trailing = {
-                    StatusPill(
-                        text = trf("%s في السلة", cartItemCount),
-                        color = MzColors.Accent,
-                        icon = Icons.Filled.ShoppingCart
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(contentAlignment = Alignment.Center) {
+                            IconButton(
+                                onClick = { showHeldList = true },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.PauseCircle,
+                                    contentDescription = tr("الفواتير المعلّقة"),
+                                    tint = MzColors.Accent,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            if (heldCarts.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MzColors.Warning,
+                                    contentColor = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(20.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            heldCarts.size.toString(),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        StatusPill(
+                            text = trf("%s في السلة", cartItemCount),
+                            color = MzColors.Accent,
+                            icon = Icons.Filled.ShoppingCart
+                        )
+                    }
                 }
             )
-            Spacer(modifier = Modifier.height(14.dp))
-            SearchField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = tr("ابحث بالاسم أو الباركود…")
-            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton(
+                    text = tr("الفواتير والمرتجعات"),
+                    onClick = onOpenSalesHistory,
+                    modifier = Modifier.weight(1.25f),
+                    icon = Icons.Filled.ReceiptLong
+                )
+                SecondaryButton(
+                    text = tr("الوردية"),
+                    onClick = onOpenShift,
+                    modifier = Modifier.weight(1f),
+                    icon = Icons.Filled.Schedule
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = tr("ابحث بالاسم أو الباركود…"),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { showScanner = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.QrCodeScanner,
+                            contentDescription = tr("مسح الباركود"),
+                            modifier = Modifier.size(27.dp)
+                        )
+                    }
+                }
+            }
             if (categories.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -495,9 +609,16 @@ fun CashierScreen(viewModel: CashierViewModel) {
                         modifier = Modifier.weight(1f),
                         onClick = { method = "credit" }
                     )
+                    PaymentOption(
+                        label = tr("مقسّم"),
+                        icon = Icons.Filled.CallSplit,
+                        selected = method == "split",
+                        modifier = Modifier.weight(1f),
+                        onClick = { method = "split" }
+                    )
                 }
 
-                if (method == "credit") {
+                if (method == "credit" || (method == "split" && splitCreditMinor > 0)) {
                     Spacer(modifier = Modifier.height(12.dp))
                     SecondaryButton(
                         text = customers.firstOrNull {
@@ -509,6 +630,119 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     )
                 }
 
+                if (method == "split") {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        tr("وزّع الإجمالي على طرق الدفع"),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AppTextField(
+                        value = splitCashText,
+                        onValueChange = { splitCashText = it },
+                        label = trf("نقداً (%s)", baseCurrency.symbol),
+                        placeholder = "0",
+                        leadingIcon = Icons.Filled.Payments,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AppTextField(
+                        value = splitTransferText,
+                        onValueChange = { splitTransferText = it },
+                        label = trf("تحويل (%s)", baseCurrency.symbol),
+                        placeholder = "0",
+                        leadingIcon = Icons.Filled.SwapHoriz,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AppTextField(
+                        value = splitCreditText,
+                        onValueChange = { splitCreditText = it },
+                        label = trf("دين (%s)", baseCurrency.symbol),
+                        placeholder = "0",
+                        leadingIcon = Icons.Filled.CreditCard,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val rest = totalMinor - splitTransferMinor -
+                                    splitCreditMinor
+                                if (rest >= 0) {
+                                    splitCashText = MoneyMath.formatPlain(
+                                        rest,
+                                        baseCurrency.digits
+                                    )
+                                }
+                            },
+                            label = { Text(tr("الباقي نقداً")) }
+                        )
+                        if (splitCashText.isNotBlank() ||
+                            splitTransferText.isNotBlank() ||
+                            splitCreditText.isNotBlank()
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    splitCashText = ""
+                                    splitTransferText = ""
+                                    splitCreditText = ""
+                                },
+                                label = { Text(tr("مسح التوزيع")) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = when {
+                            splitRemainingMinor == 0L ->
+                                MzColors.Success.copy(alpha = 0.12f)
+                            splitRemainingMinor > 0 ->
+                                MzColors.Warning.copy(alpha = 0.12f)
+                            else -> MaterialTheme.colorScheme.errorContainer
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp,
+                                vertical = 14.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                when {
+                                    splitRemainingMinor == 0L ->
+                                        tr("تم توزيع كامل المبلغ")
+                                    splitRemainingMinor > 0 ->
+                                        tr("المتبقي للتوزيع")
+                                    else -> tr("المبلغ الموزّع يزيد عن الإجمالي")
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MoneyText(
+                                minor = kotlin.math.abs(splitRemainingMinor),
+                                currency = baseCurrency,
+                                style = MoneyLargeStyle,
+                                color = when {
+                                    splitRemainingMinor == 0L -> MzColors.Success
+                                    splitRemainingMinor > 0 -> MzColors.Warning
+                                    else -> MaterialTheme.colorScheme.error
+                                }
+                            )
+                        }
+                    }
+                } else {
                 Spacer(modifier = Modifier.height(14.dp))
                 AppTextField(
                     value = paidText,
@@ -586,6 +820,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                         }
                     }
                 }
+                }
 
                 message?.let {
                     Spacer(modifier = Modifier.height(12.dp))
@@ -616,9 +851,42 @@ fun CashierScreen(viewModel: CashierViewModel) {
                             message = tr("اختر العميل أولاً لإتمام البيع بالدين")
                             return@PrimaryButton
                         }
+                        if (method == "split") {
+                            if (!splitFieldsValid ||
+                                splitAllocatedMinor != totalMinor
+                            ) {
+                                message = tr(
+                                    "وزّع كامل المبلغ على نقداً وتحويل ودين قبل الإتمام"
+                                )
+                                return@PrimaryButton
+                            }
+                            if (splitCreditMinor > 0 &&
+                                selectedCustomerId == null
+                            ) {
+                                message = tr("اختر العميل أولاً لإتمام البيع بالدين")
+                                return@PrimaryButton
+                            }
+                        }
                         val paidAmount = when (method) {
                             "credit" -> paidMinor
+                            "split" -> splitCashMinor + splitTransferMinor
                             else -> if (paidText.isBlank()) totalMinor else paidMinor
+                        }
+                        val cashPaidAmount = when (method) {
+                            "cash" -> minOf(paidAmount, totalMinor)
+                            "transfer" -> 0L
+                            "credit" -> paidAmount
+                            else -> splitCashMinor
+                        }
+                        val transferPaidAmount = when (method) {
+                            "transfer" -> minOf(paidAmount, totalMinor)
+                            "split" -> splitTransferMinor
+                            else -> 0L
+                        }
+                        val creditAmount = when (method) {
+                            "credit" -> (totalMinor - paidAmount).coerceAtLeast(0L)
+                            "split" -> splitCreditMinor
+                            else -> 0L
                         }
                         // Capture everything the printed invoice needs before
                         // the cart is cleared on success.
@@ -635,9 +903,12 @@ fun CashierScreen(viewModel: CashierViewModel) {
                         val soldBySnapshot = viewModel.currentUser.value?.name ?: ""
                         val currencyCodeSnapshot = baseCurrency.code
                         viewModel.completeSale(
-                            selectedCustomerId,
-                            method,
-                            paidAmount
+                            customerId = selectedCustomerId,
+                            paymentMethod = method,
+                            paidMinor = paidAmount,
+                            cashPaidMinor = cashPaidAmount,
+                            transferPaidMinor = transferPaidAmount,
+                            creditMinor = creditAmount
                         ) { saleId ->
                             if (saleId > 0) {
                                 invoicePrintSale = Sale(
@@ -648,6 +919,9 @@ fun CashierScreen(viewModel: CashierViewModel) {
                                     discountMinor = discountSnapshot,
                                     totalMinor = totalSnapshot,
                                     paidMinor = paidAmount,
+                                    cashPaidMinor = cashPaidAmount,
+                                    transferPaidMinor = transferPaidAmount,
+                                    creditMinor = creditAmount,
                                     currencyCode = currencyCodeSnapshot,
                                     soldByName = soldBySnapshot,
                                     createdAt = System.currentTimeMillis()
@@ -664,6 +938,9 @@ fun CashierScreen(viewModel: CashierViewModel) {
                                 }
                                 invoiceCustomerName = customerNameSnapshot
                                 paidText = ""
+                                splitCashText = ""
+                                splitTransferText = ""
+                                splitCreditText = ""
                                 discountText = ""
                                 selectedCustomerId = null
                                 message = null
@@ -680,8 +957,280 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     enabled = cart.isNotEmpty(),
                     icon = Icons.Filled.CheckCircle
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                SecondaryButton(
+                    text = tr("تعليق الفاتورة"),
+                    onClick = {
+                        message = null
+                        showHoldDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = cart.isNotEmpty(),
+                    icon = Icons.Filled.PauseCircle
+                )
             }
         }
+    }
+
+    if (showScanner) {
+        BarcodeScannerDialog(
+            onDismiss = { showScanner = false },
+            onScanned = { code ->
+                showScanner = false
+                viewModel.addScannedToCart(code) {}
+            }
+        )
+    }
+
+    if (showHoldDialog) {
+        AlertDialog(
+            onDismissRequest = { showHoldDialog = false },
+            title = { Text(tr("تعليق الفاتورة")) },
+            text = {
+                Column {
+                    Text(
+                        tr("اكتب اسماً يميّز هذه الفاتورة لاسترجاعها لاحقاً."),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    AppTextField(
+                        value = holdLabelText,
+                        onValueChange = { holdLabelText = it },
+                        label = tr("اسم الفاتورة المعلّقة"),
+                        placeholder = tr("مثال: زبون أبو أحمد")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.holdCurrentCart(
+                        holdLabelText.trim(),
+                        selectedCustomerId
+                    )
+                    holdLabelText = ""
+                    paidText = ""
+                    splitCashText = ""
+                    splitTransferText = ""
+                    splitCreditText = ""
+                    discountText = ""
+                    selectedCustomerId = null
+                    message = null
+                    showHoldDialog = false
+                    showCheckout = false
+                }) {
+                    Text(tr("تعليق"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHoldDialog = false }) {
+                    Text(tr("إلغاء"))
+                }
+            }
+        )
+    }
+
+    if (showHeldList) {
+        ModalBottomSheet(
+            onDismissRequest = { showHeldList = false },
+            sheetState = heldSheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(
+                        icon = Icons.Filled.PauseCircle,
+                        color = MzColors.Warning,
+                        size = 46.dp,
+                        iconSize = 24.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tr("الفواتير المعلّقة"),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            trf("%s فاتورة بانتظار الاسترجاع", heldCarts.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                if (heldCarts.isEmpty()) {
+                    EmptyState(
+                        icon = Icons.Filled.PauseCircle,
+                        title = tr("لا توجد فواتير معلّقة"),
+                        message = tr("علّق فاتورة من شاشة الدفع لتظهر هنا.")
+                    )
+                } else {
+                    val timeFormat = remember {
+                        SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+                    }
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 520.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(heldCarts, key = { it.id }) { held ->
+                            AppCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(14.dp)
+                            ) {
+                                Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        InitialAvatar(
+                                            held.label.ifBlank {
+                                                tr("فاتورة معلّقة")
+                                            },
+                                            size = 44.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                held.label.ifBlank {
+                                                    tr("فاتورة معلّقة")
+                                                },
+                                                style = MaterialTheme.typography
+                                                    .titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                if (held.createdByName.isNotBlank()) {
+                                                    trf(
+                                                        "%s • بواسطة %s",
+                                                        timeFormat.format(
+                                                            Date(held.createdAt)
+                                                        ),
+                                                        held.createdByName
+                                                    )
+                                                } else {
+                                                    timeFormat.format(
+                                                        Date(held.createdAt)
+                                                    )
+                                                },
+                                                style = MaterialTheme.typography
+                                                    .bodySmall,
+                                                color = MaterialTheme.colorScheme
+                                                    .onSurfaceVariant
+                                            )
+                                            customers.firstOrNull {
+                                                it.id == held.customerId
+                                            }?.let { customer ->
+                                                Text(
+                                                    customer.name,
+                                                    style = MaterialTheme.typography
+                                                        .bodySmall,
+                                                    color = MaterialTheme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (held.discountMinor > 0) {
+                                            StatusPill(
+                                                text = tr("فيها خصم"),
+                                                color = MzColors.Warning
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TextButton(onClick = {
+                                            if (cart.isNotEmpty()) {
+                                                pendingResume = held
+                                            } else {
+                                                viewModel.resumeHeldCart(held) {
+                                                    customerId ->
+                                                    selectedCustomerId = customerId
+                                                }
+                                                paidText = ""
+                                                splitCashText = ""
+                                                splitTransferText = ""
+                                                splitCreditText = ""
+                                                message = null
+                                                showHeldList = false
+                                            }
+                                        }) {
+                                            Icon(
+                                                Icons.Filled.PlayArrow,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(tr("استرجاع"))
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        TextButton(onClick = {
+                                            viewModel.deleteHeldCart(held)
+                                        }) {
+                                            Icon(
+                                                Icons.Filled.Delete,
+                                                contentDescription = null,
+                                                tint = MzColors.Danger,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                tr("حذف"),
+                                                color = MzColors.Danger
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingResume?.let { held ->
+        AlertDialog(
+            onDismissRequest = { pendingResume = null },
+            title = { Text(tr("استبدال السلة الحالية؟")) },
+            text = {
+                Text(
+                    tr(
+                        "السلة الحالية ليست فارغة، وسيتم استبدالها بالفاتورة المعلّقة."
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingResume = null
+                    viewModel.resumeHeldCart(held) { customerId ->
+                        selectedCustomerId = customerId
+                    }
+                    paidText = ""
+                    splitCashText = ""
+                    splitTransferText = ""
+                    splitCreditText = ""
+                    message = null
+                    showHeldList = false
+                }) {
+                    Text(tr("استبدال واسترجاع"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingResume = null }) {
+                    Text(tr("إلغاء"))
+                }
+            }
+        )
     }
 
     if (showCustomerPicker) {

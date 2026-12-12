@@ -97,6 +97,8 @@ import com.moaz.cashier.ui.screens.BlockedAccountScreen
 import com.moaz.cashier.ui.screens.ManagerSetupScreen
 import com.moaz.cashier.ui.screens.ProductsScreen
 import com.moaz.cashier.ui.screens.ReportsScreen
+import com.moaz.cashier.ui.screens.SalesHistoryScreen
+import com.moaz.cashier.ui.screens.ShiftScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
 import com.moaz.cashier.ui.screens.VerifyEmailScreen
 import com.moaz.cashier.ui.theme.CashierTheme
@@ -514,12 +516,36 @@ class MainActivity : ComponentActivity() {
                                                             navigateTo("reports")
                                                         }
                                                     }
+                                                    DashboardAction.OPEN_SALES_HISTORY ->
+                                                        navigateTo("sales")
+                                                    DashboardAction.OPEN_SHIFT ->
+                                                        navigateTo("shift")
                                                 }
                                             }
                                         )
                                     }
                                     composable("cashier") {
-                                        CashierScreen(viewModel)
+                                        CashierScreen(
+                                            viewModel = viewModel,
+                                            onOpenSalesHistory = {
+                                                navigateTo("sales")
+                                            },
+                                            onOpenShift = {
+                                                navigateTo("shift")
+                                            }
+                                        )
+                                    }
+                                    composable("sales") {
+                                        SalesHistoryScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navigateTo("cashier") }
+                                        )
+                                    }
+                                    composable("shift") {
+                                        ShiftScreen(
+                                            viewModel = viewModel,
+                                            onBack = { navigateTo("home") }
+                                        )
                                     }
                                     composable("products") {
                                         ProductsScreen(

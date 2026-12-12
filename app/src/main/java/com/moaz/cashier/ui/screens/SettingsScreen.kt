@@ -21,7 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -57,6 +63,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +87,7 @@ import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.ThemeMode
+import com.moaz.cashier.util.CsvExporter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,6 +118,28 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val lastSyncAt by viewModel.lastSyncAt.collectAsState()
     val shopLogoPath by viewModel.shopLogoPath.collectAsState()
     val language by viewModel.language.collectAsState()
+    val auditLog by viewModel.auditLog.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingRestoreText by remember { mutableStateOf<String?>(null) }
+    var auditShown by remember { mutableStateOf(20) }
+    val restorePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val text = try {
+                    context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.use { it.readText() }
+                } catch (e: Exception) {
+                    null
+                }
+                kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.Main
+                ) { pendingRestoreText = text }
+            }
+        }
+    }
 
     var name by remember(shopName) { mutableStateOf(shopName) }
     var phoneValue by remember(phone) { mutableStateOf(phone) }
@@ -510,6 +540,68 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
         }
 
+
+        // ---- Backup & export (v1.6.0) ----
+        item {
+            SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = Color(0xFF0E7490)) {
+                PrimaryButton(
+                    text = tr("تصدير نسخة احتياطية"),
+                    onClick = {
+                        scope.launch {
+                            viewModel.buildBackupJson()?.let { json ->
+                                CsvExporter.shareTextFile(context, "cashier-backup.json", json, "application/json", tr("مشاركة النسخة الاحتياطية"))
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.Backup
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { restorePicker.launch(arrayOf("application/json", "*/*")) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(Icons.Filled.Restore, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("استعادة نسخة احتياطية"), maxLines = 1)
+                }
+                Text(
+                    tr("الاستعادة تستبدل بيانات المحل الحالية ببيانات النسخة المختارة."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(tr("تصدير لملفات Excel / CSV"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { scope.launch { CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV")) } },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("تصدير المبيعات Excel/CSV"), maxLines = 1)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { scope.launch { CsvExporter.shareTextFile(context, "cashier-products.csv", viewModel.buildProductsCsv(), "text/csv", tr("تصدير المنتجات")) } },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("تصدير المنتجات"), maxLines = 1)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { scope.launch { CsvExporter.shareTextFile(context, "cashier-customers.csv", viewModel.buildCustomersCsv(), "text/csv", tr("تصدير العملاء والديون")) } },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("تصدير العملاء والديون"), maxLines = 1)
+                }
+            }
+        }
+
         // ---- Data ----
         item {
             SettingsSection(title = tr("البيانات"), subtitle = tr("بيانات تجريبية للعرض أو بدء نظيف بعد البيع"), icon = Icons.Filled.Settings, color = MzColors.Warning) {
@@ -571,10 +663,86 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
         }
 
+
+        // ---- Audit log (v1.6.0) ----
+        item {
+            SettingsSection(title = tr("سجل التدقيق"), subtitle = tr("من عمل شنو ومتى — العمليات الحساسة في المحل"), icon = Icons.Filled.History, color = Color(0xFF475569)) {
+                if (auditLog.isEmpty()) {
+                    Text(
+                        tr("لا توجد عمليات مسجلة بعد."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    auditLog.take(auditShown).forEach { entry ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            InitialAvatar(entry.userName.ifBlank { "؟" }, size = 42.dp)
+                            Spacer(modifier = Modifier.size(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(auditActionLabel(entry.action), fontWeight = FontWeight.Bold)
+                                if (entry.details.isNotBlank()) {
+                                    Text(
+                                        entry.details,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    entry.userName + " • " + SimpleDateFormat(
+                                        "yyyy-MM-dd HH:mm", Locale.getDefault()
+                                    ).format(Date(entry.createdAt)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (auditLog.size > auditShown) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { auditShown += 20 },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text(trf("عرض المزيد (%s متبقي)", auditLog.size - auditShown))
+                        }
+                    }
+                }
+            }
+        }
+
         // ---- About (discreet developer info) ----
         item {
             AboutSection()
         }
+    }
+
+    // ---- Restore backup confirm ----
+    pendingRestoreText?.let { text ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreText = null },
+            title = { Text(tr("استعادة نسخة احتياطية")) },
+            text = {
+                Text(
+                    tr("تحذير: الاستعادة حتستبدل بيانات المحل الحالية ") +
+                        tr("(المنتجات والمبيعات والعملاء والمصروفات) ببيانات النسخة المختارة، ") +
+                        tr("وما بتتراجع. متأكد؟")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRestoreText = null
+                    viewModel.restoreBackupJson(text) {}
+                }) { Text(tr("نعم، استعد النسخة"), color = MzColors.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreText = null }) {
+                    Text(tr("إلغاء"))
+                }
+            }
+        )
     }
 
     // ---- Sign-out confirm ----
@@ -840,6 +1008,29 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
         )
     }
+}
+
+/** Arabic label for an audit action key (v1.6.0). */
+private fun auditActionLabel(action: String): String = when (action) {
+    "SALE_RETURN" -> tr("مرتجع")
+    "SALE_VOID" -> tr("إلغاء فاتورة")
+    "PRODUCT_SAVE" -> tr("حفظ منتج/سعر")
+    "PRODUCT_DELETE" -> tr("حذف منتج")
+    "CUSTOMER_DELETE" -> tr("حذف عميل")
+    "DEBT_PAYMENT" -> tr("دفعة دين")
+    "EXPENSE_DELETE" -> tr("حذف مصروف")
+    "SHIFT_OPEN" -> tr("فتح وردية")
+    "SHIFT_CLOSE" -> tr("إغلاق وردية")
+    "CASH_MOVEMENT" -> tr("حركة كاش")
+    "EMPLOYEE_CREATE" -> tr("إنشاء موظف")
+    "EMPLOYEE_DISABLE" -> tr("إيقاف موظف")
+    "EMPLOYEE_ENABLE" -> tr("تفعيل موظف")
+    "EMPLOYEE_REMOVE" -> tr("إزالة موظف")
+    "CLEAR_DATA" -> tr("مسح البيانات")
+    "BACKUP_EXPORT" -> tr("تصدير نسخة احتياطية")
+    "BACKUP_RESTORE" -> tr("استعادة نسخة احتياطية")
+    "DEMO_DATA" -> tr("بيانات تجريبية")
+    else -> action
 }
 
 @Composable
