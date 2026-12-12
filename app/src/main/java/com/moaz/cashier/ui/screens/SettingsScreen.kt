@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
@@ -56,6 +57,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,7 +79,9 @@ import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.data.User
 import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.IconBadge
@@ -151,11 +155,13 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     var showClearStep2 by remember { mutableStateOf(false) }
     var pendingBaseCode by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        item {
+    // Adaptive layout (v1.7.0): each section below is a composable lambda
+    // with its controls/callbacks unchanged, so Expanded can arrange the
+    // same sections in two columns while Compact/Medium keep one centered
+    // column (max 720.dp).
+    val isExpandedWidth = rememberIsExpanded()
+
+    val settingsHeader: @Composable () -> Unit = {
             ScreenHeader(
                 title = tr("الإعدادات"),
                 subtitle = tr("بيانات المحل والعملات والصلاحيات والمزامنة"),
@@ -170,7 +176,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- Signed-in account (Firebase) ----
-        item {
+    val settingsAccount: @Composable () -> Unit = {
             SettingsSection(
                 title = tr("حسابي"),
                 subtitle = tr("حسابك الحقيقي بالإيميل وكلمة السر"),
@@ -235,7 +241,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- Shop data ----
-        item {
+    val settingsShop: @Composable () -> Unit = {
             SettingsSection(title = tr("بيانات المحل"), subtitle = tr("الاسم والهاتف والشعار الظاهرة في الفواتير"), icon = Icons.Filled.Store, color = MzColors.Accent) {
                 ShopLogoPicker(
                     logoPath = shopLogoPath,
@@ -270,7 +276,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- Appearance & language ----
-        item {
+    val settingsAppearance: @Composable () -> Unit = {
             SettingsSection(title = tr("المظهر واللغة"), subtitle = tr("الوضع المناسب لعينك ولغة التطبيق"), icon = Icons.Filled.DarkMode, color = Color(0xFF7C3AED)) {
                 Text(
                     tr("المظهر"),
@@ -328,7 +334,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- Currencies & rates ----
-        item {
+    val settingsCurrencies: @Composable () -> Unit = {
             SettingsSection(title = tr("العملات وأسعار الصرف"), subtitle = tr("العملة الأساسية وأسعار التحويل للعرض"), icon = Icons.Filled.CurrencyExchange, color = Color(0xFF0F766E)) {
                 Text(
                     trf("العملة الأساسية: %s (%s). ", baseCurrency.displayName(), baseCurrency.symbol) +
@@ -387,7 +393,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- Employees & permissions ----
-        item {
+    val settingsEmployees: @Composable () -> Unit = {
             SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل ينشئها المدير من داخل التطبيق"), icon = Icons.Filled.People, color = Color(0xFF2563EB)) {
                 users.forEach { user ->
                     Row(
@@ -459,7 +465,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- Cloud sync (Firestore, tied to the manager account) ----
-        item {
+    val settingsSync: @Composable () -> Unit = {
             SettingsSection(title = tr("المزامنة السحابية"), subtitle = tr("نسخة احتياطية تلقائية مرتبطة بحساب المدير — البيع يعمل دائماً دون إنترنت"), icon = Icons.Filled.CloudSync, color = MzColors.Cyan) {
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
@@ -542,7 +548,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
 
         // ---- Backup & export (v1.6.0) ----
-        item {
+    val settingsBackup: @Composable () -> Unit = {
             SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = Color(0xFF0E7490)) {
                 PrimaryButton(
                     text = tr("تصدير نسخة احتياطية"),
@@ -603,7 +609,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- Data ----
-        item {
+    val settingsData: @Composable () -> Unit = {
             SettingsSection(title = tr("البيانات"), subtitle = tr("بيانات تجريبية للعرض أو بدء نظيف بعد البيع"), icon = Icons.Filled.Settings, color = MzColors.Warning) {
                 OutlinedButton(
                     onClick = { viewModel.loadDemoData() },
@@ -665,7 +671,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
 
         // ---- Audit log (v1.6.0) ----
-        item {
+    val settingsAudit: @Composable () -> Unit = {
             SettingsSection(title = tr("سجل التدقيق"), subtitle = tr("من عمل شنو ومتى — العمليات الحساسة في المحل"), icon = Icons.Filled.History, color = Color(0xFF475569)) {
                 if (auditLog.isEmpty()) {
                     Text(
@@ -713,10 +719,412 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
         }
 
+        // ---- Thermal printers (v1.8.0) ----
+    val settingsPrinters: @Composable () -> Unit = {
+            val savedConfig by viewModel.printerConfig.collectAsState()
+            var draft by remember(savedConfig) { mutableStateOf(savedConfig) }
+            var btDevices by remember {
+                mutableStateOf(
+                    com.moaz.cashier.printer.ThermalPrinter
+                        .pairedBluetoothDevices(context)
+                )
+            }
+            var usbDevices by remember {
+                mutableStateOf(
+                    com.moaz.cashier.printer.ThermalPrinter.usbDevices(context)
+                )
+            }
+            val btPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    btDevices = com.moaz.cashier.printer.ThermalPrinter
+                        .pairedBluetoothDevices(context)
+                } else {
+                    viewModel.showMessage(
+                        tr("إذن البلوتوث مرفوض — اسمح للتطبيق بالبلوتوث من إعدادات الهاتف")
+                    )
+                }
+            }
+            SettingsSection(
+                title = tr("الطابعات"),
+                subtitle = tr("طابعة حرارية بلوتوث أو WiFi أو USB — الفاتورة العربية تتطبع كصورة سليمة"),
+                icon = Icons.Filled.Print,
+                color = Color(0xFF0B3C8C)
+            ) {
+                // Connection type
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = draft.connection ==
+                            com.moaz.cashier.printer.PrinterConnection.NONE,
+                        onClick = {
+                            draft = draft.copy(
+                                connection =
+                                    com.moaz.cashier.printer.PrinterConnection.NONE
+                            )
+                        },
+                        label = { Text(tr("بدون")) }
+                    )
+                    FilterChip(
+                        selected = draft.connection ==
+                            com.moaz.cashier.printer.PrinterConnection.BLUETOOTH,
+                        onClick = {
+                            draft = draft.copy(
+                                connection =
+                                    com.moaz.cashier.printer.PrinterConnection.BLUETOOTH
+                            )
+                            if (android.os.Build.VERSION.SDK_INT >=
+                                android.os.Build.VERSION_CODES.S &&
+                                !com.moaz.cashier.printer.ThermalPrinter
+                                    .hasBluetoothPermission(context)
+                            ) {
+                                btPermissionLauncher.launch(
+                                    android.Manifest.permission.BLUETOOTH_CONNECT
+                                )
+                            } else {
+                                btDevices = com.moaz.cashier.printer
+                                    .ThermalPrinter.pairedBluetoothDevices(context)
+                            }
+                        },
+                        label = { Text(tr("بلوتوث")) }
+                    )
+                    FilterChip(
+                        selected = draft.connection ==
+                            com.moaz.cashier.printer.PrinterConnection.WIFI,
+                        onClick = {
+                            draft = draft.copy(
+                                connection =
+                                    com.moaz.cashier.printer.PrinterConnection.WIFI
+                            )
+                        },
+                        label = { Text("WiFi") }
+                    )
+                    FilterChip(
+                        selected = draft.connection ==
+                            com.moaz.cashier.printer.PrinterConnection.USB,
+                        onClick = {
+                            draft = draft.copy(
+                                connection =
+                                    com.moaz.cashier.printer.PrinterConnection.USB
+                            )
+                            usbDevices = com.moaz.cashier.printer
+                                .ThermalPrinter.usbDevices(context)
+                        },
+                        label = { Text("USB") }
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+
+                when (draft.connection) {
+                    com.moaz.cashier.printer.PrinterConnection.BLUETOOTH -> {
+                        Text(
+                            tr("اختر طابعة مقترنة بالهاتف (الاقتران من إعدادات بلوتوث الهاتف أولاً)"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (btDevices.isEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                tr("ما في أجهزة مقترنة — اقرن الطابعة من إعدادات الهاتف ثم حدّث القائمة"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MzColors.Warning
+                            )
+                        }
+                        btDevices.forEach { device ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = draft.bluetoothAddress ==
+                                        device.address,
+                                    onClick = {
+                                        draft = draft.copy(
+                                            bluetoothAddress = device.address,
+                                            bluetoothName = device.name
+                                        )
+                                    }
+                                )
+                                Column {
+                                    Text(
+                                        device.name,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        device.address,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                btDevices = com.moaz.cashier.printer
+                                    .ThermalPrinter.pairedBluetoothDevices(context)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text(tr("تحديث قائمة البلوتوث"))
+                        }
+                    }
+                    com.moaz.cashier.printer.PrinterConnection.WIFI -> {
+                        OutlinedTextField(
+                            value = draft.wifiIp,
+                            onValueChange = {
+                                draft = draft.copy(wifiIp = it.trim())
+                            },
+                            label = { Text(tr("عنوان IP الطابعة")) },
+                            placeholder = { Text("192.168.1.100") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                autoCorrect = false
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = draft.wifiPort.toString(),
+                            onValueChange = { value ->
+                                draft = draft.copy(
+                                    wifiPort = value.filter { it.isDigit() }
+                                        .toIntOrNull() ?: 9100
+                                )
+                            },
+                            label = { Text(tr("المنفذ (غالباً 9100)")) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    com.moaz.cashier.printer.PrinterConnection.USB -> {
+                        Text(
+                            tr("وصّل الطابعة بكيبل USB (OTG) ثم اخترها"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (usbDevices.isEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                tr("ما في طابعة USB موصلة هسي"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MzColors.Warning
+                            )
+                        }
+                        usbDevices.forEach { device ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = draft.usbVendorId ==
+                                        device.vendorId &&
+                                        draft.usbProductId == device.productId,
+                                    onClick = {
+                                        draft = draft.copy(
+                                            usbVendorId = device.vendorId,
+                                            usbProductId = device.productId,
+                                            usbName = device.name
+                                        )
+                                    }
+                                )
+                                Text(
+                                    device.name,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                usbDevices = com.moaz.cashier.printer
+                                    .ThermalPrinter.usbDevices(context)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text(tr("تحديث قائمة USB"))
+                        }
+                    }
+                    com.moaz.cashier.printer.PrinterConnection.NONE -> {
+                        Text(
+                            tr("الطباعة حتكون عبر نظام أندرويد (اختيار الطابعة من نافذة النظام)"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    tr("عرض الورق"),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = draft.paperWidthMm == 58,
+                        onClick = { draft = draft.copy(paperWidthMm = 58) },
+                        label = { Text("58mm") }
+                    )
+                    FilterChip(
+                        selected = draft.paperWidthMm == 80,
+                        onClick = { draft = draft.copy(paperWidthMm = 80) },
+                        label = { Text("80mm") }
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tr("طباعة تلقائية بعد كل بيع"),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            tr("لو الطابعة ما ردت، البيع بيكمل عادي وتظهر رسالة تنبيه"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = draft.autoPrint,
+                        onCheckedChange = {
+                            draft = draft.copy(autoPrint = it)
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                StatusPill(
+                    text = if (savedConfig.isConfigured) {
+                        tr("طابعة مضبوطة") + ": " + when (savedConfig.connection) {
+                            com.moaz.cashier.printer.PrinterConnection.BLUETOOTH ->
+                                savedConfig.bluetoothName
+                            com.moaz.cashier.printer.PrinterConnection.WIFI ->
+                                savedConfig.wifiIp
+                            com.moaz.cashier.printer.PrinterConnection.USB ->
+                                savedConfig.usbName
+                            com.moaz.cashier.printer.PrinterConnection.NONE -> ""
+                        }
+                    } else {
+                        tr("ما في طابعة حرارية مضبوطة")
+                    },
+                    color = if (savedConfig.isConfigured) {
+                        MzColors.Success
+                    } else {
+                        MzColors.Warning
+                    },
+                    icon = Icons.Filled.Print
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton(
+                        text = tr("حفظ إعدادات الطابعة"),
+                        icon = Icons.Filled.Save,
+                        onClick = { viewModel.savePrinterConfig(draft) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.testPrintThermal(context, draft) },
+                        enabled = draft.isConfigured,
+                        modifier = Modifier.weight(1f).height(52.dp)
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(tr("اختبار طباعة"))
+                    }
+                }
+            }
+        }
+
         // ---- About (discreet developer info) ----
-        item {
+    val settingsAbout: @Composable () -> Unit = {
             AboutSection()
         }
+
+    AdaptiveMaxWidth(
+        maxWidth = if (isExpandedWidth) 1100.dp else 720.dp
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        item { settingsHeader() }
+        if (isExpandedWidth) {
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        settingsAccount()
+                        settingsShop()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        settingsAppearance()
+                        settingsCurrencies()
+                    }
+                }
+            }
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        settingsEmployees()
+                        settingsSync()
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        settingsBackup()
+                        settingsData()
+                    }
+                }
+            }
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        settingsPrinters()
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        settingsAudit()
+                    }
+                }
+            }
+            item { settingsAbout() }
+        } else {
+            item { settingsAccount() }
+            item { settingsShop() }
+            item { settingsAppearance() }
+            item { settingsCurrencies() }
+            item { settingsEmployees() }
+            item { settingsSync() }
+            item { settingsBackup() }
+            item { settingsData() }
+            item { settingsPrinters() }
+            item { settingsAudit() }
+            item { settingsAbout() }
+        }
+    }
     }
 
     // ---- Restore backup confirm ----

@@ -50,6 +50,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -58,6 +61,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -87,6 +92,8 @@ import androidx.navigation.compose.rememberNavController
 import com.moaz.cashier.auth.AccountState
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.LocalWindowWidthClass
+import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.screens.AuthScreen
 import com.moaz.cashier.ui.screens.CashierScreen
 import com.moaz.cashier.ui.screens.CustomersScreen
@@ -115,16 +122,25 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: CashierViewModel by viewModels()
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(
+        ExperimentalMaterial3Api::class,
+        ExperimentalMaterial3WindowSizeClassApi::class
+    )
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
+            // Adaptive UI (v1.7.0): the window width class drives the
+            // layout of every screen (Compact = phone, Medium = foldable /
+            // small tablet, Expanded = tablet / large landscape). It is
+            // provided below to the whole app, account gate included.
+            val windowSizeClass = calculateWindowSizeClass(this)
             val themeMode by viewModel.themeMode.collectAsState()
             CashierTheme(themeMode = themeMode) {
                 // Layout direction follows the app language:
                 // Arabic = RTL (default), English = LTR.
                 val language by viewModel.language.collectAsState()
                 CompositionLocalProvider(
+                    LocalWindowWidthClass provides windowSizeClass.widthSizeClass,
                     LocalLayoutDirection provides
                         if (language == com.moaz.cashier.ui.AppLanguage.ENGLISH) {
                             LayoutDirection.Ltr
@@ -276,6 +292,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            // Compact (phone): bottom navigation bar.
+                            // Medium / Expanded: navigation rail on the
+                            // start side instead (see Scaffold content).
+                            val isCompact = rememberIsCompact()
+
                             Scaffold(
                                 containerColor = MaterialTheme.colorScheme.background,
                                 snackbarHost = {
@@ -406,6 +427,9 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 bottomBar = {
+                                    // Bottom bar only on Compact; wider
+                                    // windows use the navigation rail.
+                                    if (isCompact) {
                                     Surface(shadowElevation = 10.dp) {
                                         NavigationBar(
                                             containerColor =
@@ -458,12 +482,83 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                    }
                                 }
                             ) { padding ->
+                                // Scaffold padding (top bar, bottom bar on
+                                // Compact, insets) is applied once here;
+                                // the rail and the NavHost share the rest.
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(padding)
+                                ) {
+                                    if (!isCompact) {
+                                        // Medium / Expanded: navigation rail
+                                        // on the start side. Inside a Row it
+                                        // is RTL-correct automatically (right
+                                        // side in Arabic, left in English),
+                                        // with the same permission-filtered
+                                        // destinations as the bottom bar.
+                                        NavigationRail(
+                                            containerColor =
+                                                MaterialTheme.colorScheme.surface
+                                        ) {
+                                            tabs.forEach { tab ->
+                                                val selected =
+                                                    currentRoute == tab.route
+                                                NavigationRailItem(
+                                                    selected = selected,
+                                                    onClick = {
+                                                        navigateTo(tab.route)
+                                                    },
+                                                    icon = {
+                                                        Icon(
+                                                            imageVector = if (selected) {
+                                                                tab.selectedIcon
+                                                            } else {
+                                                                tab.unselectedIcon
+                                                            },
+                                                            contentDescription = tab.label
+                                                        )
+                                                    },
+                                                    label = { Text(tab.label) },
+                                                    colors =
+                                                        NavigationRailItemDefaults.colors(
+                                                            selectedIconColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSecondaryContainer,
+                                                            selectedTextColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurface,
+                                                            indicatorColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .secondaryContainer,
+                                                            unselectedIconColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurfaceVariant,
+                                                            unselectedTextColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurfaceVariant
+                                                        )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxSize()
+                                    ) {
                                 NavHost(
                                     navController = navController,
                                     startDestination = "home",
-                                    modifier = Modifier.padding(padding),
+                                    modifier = Modifier.fillMaxSize(),
                                     enterTransition = {
                                         fadeIn(tween(220)) +
                                             slideInHorizontally(tween(220)) { it / 14 }
@@ -581,6 +676,8 @@ class MainActivity : ComponentActivity() {
                                         composable("settings") {
                                             SettingsScreen(viewModel)
                                         }
+                                    }
+                                }
                                     }
                                 }
                             }

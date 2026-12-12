@@ -547,7 +547,7 @@ fun QuantityStepper(
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onDecrease, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onDecrease, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Remove, contentDescription = tr("إنقاص الكمية"))
             }
             Text(
@@ -559,7 +559,7 @@ fun QuantityStepper(
             IconButton(
                 onClick = onIncrease,
                 enabled = increaseEnabled,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Filled.Add, contentDescription = tr("زيادة الكمية"))
             }

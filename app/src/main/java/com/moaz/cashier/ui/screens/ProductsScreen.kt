@@ -68,7 +68,10 @@ import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Product
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.AppTextField
@@ -154,6 +157,16 @@ fun ProductsScreen(
         )
     }
 
+    // Adaptive layout (v1.7.0): Compact keeps the single-column list;
+    // Medium/Expanded flow the same cards into a multi-column grid.
+    val isCompactWidth = rememberIsCompact()
+    val isExpandedWidth = rememberIsExpanded()
+    val listColumns = when {
+        isExpandedWidth -> 3
+        isCompactWidth -> 1
+        else -> 2
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
@@ -174,6 +187,7 @@ fun ProductsScreen(
             }
         }
     ) { padding ->
+        AdaptiveMaxWidth(maxWidth = 1200.dp) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(
@@ -334,19 +348,35 @@ fun ProductsScreen(
                     }
                 }
             } else {
-                items(filtered, key = { it.id }) { product ->
-                    ProductListCard(
-                        product = product,
-                        currency = baseCurrency,
-                        isManager = isManager,
-                        onEdit = {
-                            editing = product
-                            showEditor = true
-                        },
-                        onDelete = { toDelete = product }
-                    )
+                items(
+                    filtered.chunked(listColumns),
+                    key = { row -> row.first().id }
+                ) { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        row.forEach { entry ->
+                            Box(modifier = Modifier.weight(1f)) {
+                            ProductListCard(
+                                product = entry,
+                                currency = baseCurrency,
+                                isManager = isManager,
+                                onEdit = {
+                                    editing = entry
+                                    showEditor = true
+                                },
+                                onDelete = { toDelete = entry }
+                            )
+                                }
+                        }
+                        repeat(listColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
+        }
         }
     }
 
@@ -557,7 +587,7 @@ private fun ProductListCard(
                     Row {
                         IconButton(
                             onClick = onEdit,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Edit,
@@ -567,7 +597,7 @@ private fun ProductListCard(
                         }
                         IconButton(
                             onClick = onDelete,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Delete,

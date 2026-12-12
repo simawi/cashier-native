@@ -31,6 +31,10 @@ import com.moaz.cashier.data.TopSeller
 import com.moaz.cashier.data.User
 import com.moaz.cashier.data.CashierRepository
 import com.moaz.cashier.money.CurrencyInfo
+import com.moaz.cashier.printer.PrinterConfig
+import com.moaz.cashier.printer.PrinterConnection
+import com.moaz.cashier.printer.ReceiptRenderer
+import com.moaz.cashier.printer.ThermalPrinter
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
 import com.moaz.cashier.sync.SyncResult
@@ -599,6 +603,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 _discountMinor.value = 0L
                 showMessage(tr("تم البيع بنجاح"))
                 autoSync()
+                // Auto-print on the thermal printer when enabled (v1.8.0).
+                // Failure only shows a message; selling is never blocked.
+                val config = printerConfig.value
+                if (config.autoPrint && config.isConfigured) {
+                    printInvoiceThermal(getApplication(), id)
+                }
             }
             onDone(id)
         }
@@ -898,6 +908,125 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 items = items,
                 customerName = customerName
             )
+        }
+    }
+
+
+    // ---- Thermal printer (v1.8.0) ----
+    val printerConfig: StateFlow<PrinterConfig> = settingsMap
+        .map { map ->
+            PrinterConfig(
+                connection = when (map[SettingKeys.PRINTER_TYPE]) {
+                    "bluetooth" -> PrinterConnection.BLUETOOTH
+                    "wifi" -> PrinterConnection.WIFI
+                    "usb" -> PrinterConnection.USB
+                    else -> PrinterConnection.NONE
+                },
+                bluetoothAddress = map[SettingKeys.PRINTER_BT_ADDRESS] ?: "",
+                bluetoothName = map[SettingKeys.PRINTER_BT_NAME] ?: "",
+                wifiIp = map[SettingKeys.PRINTER_IP] ?: "",
+                wifiPort = map[SettingKeys.PRINTER_PORT]?.toIntOrNull() ?: 9100,
+                usbVendorId = map[SettingKeys.PRINTER_USB_VENDOR]?.toIntOrNull() ?: 0,
+                usbProductId = map[SettingKeys.PRINTER_USB_PRODUCT]?.toIntOrNull() ?: 0,
+                usbName = map[SettingKeys.PRINTER_USB_NAME] ?: "",
+                paperWidthMm = if (map[SettingKeys.PRINTER_PAPER] == "58") 58 else 80,
+                autoPrint = map[SettingKeys.PRINTER_AUTO] == "1"
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PrinterConfig())
+
+    fun savePrinterConfig(config: PrinterConfig) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            repo.saveSetting(
+                SettingKeys.PRINTER_TYPE,
+                when (config.connection) {
+                    PrinterConnection.BLUETOOTH -> "bluetooth"
+                    PrinterConnection.WIFI -> "wifi"
+                    PrinterConnection.USB -> "usb"
+                    PrinterConnection.NONE -> "none"
+                }
+            )
+            repo.saveSetting(SettingKeys.PRINTER_BT_ADDRESS, config.bluetoothAddress)
+            repo.saveSetting(SettingKeys.PRINTER_BT_NAME, config.bluetoothName)
+            repo.saveSetting(SettingKeys.PRINTER_IP, config.wifiIp.trim())
+            repo.saveSetting(SettingKeys.PRINTER_PORT, config.wifiPort.toString())
+            repo.saveSetting(SettingKeys.PRINTER_USB_VENDOR, config.usbVendorId.toString())
+            repo.saveSetting(SettingKeys.PRINTER_USB_PRODUCT, config.usbProductId.toString())
+            repo.saveSetting(SettingKeys.PRINTER_USB_NAME, config.usbName)
+            repo.saveSetting(SettingKeys.PRINTER_PAPER, config.paperWidthMm.toString())
+            repo.saveSetting(SettingKeys.PRINTER_AUTO, if (config.autoPrint) "1" else "0")
+            showMessage(tr("تم حفظ إعدادات الطابعة"))
+        }
+    }
+
+    /** True when a thermal printer is configured (print buttons use it). */
+    fun hasThermalPrinter(): Boolean = printerConfig.value.isConfigured
+
+    /** Prints an invoice on the thermal printer; reports via message. */
+    fun printInvoiceThermal(context: android.content.Context, saleId: Long) {
+        viewModelScope.launch {
+            val (sale, items) = repo.getSaleWithItems(saleId)
+            if (sale == null) return@launch
+            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+            val config = printerConfig.value
+            val bitmap = ReceiptRenderer.renderInvoice(
+                dotsWidth = config.dotsWidth,
+                shopName = shopName.value,
+                phone = shopPhone.value,
+                logoPath = shopLogoPath.value,
+                currency = baseCurrency.value,
+                sale = sale,
+                items = items,
+                customerName = customerName
+            )
+            val result = ThermalPrinter.printBitmap(context, config, bitmap)
+            showMessage(result.message)
+        }
+    }
+
+    /** Prints a return receipt / Z-report on the thermal printer. */
+    fun printReceiptThermal(
+        context: android.content.Context,
+        title: String,
+        rows: List<Pair<String, String?>>
+    ) {
+        viewModelScope.launch {
+            val config = printerConfig.value
+            val bitmap = ReceiptRenderer.renderRows(
+                dotsWidth = config.dotsWidth,
+                shopName = shopName.value,
+                phone = shopPhone.value,
+                logoPath = shopLogoPath.value,
+                title = title,
+                rows = rows
+            )
+            val result = ThermalPrinter.printBitmap(context, config, bitmap)
+            showMessage(result.message)
+        }
+    }
+
+    fun testPrintThermal(context: android.content.Context, config: PrinterConfig) {
+        viewModelScope.launch {
+            val bitmap = ReceiptRenderer.renderTest(
+                dotsWidth = config.dotsWidth,
+                shopName = shopName.value,
+                paperWidthMm = config.paperWidthMm
+            )
+            val result = ThermalPrinter.printBitmap(context, config, bitmap)
+            showMessage(result.message)
+        }
+    }
+
+    /**
+     * Smart print: thermal printer when configured, otherwise the
+     * Android print framework. Used by reprint buttons.
+     */
+    fun printInvoiceSmart(context: android.content.Context, saleId: Long) {
+        if (hasThermalPrinter()) {
+            printInvoiceThermal(context, saleId)
+        } else {
+            printInvoice(context, saleId)
         }
     }
 

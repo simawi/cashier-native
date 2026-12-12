@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,9 +68,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.R
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.IconBadge
@@ -442,13 +446,22 @@ private fun ForgotPasswordForm(
     }
 }
 
-/** Shared gradient + logo header for the account screens. */
+/**
+ * Shared gradient + logo header for the account screens.
+ *
+ * Adaptive (v1.7.0): Compact (phone) keeps the original top-aligned
+ * scrolling column. Medium / Expanded (foldable, tablet, landscape)
+ * centers the same content vertically in a card capped at 480dp wide;
+ * it stays scrollable when the window is short (landscape), so nothing
+ * is clipped.
+ */
 @Composable
 private fun AuthScaffold(
     viewModel: CashierViewModel,
     content: @Composable () -> Unit
 ) {
     val shopName by viewModel.shopName.collectAsState()
+    val isCompact = rememberIsCompact()
 
     Box(
         modifier = Modifier
@@ -463,15 +476,75 @@ private fun AuthScaffold(
                 )
             )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        if (isCompact) {
             Column(
-                modifier = Modifier.widthIn(max = 520.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AuthScaffoldColumn(
+                    viewModel = viewModel,
+                    shopName = shopName,
+                    maxWidth = 520.dp,
+                    content = content
+                )
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        // At least one viewport tall, so the card is
+                        // vertically centered; grows (and scrolls) when
+                        // the content is taller than the window.
+                        .heightIn(min = maxHeight)
+                        .padding(horizontal = 32.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .widthIn(max = 480.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(
+                                horizontal = 24.dp,
+                                vertical = 28.dp
+                            )
+                        ) {
+                            AuthScaffoldColumn(
+                                viewModel = viewModel,
+                                shopName = shopName,
+                                maxWidth = 480.dp,
+                                content = content
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Logo header, form card, offline note and language switch. */
+@Composable
+private fun AuthScaffoldColumn(
+    viewModel: CashierViewModel,
+    shopName: String,
+    maxWidth: Dp,
+    content: @Composable () -> Unit
+) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
@@ -557,8 +630,6 @@ private fun AuthScaffold(
                     )
                 }
             }
-        }
-    }
 }
 
 @Composable

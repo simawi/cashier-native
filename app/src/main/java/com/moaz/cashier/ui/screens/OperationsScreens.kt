@@ -78,7 +78,10 @@ import com.moaz.cashier.data.Shift
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AppLanguage
+import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
@@ -247,6 +250,17 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         }
     }
 
+    // Adaptive layout (v1.7.0): Compact single column; Medium 2 and
+    // Expanded 3 invoice cards per row inside a centered max width.
+    val isCompactWidth = rememberIsCompact()
+    val isExpandedWidth = rememberIsExpanded()
+    val listColumns = when {
+        isExpandedWidth -> 3
+        isCompactWidth -> 1
+        else -> 2
+    }
+
+    AdaptiveMaxWidth(maxWidth = 1100.dp) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
         BackHeader(
@@ -281,16 +295,34 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(filtered, key = { it.id }) { sale ->
-                    SaleCard(
-                        sale = sale,
-                        customerName = sale.customerId?.let { customerNames[it] },
-                        currency = currency,
-                        onClick = { selected = sale }
-                    )
+                items(
+                    filtered.chunked(listColumns),
+                    key = { row -> row.first().id }
+                ) { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        row.forEach { entry ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                SaleCard(
+                                    sale = entry,
+                                    customerName = entry.customerId?.let {
+                                        customerNames[it]
+                                    },
+                                    currency = currency,
+                                    onClick = { selected = entry }
+                                )
+                            }
+                        }
+                        repeat(listColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }
+    }
     }
 
     selected?.let { sale ->
@@ -576,7 +608,7 @@ private fun SaleDetailSheet(
             PrimaryButton(
                 text = tr("طباعة الفاتورة"),
                 icon = Icons.Filled.Print,
-                onClick = { viewModel.printInvoice(context, sale.id) },
+                onClick = { viewModel.printInvoiceSmart(context, sale.id) },
                 modifier = Modifier.fillMaxWidth()
             )
             if (!sale.voided) {
@@ -893,14 +925,18 @@ private fun ReturnForm(
                     onClick = {
                         scope.launch {
                             viewModel.returnReceiptRows(returnId)?.let { (title, rows) ->
-                                InvoicePrinter.printReceipt(
-                                    context,
-                                    viewModel.shopName.value,
-                                    viewModel.shopPhone.value,
-                                    viewModel.shopLogoPath.value,
-                                    title,
-                                    rows
-                                )
+                                if (viewModel.hasThermalPrinter()) {
+                                    viewModel.printReceiptThermal(context, title, rows)
+                                } else {
+                                    InvoicePrinter.printReceipt(
+                                        context,
+                                        viewModel.shopName.value,
+                                        viewModel.shopPhone.value,
+                                        viewModel.shopLogoPath.value,
+                                        title,
+                                        rows
+                                    )
+                                }
                             }
                         }
                         doneReturnId = null
@@ -973,6 +1009,12 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         zReport = viewModel.zReportRows(forSummary)
     }
 
+    // Adaptive layout (v1.7.0): centered max width on larger screens;
+    // movement / recent-shift cards flow 2 per row on Medium/Expanded.
+    val isCompactWidth = rememberIsCompact()
+    val listColumns = if (isCompactWidth) 1 else 2
+
+    AdaptiveMaxWidth(maxWidth = 1000.dp) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
@@ -1017,52 +1059,68 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             }
             if (movements.isNotEmpty()) {
                 item { SectionHeader(title = tr("حركات الكاش في الوردية")) }
-                items(movements, key = { it.id }) { movement ->
-                    val isIn = movement.type == "in"
-                    AppCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(14.dp)
+                items(
+                    movements.chunked(listColumns),
+                    key = { row -> row.first().id }
+                ) { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconBadge(
-                                icon = if (isIn) {
-                                    Icons.Filled.SouthWest
-                                } else {
-                                    Icons.Filled.NorthEast
-                                },
-                                color = if (isIn) MzColors.Success else MzColors.Danger,
-                                size = 38.dp,
-                                iconSize = 20.dp
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isIn) tr("إدخال كاش") else tr("إخراج كاش"),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = listOf(
-                                        movement.reason.takeIf { it.isNotBlank() },
-                                        movement.createdByName.takeIf { it.isNotBlank() },
-                                        formatDateTime(movement.createdAt)
-                                    ).filterNotNull().joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                        row.forEach { entry ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                val isIn = entry.type == "in"
+                                AppCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(14.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconBadge(
+                                            icon = if (isIn) {
+                                                Icons.Filled.SouthWest
+                                            } else {
+                                                Icons.Filled.NorthEast
+                                            },
+                                            color = if (isIn) MzColors.Success else MzColors.Danger,
+                                            size = 38.dp,
+                                            iconSize = 20.dp
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isIn) tr("إدخال كاش") else tr("إخراج كاش"),
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = listOf(
+                                                    entry.reason.takeIf { it.isNotBlank() },
+                                                    entry.createdByName.takeIf { it.isNotBlank() },
+                                                    formatDateTime(entry.createdAt)
+                                                ).filterNotNull().joinToString(" • "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        MoneyText(
+                                            minor = if (isIn) {
+                                                entry.amountMinor
+                                            } else {
+                                                -entry.amountMinor
+                                            },
+                                            currency = currency,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = if (isIn) MzColors.Success else MzColors.Danger
+                                        )
+                                    }
+
+                                }
                             }
-                            MoneyText(
-                                minor = if (isIn) {
-                                    movement.amountMinor
-                                } else {
-                                    -movement.amountMinor
-                                },
-                                currency = currency,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isIn) MzColors.Success else MzColors.Danger
-                            )
+                        }
+                        repeat(listColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -1085,20 +1143,38 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 SectionHeader(title = tr("الورديات الأخيرة"))
             }
-            items(recentShifts, key = { it.id }) { recent ->
-                RecentShiftCard(
-                    shift = recent,
-                    currency = currency,
-                    onClick = {
-                        if (!recent.isOpen) {
-                            scope.launch {
-                                showZReport(viewModel.shiftSummary(recent))
-                            }
+            items(
+                recentShifts.chunked(listColumns),
+                key = { row -> row.first().id }
+            ) { row ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    row.forEach { entry ->
+                        Box(modifier = Modifier.weight(1f)) {
+                            RecentShiftCard(
+                                shift = entry,
+                                currency = currency,
+                                onClick = {
+                                    if (!entry.isOpen) {
+                                        scope.launch {
+                                            showZReport(
+                                                viewModel.shiftSummary(entry)
+                                            )
+                                        }
+                                    }
+                                }
+                            )
                         }
                     }
-                )
+                    repeat(listColumns - row.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
             }
         }
+    }
     }
 
     zReport?.let { (title, rows) ->
@@ -1137,14 +1213,18 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        InvoicePrinter.printReceipt(
-                            context,
-                            viewModel.shopName.value,
-                            viewModel.shopPhone.value,
-                            viewModel.shopLogoPath.value,
-                            title,
-                            rows
-                        )
+                        if (viewModel.hasThermalPrinter()) {
+                            viewModel.printReceiptThermal(context, title, rows)
+                        } else {
+                            InvoicePrinter.printReceipt(
+                                context,
+                                viewModel.shopName.value,
+                                viewModel.shopPhone.value,
+                                viewModel.shopLogoPath.value,
+                                title,
+                                rows
+                            )
+                        }
                     }
                 ) {
                     Icon(

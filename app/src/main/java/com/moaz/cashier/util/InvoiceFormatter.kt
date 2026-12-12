@@ -18,6 +18,7 @@ object InvoiceFormatter {
         "cash" -> "نقدي"
         "transfer" -> "تحويل"
         "credit" -> "دين"
+        "split" -> "دفع مقسّم"
         else -> method
     }
 

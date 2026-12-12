@@ -222,6 +222,17 @@ object SettingKeys {
     const val LANGUAGE = "language"
     const val SYNC_ENABLED = "sync_enabled"
     const val LAST_SYNC_AT = "last_sync_at"
+    // Thermal printer (v1.8.0)
+    const val PRINTER_TYPE = "printer_type"
+    const val PRINTER_BT_ADDRESS = "printer_bt_address"
+    const val PRINTER_BT_NAME = "printer_bt_name"
+    const val PRINTER_IP = "printer_ip"
+    const val PRINTER_PORT = "printer_port"
+    const val PRINTER_USB_VENDOR = "printer_usb_vendor"
+    const val PRINTER_USB_PRODUCT = "printer_usb_product"
+    const val PRINTER_USB_NAME = "printer_usb_name"
+    const val PRINTER_PAPER = "printer_paper"
+    const val PRINTER_AUTO = "printer_auto"
 }
 
 object Defaults {

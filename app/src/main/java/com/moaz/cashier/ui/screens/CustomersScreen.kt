@@ -71,7 +71,10 @@ import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.Payment
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
@@ -146,6 +149,16 @@ fun CustomersScreen(
         )
     }
 
+    // Adaptive layout (v1.7.0): Compact keeps the single-column list;
+    // Medium/Expanded flow the same cards into a multi-column grid.
+    val isCompactWidth = rememberIsCompact()
+    val isExpandedWidth = rememberIsExpanded()
+    val listColumns = when {
+        isExpandedWidth -> 2
+        isCompactWidth -> 1
+        else -> 2
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
@@ -161,6 +174,7 @@ fun CustomersScreen(
             }
         }
     ) { padding ->
+        AdaptiveMaxWidth(maxWidth = 1100.dp) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(
@@ -307,28 +321,44 @@ fun CustomersScreen(
                     }
                 }
             } else {
-                items(filtered, key = { it.id }) { customer ->
-                    val oldestCreditAt = sales
-                        .filter {
-                            it.customerId == customer.id &&
-                                it.creditMinor > 0 && !it.voided
+                items(
+                    filtered.chunked(listColumns),
+                    key = { row -> row.first().id }
+                ) { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        row.forEach { entry ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                val oldestCreditAt = sales
+                                    .filter {
+                                        it.customerId == entry.id &&
+                                            it.creditMinor > 0 && !it.voided
+                                    }
+                                    .minOfOrNull { it.createdAt }
+                                CustomerCard(
+                                    customer = entry,
+                                    debtMinor = debts[entry.id] ?: 0L,
+                                    currency = baseCurrency,
+                                    isManager = isManager,
+                                    shopName = shopName,
+                                    debtAgeDays = oldestCreditAt?.let {
+                                        ((System.currentTimeMillis() - it) / 86_400_000L)
+                                            .coerceAtLeast(0L)
+                                    },
+                                    onPay = { paying = entry },
+                                    onDelete = { toDelete = entry }
+                                )
+                            }
                         }
-                        .minOfOrNull { it.createdAt }
-                    CustomerCard(
-                        customer = customer,
-                        debtMinor = debts[customer.id] ?: 0L,
-                        currency = baseCurrency,
-                        isManager = isManager,
-                        shopName = shopName,
-                        debtAgeDays = oldestCreditAt?.let {
-                            ((System.currentTimeMillis() - it) / 86_400_000L)
-                                .coerceAtLeast(0L)
-                        },
-                        onPay = { paying = customer },
-                        onDelete = { toDelete = customer }
-                    )
+                        repeat(listColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
+        }
         }
     }
 
@@ -547,7 +577,7 @@ private fun CustomerCard(
                     if (isManager) {
                         IconButton(
                             onClick = onDelete,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Delete,

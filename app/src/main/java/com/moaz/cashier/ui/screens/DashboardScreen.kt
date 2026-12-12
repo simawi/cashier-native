@@ -54,7 +54,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moaz.cashier.data.Sale
+import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
@@ -154,6 +157,17 @@ fun DashboardScreen(
         if (hour < 12) tr("صباح الخير") else tr("مساء الخير")
     }
 
+    // Adaptive layout (v1.7.0): Compact keeps the current layout; Medium
+    // widens the action/KPI grids; Expanded also puts the 7-day chart and
+    // recent sales side by side. Content is centered at a max width.
+    val isCompactWidth = rememberIsCompact()
+    val isExpandedWidth = rememberIsExpanded()
+    val actionColumns = if (isCompactWidth) 2 else 3
+    val kpiColumns = if (isCompactWidth) 2 else 4
+    val chartBesideRecent = isManager && isExpandedWidth
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    AdaptiveMaxWidth(maxWidth = 1200.dp) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
@@ -178,103 +192,139 @@ fun DashboardScreen(
                 subtitle = tr("ابدأ أهم عملية في ثوانٍ")
             )
             Spacer(modifier = Modifier.height(10.dp))
-            if (isManager) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickActionCard(
-                        title = tr("بيع جديد"),
-                        subtitle = tr("فتح الكاشير"),
-                        icon = Icons.Filled.ShoppingCart,
-                        color = MzColors.Accent,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.NEW_SALE) }
+            // Same actions/callbacks as before; only the column count
+            // changes with width (2 Compact, 3 Medium/Expanded).
+            val roleActions: List<@Composable (Modifier) -> Unit> =
+                if (isManager) {
+                    listOf(
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("بيع جديد"),
+                                subtitle = tr("فتح الكاشير"),
+                                icon = Icons.Filled.ShoppingCart,
+                                color = MzColors.Accent,
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.NEW_SALE) }
+                            )
+                        },
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("منتج جديد"),
+                                subtitle = tr("إضافة للمخزون"),
+                                icon = Icons.Filled.Add,
+                                color = Color(0xFF0F766E),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.ADD_PRODUCT) }
+                            )
+                        },
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("عميل جديد"),
+                                subtitle = tr("تسجيل عميل"),
+                                icon = Icons.Filled.PersonAdd,
+                                color = Color(0xFF7C3AED),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
+                            )
+                        },
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("مصروف جديد"),
+                                subtitle = tr("تسجيل مصروف"),
+                                icon = Icons.Filled.ReceiptLong,
+                                color = Color(0xFFEA580C),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.ADD_EXPENSE) }
+                            )
+                        }
                     )
-                    QuickActionCard(
-                        title = tr("منتج جديد"),
-                        subtitle = tr("إضافة للمخزون"),
-                        icon = Icons.Filled.Add,
-                        color = Color(0xFF0F766E),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.ADD_PRODUCT) }
+                } else {
+                    listOf(
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("بيع جديد"),
+                                subtitle = tr("فتح الكاشير"),
+                                icon = Icons.Filled.ShoppingCart,
+                                color = MzColors.Accent,
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.NEW_SALE) }
+                            )
+                        },
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("عميل جديد"),
+                                subtitle = tr("تسجيل عميل"),
+                                icon = Icons.Filled.PersonAdd,
+                                color = Color(0xFF7C3AED),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
+                            )
+                        },
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("المنتجات"),
+                                subtitle = trf("%s منتج", products.size),
+                                icon = Icons.Filled.Inventory,
+                                color = Color(0xFF0F766E),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
+                            )
+                        },
+                        { modifier ->
+                            QuickActionCard(
+                                title = tr("العملاء"),
+                                subtitle = trf("%s عميل", customers.size),
+                                icon = Icons.Filled.People,
+                                color = Color(0xFF2563EB),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
+                            )
+                        }
                     )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val allActions = roleActions + listOf<@Composable (Modifier) -> Unit>(
+                { modifier ->
                     QuickActionCard(
-                        title = tr("عميل جديد"),
-                        subtitle = tr("تسجيل عميل"),
-                        icon = Icons.Filled.PersonAdd,
-                        color = Color(0xFF7C3AED),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
-                    )
-                    QuickActionCard(
-                        title = tr("مصروف جديد"),
-                        subtitle = tr("تسجيل مصروف"),
-                        icon = Icons.Filled.ReceiptLong,
-                        color = Color(0xFFEA580C),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.ADD_EXPENSE) }
-                    )
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickActionCard(
-                        title = tr("بيع جديد"),
-                        subtitle = tr("فتح الكاشير"),
-                        icon = Icons.Filled.ShoppingCart,
-                        color = MzColors.Accent,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.NEW_SALE) }
-                    )
-                    QuickActionCard(
-                        title = tr("عميل جديد"),
-                        subtitle = tr("تسجيل عميل"),
-                        icon = Icons.Filled.PersonAdd,
-                        color = Color(0xFF7C3AED),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickActionCard(
-                        title = tr("المنتجات"),
-                        subtitle = trf("%s منتج", products.size),
-                        icon = Icons.Filled.Inventory,
-                        color = Color(0xFF0F766E),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
-                    )
-                    QuickActionCard(
-                        title = tr("العملاء"),
-                        subtitle = trf("%s عميل", customers.size),
-                        icon = Icons.Filled.People,
+                        title = tr("الفواتير والمرتجعات"),
+                        subtitle = tr("سجل البيع والإرجاع"),
+                        icon = Icons.Filled.AssignmentReturn,
                         color = Color(0xFF2563EB),
-                        modifier = Modifier.weight(1f),
-                        onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
+                        modifier = modifier,
+                        onClick = { onAction(DashboardAction.OPEN_SALES_HISTORY) }
+                    )
+                },
+                { modifier ->
+                    QuickActionCard(
+                        title = tr("الوردية والصندوق"),
+                        subtitle = tr("فتح وإغلاق وتقرير Z"),
+                        icon = Icons.Filled.PointOfSale,
+                        color = Color(0xFF0F766E),
+                        modifier = modifier,
+                        onClick = { onAction(DashboardAction.OPEN_SHIFT) }
                     )
                 }
-            }
-        }
-
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickActionCard(
-                    title = tr("الفواتير والمرتجعات"),
-                    subtitle = tr("سجل البيع والإرجاع"),
-                    icon = Icons.Filled.AssignmentReturn,
-                    color = Color(0xFF2563EB),
-                    modifier = Modifier.weight(1f),
-                    onClick = { onAction(DashboardAction.OPEN_SALES_HISTORY) }
-                )
-                QuickActionCard(
-                    title = tr("الوردية والصندوق"),
-                    subtitle = tr("فتح وإغلاق وتقرير Z"),
-                    icon = Icons.Filled.PointOfSale,
-                    color = Color(0xFF0F766E),
-                    modifier = Modifier.weight(1f),
-                    onClick = { onAction(DashboardAction.OPEN_SHIFT) }
-                )
+            )
+            Column {
+                allActions.chunked(actionColumns)
+                    .forEachIndexed { rowIndex, rowActions ->
+                    if (rowIndex > 0) {
+                        // Compact keeps the original 18.dp gap before the
+                        // invoices/shift row (previously a separate item).
+                        Spacer(
+                            modifier = Modifier.height(
+                                if (isCompactWidth && rowIndex == 2) 18.dp else 10.dp
+                            )
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rowActions.forEach { action ->
+                            action(Modifier.weight(1f))
+                        }
+                        repeat(actionColumns - rowActions.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
 
@@ -288,89 +338,134 @@ fun DashboardScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 if (todayReport == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
-                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
-                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        (0 until 4).chunked(kpiColumns).forEach { rowIndexes ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rowIndexes.forEach {
+                                    LoadingSkeleton(
+                                        modifier = Modifier.weight(1f),
+                                        height = 132.dp
+                                    )
+                                }
+                                repeat(kpiColumns - rowIndexes.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatCard(
-                            label = tr("ربح اليوم"),
-                            minor = todayReport.profitMinor,
-                            currency = baseCurrency,
-                            icon = Icons.Filled.TrendingUp,
-                            color = MzColors.Success,
-                            subtitle = tr("بعد تكلفة المنتجات"),
-                            modifier = Modifier.weight(1f),
-                            onClick = { onAction(DashboardAction.OPEN_REPORTS) }
-                        )
-                        StatCard(
-                            label = tr("مصروفات اليوم"),
-                            minor = todayExpensesMinor,
-                            currency = baseCurrency,
-                            icon = Icons.Filled.ReceiptLong,
-                            color = Color(0xFFEA580C),
-                            subtitle = tr("كل مصروفات اليوم"),
-                            modifier = Modifier.weight(1f),
-                            onClick = { onAction(DashboardAction.OPEN_EXPENSES) }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatCard(
-                            label = tr("ديون العملاء"),
-                            minor = todayReport.outstandingDebtMinor,
-                            currency = baseCurrency,
-                            icon = Icons.Filled.People,
-                            color = MzColors.Danger,
-                            subtitle = tr("مبالغ مستحقة للمحل"),
-                            valueColor = if (todayReport.outstandingDebtMinor > 0) {
-                                MzColors.Danger
-                            } else {
-                                Color.Unspecified
-                            },
-                            modifier = Modifier.weight(1f),
-                            onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
-                        )
-                        StatCard(
-                            label = tr("صافي اليوم"),
-                            minor = todaySalesMinor - todayExpensesMinor,
-                            currency = baseCurrency,
-                            icon = Icons.Filled.BarChart,
-                            color = MzColors.Primary,
-                            subtitle = tr("المبيعات ناقص المصروفات"),
-                            modifier = Modifier.weight(1f),
-                            onClick = { onAction(DashboardAction.OPEN_REPORTS) }
-                        )
+                    // Same four KPI cards/callbacks; 2 across on Compact,
+                    // 4 across on Medium/Expanded.
+                    val kpiCards: List<@Composable (Modifier) -> Unit> = listOf(
+                        { modifier ->
+                            StatCard(
+                                label = tr("ربح اليوم"),
+                                minor = todayReport.profitMinor,
+                                currency = baseCurrency,
+                                icon = Icons.Filled.TrendingUp,
+                                color = MzColors.Success,
+                                subtitle = tr("بعد تكلفة المنتجات"),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.OPEN_REPORTS) }
+                            )
+                        },
+                        { modifier ->
+                            StatCard(
+                                label = tr("مصروفات اليوم"),
+                                minor = todayExpensesMinor,
+                                currency = baseCurrency,
+                                icon = Icons.Filled.ReceiptLong,
+                                color = Color(0xFFEA580C),
+                                subtitle = tr("كل مصروفات اليوم"),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.OPEN_EXPENSES) }
+                            )
+                        },
+                        { modifier ->
+                            StatCard(
+                                label = tr("ديون العملاء"),
+                                minor = todayReport.outstandingDebtMinor,
+                                currency = baseCurrency,
+                                icon = Icons.Filled.People,
+                                color = MzColors.Danger,
+                                subtitle = tr("مبالغ مستحقة للمحل"),
+                                valueColor = if (todayReport.outstandingDebtMinor > 0) {
+                                    MzColors.Danger
+                                } else {
+                                    Color.Unspecified
+                                },
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
+                            )
+                        },
+                        { modifier ->
+                            StatCard(
+                                label = tr("صافي اليوم"),
+                                minor = todaySalesMinor - todayExpensesMinor,
+                                currency = baseCurrency,
+                                icon = Icons.Filled.BarChart,
+                                color = MzColors.Primary,
+                                subtitle = tr("المبيعات ناقص المصروفات"),
+                                modifier = modifier,
+                                onClick = { onAction(DashboardAction.OPEN_REPORTS) }
+                            )
+                        }
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        kpiCards.chunked(kpiColumns).forEach { rowCards ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rowCards.forEach { card ->
+                                    card(Modifier.weight(1f))
+                                }
+                                repeat(kpiColumns - rowCards.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             item {
-                AppCard(modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        SectionHeader(
-                            title = tr("مبيعات آخر 7 أيام"),
-                            subtitle = tr("اليوم مميّز باللون السماوي"),
-                            actionLabel = tr("عرض الكل"),
-                            onAction = { onAction(DashboardAction.OPEN_REPORTS) }
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        if (todayReport == null) {
-                            LoadingSkeleton(height = 176.dp)
-                        } else {
-                            SalesBarChart(
-                                daily = todayReport.dailyTotals.takeLast(7),
+                if (chartBesideRecent) {
+                    // Expanded (manager): chart and recent sales side by
+                    // side; the recent-sales section below is then skipped.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(modifier = Modifier.weight(1.2f)) {
+                            SevenDayChartCard(
+                                dailyTotals = todayReport?.dailyTotals
+                                    ?.takeLast(7),
                                 currency = baseCurrency,
-                                modifier = Modifier.fillMaxWidth()
+                                onOpenReports = {
+                                    onAction(DashboardAction.OPEN_REPORTS)
+                                }
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            RecentSalesColumn(
+                                recentSales = recentSales,
+                                currency = baseCurrency,
+                                isManager = isManager,
+                                onOpenReports = {
+                                    onAction(DashboardAction.OPEN_REPORTS)
+                                },
+                                onPrint = { sale ->
+                                    viewModel.printInvoice(context, sale.id)
+                                }
                             )
                         }
                     }
+                } else {
+                    SevenDayChartCard(
+                        dailyTotals = todayReport?.dailyTotals?.takeLast(7),
+                        currency = baseCurrency,
+                        onOpenReports = {
+                            onAction(DashboardAction.OPEN_REPORTS)
+                        }
+                    )
                 }
             }
         } else {
@@ -469,57 +564,29 @@ fun DashboardScreen(
             }
         }
 
-        item {
-            SectionHeader(
-                title = tr("أحدث المبيعات"),
-                subtitle = if (recentSales.isEmpty()) {
-                    tr("ستظهر هنا بعد أول عملية بيع")
-                } else {
-                    tr("آخر العمليات المسجلة في المحل")
-                },
-                actionLabel = if (isManager) tr("التقارير") else null,
-                onAction = if (isManager) {
-                    { onAction(DashboardAction.OPEN_REPORTS) }
-                } else {
-                    null
-                }
-            )
-        }
-        if (recentSales.isEmpty()) {
+        if (!chartBesideRecent) {
             item {
-                AppCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(
-                            icon = Icons.Filled.Store,
-                            color = MzColors.Accent,
-                            size = 48.dp,
-                            iconSize = 25.dp
-                        )
-                        Spacer(modifier = Modifier.size(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                tr("جاهز لأول عملية بيع"),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                tr("أضف منتجاتك ثم افتح الكاشير لبدء البيع."),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            items(recentSales, key = { it.id }) { sale ->
-                val context = androidx.compose.ui.platform.LocalContext.current
-                RecentSaleCard(
-                    sale = sale,
-                    currency = baseCurrency,
-                    onPrint = { viewModel.printInvoice(context, sale.id) }
+                RecentSalesHeader(
+                    recentEmpty = recentSales.isEmpty(),
+                    isManager = isManager,
+                    onOpenReports = { onAction(DashboardAction.OPEN_REPORTS) }
                 )
             }
+            if (recentSales.isEmpty()) {
+                item {
+                    EmptyRecentSalesCard()
+                }
+            } else {
+                items(recentSales, key = { it.id }) { sale ->
+                    RecentSaleCard(
+                        sale = sale,
+                        currency = baseCurrency,
+                        onPrint = { viewModel.printInvoiceSmart(context, sale.id) }
+                    )
+                }
+            }
         }
+    }
     }
 }
 
@@ -737,6 +804,107 @@ private fun RecentSaleCard(
                     Icons.Filled.Print,
                     contentDescription = tr("طباعة الفاتورة"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SevenDayChartCard(
+    dailyTotals: List<Pair<Long, Long>>?,
+    currency: com.moaz.cashier.money.CurrencyInfo,
+    onOpenReports: () -> Unit
+) {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SectionHeader(
+                title = tr("مبيعات آخر 7 أيام"),
+                subtitle = tr("اليوم مميّز باللون السماوي"),
+                actionLabel = tr("عرض الكل"),
+                onAction = onOpenReports
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            if (dailyTotals == null) {
+                LoadingSkeleton(height = 176.dp)
+            } else {
+                SalesBarChart(
+                    daily = dailyTotals,
+                    currency = currency,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentSalesHeader(
+    recentEmpty: Boolean,
+    isManager: Boolean,
+    onOpenReports: () -> Unit
+) {
+    SectionHeader(
+        title = tr("أحدث المبيعات"),
+        subtitle = if (recentEmpty) {
+            tr("ستظهر هنا بعد أول عملية بيع")
+        } else {
+            tr("آخر العمليات المسجلة في المحل")
+        },
+        actionLabel = if (isManager) tr("التقارير") else null,
+        onAction = if (isManager) onOpenReports else null
+    )
+}
+
+@Composable
+private fun EmptyRecentSalesCard() {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(
+                icon = Icons.Filled.Store,
+                color = MzColors.Accent,
+                size = 48.dp,
+                iconSize = 25.dp
+            )
+            Spacer(modifier = Modifier.size(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    tr("جاهز لأول عملية بيع"),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    tr("أضف منتجاتك ثم افتح الكاشير لبدء البيع."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/** Recent sales as a plain column, for the Expanded side-by-side row. */
+@Composable
+private fun RecentSalesColumn(
+    recentSales: List<Sale>,
+    currency: com.moaz.cashier.money.CurrencyInfo,
+    isManager: Boolean,
+    onOpenReports: () -> Unit,
+    onPrint: (Sale) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        RecentSalesHeader(
+            recentEmpty = recentSales.isEmpty(),
+            isManager = isManager,
+            onOpenReports = onOpenReports
+        )
+        if (recentSales.isEmpty()) {
+            EmptyRecentSalesCard()
+        } else {
+            recentSales.forEach { sale ->
+                RecentSaleCard(
+                    sale = sale,
+                    currency = currency,
+                    onPrint = { onPrint(sale) }
                 )
             }
         }

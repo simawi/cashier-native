@@ -64,7 +64,10 @@ import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.TopSeller
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
@@ -116,6 +119,15 @@ fun ReportsScreen(viewModel: CashierViewModel) {
         CashierViewModel.ReportPeriod.LAST_14_DAYS -> tr("آخر 14 يوماً")
     }
 
+    // Adaptive layout (v1.7.0): Compact keeps the current layout; Medium
+    // widens the KPI grid; Expanded also puts the chart and top sellers
+    // side by side. Content is centered at a max width.
+    val isCompactWidth = rememberIsCompact()
+    val isExpandedWidth = rememberIsExpanded()
+    val kpiColumns = if (isCompactWidth) 2 else 3
+    val employeeColumns = if (isExpandedWidth) 2 else 1
+
+    AdaptiveMaxWidth(maxWidth = 1100.dp) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -224,77 +236,103 @@ fun ReportsScreen(viewModel: CashierViewModel) {
         if (data == null) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LoadingSkeleton(modifier = Modifier.weight(1f), height = 136.dp)
-                    LoadingSkeleton(modifier = Modifier.weight(1f), height = 136.dp)
+                    repeat(kpiColumns) {
+                        LoadingSkeleton(
+                            modifier = Modifier.weight(1f),
+                            height = 136.dp
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 LoadingSkeleton(height = 220.dp)
             }
         } else {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(
-                        label = tr("إجمالي المبيعات"),
-                        minor = convert(data.salesTotalMinor),
-                        currency = displayCurrency,
-                        icon = Icons.Filled.ShoppingCart,
-                        color = MzColors.Accent,
-                        subtitle = periodLabel,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatCard(
-                        label = tr("الربح"),
-                        minor = convert(data.profitMinor),
-                        currency = displayCurrency,
-                        icon = Icons.Filled.TrendingUp,
-                        color = MzColors.Success,
-                        subtitle = tr("بعد تكلفة المنتجات"),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(
-                        label = tr("المصروفات"),
-                        minor = convert(data.expensesTotalMinor),
-                        currency = displayCurrency,
-                        icon = Icons.Filled.ReceiptLong,
-                        color = Color(0xFFEA580C),
-                        subtitle = periodLabel,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatCard(
-                        label = tr("صافي الفترة"),
-                        minor = convert(
-                            data.salesTotalMinor - data.expensesTotalMinor
-                        ),
-                        currency = displayCurrency,
-                        icon = Icons.Filled.AccountBalanceWallet,
-                        color = MzColors.Primary,
-                        subtitle = tr("المبيعات ناقص المصروفات"),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(
-                        label = tr("إجمالي المرتجعات"),
-                        minor = convert(data.returnsTotalMinor),
-                        currency = displayCurrency,
-                        icon = Icons.Filled.Undo,
-                        color = Color(0xFFB45309),
-                        subtitle = periodLabel,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatCard(
-                        label = tr("صافي المبيعات بعد المرتجعات"),
-                        minor = convert(data.salesTotalMinor - data.returnsTotalMinor),
-                        currency = displayCurrency,
-                        icon = Icons.Filled.TrendingUp,
-                        color = MzColors.Accent,
-                        subtitle = periodLabel,
-                        modifier = Modifier.weight(1f)
-                    )
+                // Same six KPI cards/values; 2 across on Compact,
+                // 3 across on Medium/Expanded.
+                val kpiCards: List<@Composable (Modifier) -> Unit> = listOf(
+                    { modifier ->
+                        StatCard(
+                            label = tr("إجمالي المبيعات"),
+                            minor = convert(data.salesTotalMinor),
+                            currency = displayCurrency,
+                            icon = Icons.Filled.ShoppingCart,
+                            color = MzColors.Accent,
+                            subtitle = periodLabel,
+                            modifier = modifier
+                        )
+                    },
+                    { modifier ->
+                        StatCard(
+                            label = tr("الربح"),
+                            minor = convert(data.profitMinor),
+                            currency = displayCurrency,
+                            icon = Icons.Filled.TrendingUp,
+                            color = MzColors.Success,
+                            subtitle = tr("بعد تكلفة المنتجات"),
+                            modifier = modifier
+                        )
+                    },
+                    { modifier ->
+                        StatCard(
+                            label = tr("المصروفات"),
+                            minor = convert(data.expensesTotalMinor),
+                            currency = displayCurrency,
+                            icon = Icons.Filled.ReceiptLong,
+                            color = Color(0xFFEA580C),
+                            subtitle = periodLabel,
+                            modifier = modifier
+                        )
+                    },
+                    { modifier ->
+                        StatCard(
+                            label = tr("صافي الفترة"),
+                            minor = convert(
+                                data.salesTotalMinor - data.expensesTotalMinor
+                            ),
+                            currency = displayCurrency,
+                            icon = Icons.Filled.AccountBalanceWallet,
+                            color = MzColors.Primary,
+                            subtitle = tr("المبيعات ناقص المصروفات"),
+                            modifier = modifier
+                        )
+                    },
+                    { modifier ->
+                        StatCard(
+                            label = tr("إجمالي المرتجعات"),
+                            minor = convert(data.returnsTotalMinor),
+                            currency = displayCurrency,
+                            icon = Icons.Filled.Undo,
+                            color = Color(0xFFB45309),
+                            subtitle = periodLabel,
+                            modifier = modifier
+                        )
+                    },
+                    { modifier ->
+                        StatCard(
+                            label = tr("صافي المبيعات بعد المرتجعات"),
+                            minor = convert(
+                                data.salesTotalMinor - data.returnsTotalMinor
+                            ),
+                            currency = displayCurrency,
+                            icon = Icons.Filled.TrendingUp,
+                            color = MzColors.Accent,
+                            subtitle = periodLabel,
+                            modifier = modifier
+                        )
+                    }
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    kpiCards.chunked(kpiColumns).forEach { rowCards ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rowCards.forEach { card ->
+                                card(Modifier.weight(1f))
+                            }
+                            repeat(kpiColumns - rowCards.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 AppCard(
@@ -346,51 +384,41 @@ fun ReportsScreen(viewModel: CashierViewModel) {
             }
 
             item {
-                AppCard(modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        SectionHeader(
-                            title = tr("مبيعات آخر 14 يوماً"),
-                            subtitle = tr("اليوم مميّز باللون السماوي")
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        SalesBarChart(
-                            daily = data.dailyTotals,
-                            currency = displayCurrency,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        val bestDay = data.dailyTotals.maxByOrNull { it.second }
-                        if (bestDay != null && bestDay.second > 0) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor =
-                                    MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Filled.EmojiEvents,
-                                        contentDescription = null,
-                                        tint = MzColors.Warning
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        tr("أعلى مبيعات يومية في الفترة"),
-                                        modifier = Modifier.weight(1f),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    MoneyText(
-                                        convert(bestDay.second),
-                                        displayCurrency
-                                    )
-                                }
-                            }
+                val bestDay = data.dailyTotals.maxByOrNull { it.second }
+                val bestDayMinor = bestDay
+                    ?.takeIf { it.second > 0 }
+                    ?.let { convert(it.second) }
+                if (isExpandedWidth) {
+                    // Expanded: chart and top sellers side by side; the
+                    // top-sellers section below is then skipped.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(modifier = Modifier.weight(1.2f)) {
+                            ReportsChartCard(
+                                dailyTotals = data.dailyTotals,
+                                currency = displayCurrency,
+                                bestDayMinor = bestDayMinor
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            TopSellersColumn(
+                                topSellers = data.topSellers,
+                                periodLabel = periodLabel,
+                                amountFor = { seller ->
+                                    convert(seller.totalAmountMinor)
+                                },
+                                currency = displayCurrency
+                            )
                         }
                     }
+                } else {
+                    ReportsChartCard(
+                        dailyTotals = data.dailyTotals,
+                        currency = displayCurrency,
+                        bestDayMinor = bestDayMinor
+                    )
                 }
             }
 
@@ -413,60 +441,75 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 }
             } else {
                 itemsIndexed(
-                    data.employeeStats,
-                    key = { index, stat -> "${stat.soldByName}-$index" }
-                ) { _, stat ->
-                    AppCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                    data.employeeStats.chunked(employeeColumns),
+                    key = { index, row ->
+                        "${row.first().soldByName}-$index"
+                    }
+                ) { _, row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            InitialAvatar(stat.soldByName.ifBlank { "؟" }, size = 50.dp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stat.soldByName.ifBlank { tr("بدون اسم") },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    trf("%s فاتورة", stat.salesCount),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        tr("الربح") + ": ",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    MoneyText(
-                                        convert(stat.profitMinor),
-                                        displayCurrency,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = MzColors.Success
-                                    )
+                        row.forEach { entry ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                AppCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        InitialAvatar(entry.soldByName.ifBlank { "؟" }, size = 50.dp)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                entry.soldByName.ifBlank { tr("بدون اسم") },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                trf("%s فاتورة", entry.salesCount),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    tr("الربح") + ": ",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                MoneyText(
+                                                    convert(entry.profitMinor),
+                                                    displayCurrency,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFeatureSettings = "tnum"
+                                                    ),
+                                                    color = MzColors.Success
+                                                )
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                tr("إجمالي المبيعات"),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            MoneyText(
+                                                convert(entry.totalMinor),
+                                                displayCurrency,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    tr("إجمالي المبيعات"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                MoneyText(
-                                    convert(stat.totalMinor),
-                                    displayCurrency,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                        }
+                        repeat(employeeColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -498,34 +541,125 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 }
             }
 
-            item {
-                SectionHeader(
-                    title = tr("الأكثر مبيعاً"),
-                    subtitle = trf("مرتبة حسب الكمية المباعة في %s", periodLabel)
-                )
-            }
-            if (data.topSellers.isEmpty()) {
+            if (!isExpandedWidth) {
                 item {
-                    AppCard(modifier = Modifier.fillMaxWidth()) {
-                        EmptyState(
-                            icon = Icons.Filled.BarChart,
-                            title = tr("لا توجد مبيعات بعد"),
-                            message = tr("ستظهر المنتجات الأكثر مبيعاً هنا بعد تسجيل عمليات بيع.")
+                    TopSellersHeader(periodLabel = periodLabel)
+                }
+                if (data.topSellers.isEmpty()) {
+                    item {
+                        EmptyTopSellersCard()
+                    }
+                } else {
+                    itemsIndexed(
+                        data.topSellers,
+                        key = { index, seller -> "${seller.productName}-$index" }
+                    ) { index, seller ->
+                        TopSellerCard(
+                            rank = index + 1,
+                            seller = seller,
+                            amountMinor = convert(seller.totalAmountMinor),
+                            currency = displayCurrency
                         )
                     }
                 }
-            } else {
-                itemsIndexed(
-                    data.topSellers,
-                    key = { index, seller -> "${seller.productName}-$index" }
-                ) { index, seller ->
-                    TopSellerCard(
-                        rank = index + 1,
-                        seller = seller,
-                        amountMinor = convert(seller.totalAmountMinor),
-                        currency = displayCurrency
-                    )
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun ReportsChartCard(
+    dailyTotals: List<Pair<Long, Long>>,
+    currency: CurrencyInfo,
+    bestDayMinor: Long?
+) {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SectionHeader(
+                title = tr("مبيعات آخر 14 يوماً"),
+                subtitle = tr("اليوم مميّز باللون السماوي")
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            SalesBarChart(
+                daily = dailyTotals,
+                currency = currency,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (bestDayMinor != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor =
+                        MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.EmojiEvents,
+                            contentDescription = null,
+                            tint = MzColors.Warning
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            tr("أعلى مبيعات يومية في الفترة"),
+                            modifier = Modifier.weight(1f),
+                            fontWeight = FontWeight.Bold
+                        )
+                        MoneyText(
+                            bestDayMinor,
+                            currency
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopSellersHeader(periodLabel: String) {
+    SectionHeader(
+        title = tr("الأكثر مبيعاً"),
+        subtitle = trf("مرتبة حسب الكمية المباعة في %s", periodLabel)
+    )
+}
+
+@Composable
+private fun EmptyTopSellersCard() {
+    AppCard(modifier = Modifier.fillMaxWidth()) {
+        EmptyState(
+            icon = Icons.Filled.BarChart,
+            title = tr("لا توجد مبيعات بعد"),
+            message = tr("ستظهر المنتجات الأكثر مبيعاً هنا بعد تسجيل عمليات بيع.")
+        )
+    }
+}
+
+/** Top sellers as a plain column, for the Expanded side-by-side row. */
+@Composable
+private fun TopSellersColumn(
+    topSellers: List<TopSeller>,
+    periodLabel: String,
+    amountFor: (TopSeller) -> Long,
+    currency: CurrencyInfo
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TopSellersHeader(periodLabel = periodLabel)
+        if (topSellers.isEmpty()) {
+            EmptyTopSellersCard()
+        } else {
+            topSellers.forEachIndexed { index, seller ->
+                TopSellerCard(
+                    rank = index + 1,
+                    seller = seller,
+                    amountMinor = amountFor(seller),
+                    currency = currency
+                )
             }
         }
     }
