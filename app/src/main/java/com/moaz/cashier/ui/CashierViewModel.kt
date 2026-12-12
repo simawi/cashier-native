@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.moaz.cashier.auth.FirebaseAuthManager
@@ -1811,6 +1812,116 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             printInvoiceThermal(context, saleId)
         } else {
             printInvoice(context, saleId)
+        }
+    }
+
+    // ---- Invoice PDF (v1.10.5): save via SAF, share via FileProvider ----
+
+    /** Saves the premium A4 invoice as a real PDF at the SAF [uri]. */
+    fun saveInvoicePdf(context: android.content.Context, uri: Uri, saleId: Long) {
+        viewModelScope.launch {
+            val (sale, items) = repo.getSaleWithItems(saleId)
+            if (sale == null) {
+                showMessage(tr("تعذّر حفظ الفاتورة PDF — حاول مجدداً"))
+                return@launch
+            }
+            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+            com.moaz.cashier.util.InvoicePrinter.saveInvoicePdf(
+                context = context,
+                uri = uri,
+                shopName = shopName.value,
+                phone = shopPhone.value,
+                logoPath = shopLogoPath.value,
+                currency = baseCurrency.value,
+                sale = sale,
+                items = items,
+                customerName = customerName
+            ) { ok ->
+                showMessage(
+                    if (ok) tr("تم حفظ الفاتورة PDF")
+                    else tr("تعذّر حفظ الفاتورة PDF — حاول مجدداً")
+                )
+            }
+        }
+    }
+
+    /** Shares the invoice as a PDF file through the system share sheet. */
+    fun shareInvoicePdf(context: android.content.Context, saleId: Long) {
+        viewModelScope.launch {
+            val (sale, items) = repo.getSaleWithItems(saleId)
+            if (sale == null) {
+                showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
+                return@launch
+            }
+            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+            com.moaz.cashier.util.InvoicePrinter.shareInvoicePdf(
+                context = context,
+                shopName = shopName.value,
+                phone = shopPhone.value,
+                logoPath = shopLogoPath.value,
+                currency = baseCurrency.value,
+                sale = sale,
+                items = items,
+                customerName = customerName
+            ) { ok ->
+                if (!ok) showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
+            }
+        }
+    }
+
+    /** Saves the return receipt as a PDF at the SAF [uri]. */
+    fun saveReturnReceiptPdf(
+        context: android.content.Context,
+        uri: Uri,
+        returnId: Long
+    ) {
+        viewModelScope.launch {
+            val receipt = returnReceiptRows(returnId)
+            if (receipt == null) {
+                showMessage(tr("تعذّر حفظ إيصال المرتجع PDF — حاول مجدداً"))
+                return@launch
+            }
+            val (title, rows) = receipt
+            com.moaz.cashier.util.InvoicePrinter.saveReceiptPdf(
+                context = context,
+                uri = uri,
+                shopName = shopName.value,
+                phone = shopPhone.value,
+                logoPath = shopLogoPath.value,
+                title = title,
+                rows = rows
+            ) { ok ->
+                showMessage(
+                    if (ok) tr("تم حفظ إيصال المرتجع PDF")
+                    else tr("تعذّر حفظ إيصال المرتجع PDF — حاول مجدداً")
+                )
+            }
+        }
+    }
+
+    /** Shares the return receipt as a PDF file. */
+    fun shareReturnReceiptPdf(
+        context: android.content.Context,
+        returnId: Long
+    ) {
+        viewModelScope.launch {
+            val receipt = returnReceiptRows(returnId)
+            if (receipt == null) {
+                showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
+                return@launch
+            }
+            val (title, rows) = receipt
+            com.moaz.cashier.util.InvoicePrinter.shareReceiptPdf(
+                context = context,
+                shopName = shopName.value,
+                phone = shopPhone.value,
+                logoPath = shopLogoPath.value,
+                title = title,
+                rows = rows,
+                fileName = "return-" + returnId + ".pdf"
+            ) { ok ->
+                if (!ok) showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
+            }
         }
     }
 

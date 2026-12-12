@@ -3,6 +3,8 @@ package com.moaz.cashier.ui.screens
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,8 +47,10 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SouthWest
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -510,6 +514,12 @@ private fun SaleDetailSheet(
     var items by remember(sale.id) { mutableStateOf<List<SaleItem>?>(null) }
     var showReturn by remember(sale.id) { mutableStateOf(false) }
     var confirmVoid by remember(sale.id) { mutableStateOf(false) }
+    // SAF CreateDocument for «حفظ PDF» (v1.10.5).
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) viewModel.saveInvoicePdf(context, uri, sale.id)
+    }
 
     LaunchedEffect(sale.id) {
         items = viewModel.saleWithItems(sale.id).second
@@ -582,6 +592,26 @@ private fun SaleDetailSheet(
                 onClick = { viewModel.printInvoiceSmart(context, sale.id) },
                 modifier = Modifier.fillMaxWidth()
             )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SecondaryButton(
+                    text = tr("حفظ PDF"),
+                    icon = Icons.Filled.PictureAsPdf,
+                    onClick = {
+                        savePdfLauncher.launch("invoice-" + sale.id + ".pdf")
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                SecondaryButton(
+                    text = tr("مشاركة PDF"),
+                    icon = Icons.Filled.Share,
+                    onClick = { viewModel.shareInvoicePdf(context, sale.id) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             if (!sale.voided) {
                 Spacer(Modifier.height(10.dp))
                 SecondaryButton(
@@ -704,6 +734,17 @@ private fun ReturnForm(
     var reason by remember(sale.id) { mutableStateOf("") }
     var saving by remember(sale.id) { mutableStateOf(false) }
     var doneReturnId by remember(sale.id) { mutableStateOf<Long?>(null) }
+    // SAF CreateDocument for the return-receipt PDF (v1.10.5).
+    var pendingPdfReturnId by remember(sale.id) { mutableStateOf<Long?>(null) }
+    val saveReturnPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val returnId = pendingPdfReturnId
+        pendingPdfReturnId = null
+        if (uri != null && returnId != null) {
+            viewModel.saveReturnReceiptPdf(context, uri, returnId)
+        }
+    }
 
     LaunchedEffect(sale.id, items) {
         items.forEach { item ->
@@ -937,6 +978,37 @@ private fun ReturnForm(
                         tr("يمكنك طباعة إيصال المرتجع، أو بدء عملية بيع جديدة لاستبدال البضاعة.")
                     )
                     Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = {
+                            pendingPdfReturnId = returnId
+                            saveReturnPdfLauncher.launch(
+                                "return-" + returnId + ".pdf"
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("حفظ إيصال PDF"))
+                    }
+                    TextButton(
+                        onClick = {
+                            viewModel.shareReturnReceiptPdf(context, returnId)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("مشاركة PDF"))
+                    }
                     TextButton(
                         onClick = {
                             doneReturnId = null

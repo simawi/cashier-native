@@ -1,7 +1,16 @@
 package com.moaz.cashier.util
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import androidx.core.content.FileProvider
 import android.graphics.BitmapFactory
 import android.print.PrintAttributes
 import android.print.PrintManager
@@ -18,6 +27,10 @@ import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,6 +116,46 @@ object InvoicePrinter {
         rows: List<Pair<String, String?>>
     ) {
         try {
+            val html = buildReceiptHtml(shopName, phone, logoPath, title, rows)
+            val jobName = "$title - $shopName"
+            val webView = WebView(context)
+            pendingWebView = webView
+            webView.settings.javaScriptEnabled = false
+            webView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    try {
+                        if (pendingWebView === view) {
+                            val printManager = context.getSystemService(
+                                Context.PRINT_SERVICE
+                            ) as? PrintManager ?: return
+                            val adapter = view.createPrintDocumentAdapter(jobName)
+                            val attributes = PrintAttributes.Builder()
+                                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                                .build()
+                            printManager.print(jobName, adapter, attributes)
+                        }
+                    } catch (e: Exception) {
+                        // Printing must never crash the app.
+                    } finally {
+                        if (pendingWebView === view) pendingWebView = null
+                    }
+                }
+            }
+            webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+        } catch (t: Throwable) {
+            // Printing must never crash the app.
+        }
+    }
+
+    private fun buildReceiptHtml(
+        shopName: String,
+        phone: String,
+        logoPath: String?,
+        title: String,
+        rows: List<Pair<String, String?>>
+    ): String {
             val sb = StringBuilder()
             val dir = if (AppLanguage.isArabic) "rtl" else "ltr"
             val lang = if (AppLanguage.isArabic) "ar" else "en"
@@ -131,36 +184,271 @@ object InvoicePrinter {
             sb.append("</div>")
             appendFooterBand(sb, phone)
             sb.append("</div></body></html>")
+            return sb.toString()
+    }
 
-            val jobName = "$title - $shopName"
-            val webView = WebView(context)
-            pendingWebView = webView
-            webView.settings.javaScriptEnabled = false
+    // ------------------------------------------------------------------
+    // PDF (v1.10.5): the same premium A4 HTML drawn into a real
+    // PdfDocument. Saving goes through SAF CreateDocument (the user
+    // picks the location, no storage permission); sharing writes to
+    // cache/exports and sends via FileProvider. Fully offline.
+    // ------------------------------------------------------------------
+
+    /** Keeps PDF WebViews alive until rendering finishes. */
+    private val pendingPdfWebViews = mutableSetOf<WebView>()
+
+    fun saveInvoicePdf(
+        context: Context,
+        uri: Uri,
+        shopName: String,
+        phone: String,
+        logoPath: String?,
+        currency: CurrencyInfo,
+        sale: Sale,
+        items: List<SaleItem>,
+        customerName: String?,
+        onResult: (Boolean) -> Unit
+    ) {
+        val html = try {
+            buildHtml(shopName, phone, logoPath, currency, sale, items, customerName)
+        } catch (t: Throwable) {
+            onResult(false); return
+        }
+        renderHtmlToPdf(context, html, {
+            context.contentResolver.openOutputStream(uri, "wt")
+        }, onResult)
+    }
+
+    fun shareInvoicePdf(
+        context: Context,
+        shopName: String,
+        phone: String,
+        logoPath: String?,
+        currency: CurrencyInfo,
+        sale: Sale,
+        items: List<SaleItem>,
+        customerName: String?,
+        onResult: (Boolean) -> Unit
+    ) {
+        val html = try {
+            buildHtml(shopName, phone, logoPath, currency, sale, items, customerName)
+        } catch (t: Throwable) {
+            onResult(false); return
+        }
+        sharePdf(context, html, "invoice-" + sale.id + ".pdf", onResult)
+    }
+
+    fun saveReceiptPdf(
+        context: Context,
+        uri: Uri,
+        shopName: String,
+        phone: String,
+        logoPath: String?,
+        title: String,
+        rows: List<Pair<String, String?>>,
+        onResult: (Boolean) -> Unit
+    ) {
+        val html = try {
+            buildReceiptHtml(shopName, phone, logoPath, title, rows)
+        } catch (t: Throwable) {
+            onResult(false); return
+        }
+        renderHtmlToPdf(context, html, {
+            context.contentResolver.openOutputStream(uri, "wt")
+        }, onResult)
+    }
+
+    fun shareReceiptPdf(
+        context: Context,
+        shopName: String,
+        phone: String,
+        logoPath: String?,
+        title: String,
+        rows: List<Pair<String, String?>>,
+        fileName: String,
+        onResult: (Boolean) -> Unit
+    ) {
+        val html = try {
+            buildReceiptHtml(shopName, phone, logoPath, title, rows)
+        } catch (t: Throwable) {
+            onResult(false); return
+        }
+        sharePdf(context, html, fileName, onResult)
+    }
+
+    private fun sharePdf(
+        context: Context,
+        html: String,
+        fileName: String,
+        onResult: (Boolean) -> Unit
+    ) {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, fileName)
+        renderHtmlToPdf(context, html, { FileOutputStream(file) }) { ok ->
+            if (!ok) {
+                onResult(false)
+                return@renderHtmlToPdf
+            }
+            try {
+                val uri = FileProvider.getUriForFile(
+                    context, context.packageName + ".fileprovider", file
+                )
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(
+                    Intent.createChooser(intent, tr("مشاركة الفاتورة PDF"))
+                )
+                onResult(true)
+            } catch (t: Throwable) {
+                onResult(false)
+            }
+        }
+    }
+
+    /**
+     * Renders [html] in an off-screen WebView laid out at A4 width
+     * (794 CSS px) and draws it page by page into a [PdfDocument]
+     * (595x842 pt). Long invoices paginate by vertical slices.
+     * [onResult] is called exactly once, on the main thread.
+     */
+    private fun renderHtmlToPdf(
+        context: Context,
+        html: String,
+        openStream: () -> OutputStream?,
+        onResult: (Boolean) -> Unit
+    ) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        var finished = false
+        lateinit var webView: WebView
+        fun finish(ok: Boolean) {
+            if (finished) return
+            finished = true
+            pendingPdfWebViews.remove(webView)
+            try { webView.destroy() } catch (t: Throwable) { }
+            onResult(ok)
+        }
+        try {
+            // Whole-document draw so off-screen content is not blank.
+            WebView.enableSlowWholeDocumentDraw()
+            webView = WebView(context)
+            pendingPdfWebViews.add(webView)
+            val density = context.resources.displayMetrics.density
+                .takeIf { it > 0f } ?: 1f
+            val cssWidth = 794f
+            val cssPageHeight = 1123f
+            val widthPx = (cssWidth * density).roundToInt()
+            val pageHeightPx = (cssPageHeight * density).roundToInt()
+            webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            webView.settings.javaScriptEnabled = true
+            webView.settings.textZoom = 100
+            webView.settings.useWideViewPort = false
+            webView.settings.loadWithOverviewMode = false
+            webView.setInitialScale(100)
+            webView.measure(
+                View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(pageHeightPx, View.MeasureSpec.EXACTLY)
+            )
+            webView.layout(0, 0, widthPx, pageHeightPx)
+            // Safety net: never leave the user waiting forever.
+            mainHandler.postDelayed({ finish(false) }, 15_000L)
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
-                    try {
-                        if (pendingWebView === view) {
-                            val printManager = context.getSystemService(
-                                Context.PRINT_SERVICE
-                            ) as? PrintManager ?: return
-                            val adapter = view.createPrintDocumentAdapter(jobName)
-                            val attributes = PrintAttributes.Builder()
-                                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-                                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-                                .build()
-                            printManager.print(jobName, adapter, attributes)
+                    if (finished) return
+                    // Give the embedded logo a moment to decode, pin the
+                    // page min-height to one A4 page, then read height.
+                    view.postDelayed({
+                        if (finished) return@postDelayed
+                        view.evaluateJavascript(
+                            "(function(){var p=document.querySelector('.page');" +
+                                "if(p){p.style.minHeight='1112px';}" +
+                                "return Math.max(document.documentElement.scrollHeight," +
+                                "document.body?document.body.scrollHeight:0);})()"
+                        ) { value ->
+                            if (finished) return@evaluateJavascript
+                            try {
+                                val cssHeight = value?.trim('"')
+                                    ?.toDoubleOrNull()
+                                    ?.takeIf { it > 0 }
+                                    ?: cssPageHeight.toDouble()
+                                val heightPx = (cssHeight * density)
+                                    .roundToInt()
+                                    .coerceAtLeast(pageHeightPx)
+                                view.measure(
+                                    View.MeasureSpec.makeMeasureSpec(
+                                        widthPx, View.MeasureSpec.EXACTLY
+                                    ),
+                                    View.MeasureSpec.makeMeasureSpec(
+                                        heightPx, View.MeasureSpec.EXACTLY
+                                    )
+                                )
+                                view.layout(0, 0, widthPx, heightPx)
+                                view.post {
+                                    if (finished) return@post
+                                    val ok = try {
+                                        writePdf(
+                                            view, widthPx, heightPx,
+                                            pageHeightPx, openStream
+                                        )
+                                    } catch (t: Throwable) {
+                                        false
+                                    }
+                                    finish(ok)
+                                }
+                            } catch (t: Throwable) {
+                                finish(false)
+                            }
                         }
-                    } catch (e: Exception) {
-                        // Printing must never crash the app.
-                    } finally {
-                        if (pendingWebView === view) pendingWebView = null
-                    }
+                    }, 350L)
                 }
             }
-            webView.loadDataWithBaseURL(null, sb.toString(), "text/html", "UTF-8", null)
+            webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         } catch (t: Throwable) {
-            // Printing must never crash the app.
+            try { finish(false) } catch (ignored: Throwable) { onResult(false) }
+        }
+    }
+
+    private fun writePdf(
+        webView: WebView,
+        widthPx: Int,
+        heightPx: Int,
+        pageHeightPx: Int,
+        openStream: () -> OutputStream?
+    ): Boolean {
+        val document = PdfDocument()
+        try {
+            val pageWidthPt = 595
+            val pageHeightPt = 842
+            val scale = pageWidthPt.toFloat() / widthPx.toFloat()
+            val pages = ceil(heightPx.toDouble() / pageHeightPx.toDouble())
+                .toInt().coerceIn(1, 50)
+            for (pageIndex in 0 until pages) {
+                val pageInfo = PdfDocument.PageInfo
+                    .Builder(pageWidthPt, pageHeightPt, pageIndex + 1)
+                    .create()
+                val page = document.startPage(pageInfo)
+                val canvas: Canvas = page.canvas
+                canvas.drawColor(Color.WHITE)
+                canvas.save()
+                canvas.scale(scale, scale)
+                canvas.translate(0f, -(pageIndex * pageHeightPx).toFloat())
+                canvas.clipRect(
+                    0f,
+                    (pageIndex * pageHeightPx).toFloat(),
+                    widthPx.toFloat(),
+                    ((pageIndex + 1) * pageHeightPx).toFloat()
+                )
+                webView.draw(canvas)
+                canvas.restore()
+                document.finishPage(page)
+            }
+            val stream = openStream() ?: return false
+            stream.use { document.writeTo(it) }
+            return true
+        } finally {
+            document.close()
         }
     }
 

@@ -7,7 +7,8 @@ import com.moaz.cashier.ui.trf
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Schedule
@@ -198,6 +200,18 @@ fun CashierScreen(
     // Saveable sale id so the success dialog (and printing by id)
     // survives rotation even though the Sale snapshot does not.
     var invoiceSaleId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // SAF CreateDocument for «حفظ PDF» (v1.10.5): the user picks the
+    // location, so no storage permission is needed.
+    var pendingPdfSaleId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val saleId = pendingPdfSaleId
+        pendingPdfSaleId = null
+        if (uri != null && saleId != null) {
+            viewModel.saveInvoicePdf(context, uri, saleId)
+        }
+    }
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showCheckout by rememberSaveable { mutableStateOf(false) }
     var splitCashText by rememberSaveable { mutableStateOf("") }
@@ -1315,10 +1329,42 @@ fun CashierScreen(
                     // Copy/share live in the content, not the dialog
                     // button row, where three actions clipped on narrow
                     // screens and in English.
+                    // Save PDF (SAF) / share PDF / copy text (v1.10.5).
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        SecondaryButton(
+                            text = tr("حفظ PDF"),
+                            onClick = {
+                                val pdfId = invoicePrintSale?.id
+                                    ?: invoiceSaleId
+                                if (pdfId != null) {
+                                    pendingPdfSaleId = pdfId
+                                    savePdfLauncher.launch(
+                                        "invoice-" + pdfId + ".pdf"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = invoicePrintSale != null ||
+                                invoiceSaleId != null,
+                            icon = Icons.Filled.PictureAsPdf
+                        )
+                        SecondaryButton(
+                            text = tr("مشاركة"),
+                            onClick = {
+                                val pdfId = invoicePrintSale?.id
+                                    ?: invoiceSaleId
+                                if (pdfId != null) {
+                                    viewModel.shareInvoicePdf(context, pdfId)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = invoicePrintSale != null ||
+                                invoiceSaleId != null,
+                            icon = Icons.Filled.Share
+                        )
                         SecondaryButton(
                             text = tr("نسخ"),
                             onClick = {
@@ -1332,23 +1378,6 @@ fun CashierScreen(
                             },
                             modifier = Modifier.weight(1f),
                             icon = Icons.Filled.ContentCopy
-                        )
-                        SecondaryButton(
-                            text = tr("مشاركة"),
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, shareText)
-                                }
-                                context.startActivity(
-                                    Intent.createChooser(
-                                        intent,
-                                        tr("مشاركة الفاتورة")
-                                    )
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                            icon = Icons.Filled.Share
                         )
                     }
                 }
