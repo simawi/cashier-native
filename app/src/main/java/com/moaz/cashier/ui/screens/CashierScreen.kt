@@ -882,7 +882,7 @@ private fun ProductGridCard(
                         visible = selected,
                         enter = fadeIn() + scaleIn(),
                         exit = fadeOut() + scaleOut(),
-                        modifier = Modifier.align(Alignment.Top)
+                        modifier = Modifier.align(Alignment.TopEnd)
                     ) {
                         Surface(
                             shape = CircleShape,
