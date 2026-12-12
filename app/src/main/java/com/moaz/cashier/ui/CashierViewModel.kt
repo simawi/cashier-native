@@ -1731,11 +1731,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         )
                         onResult(false)
                     }
-                    decoded.embeddedPriceMinor > 0L -> {
+                    (decoded.embeddedPriceMinor ?: 0L) > 0L -> {
                         addEmbeddedPriceLine(
                             product = scaleProduct,
                             weightGrams = decoded.weightGrams,
-                            embeddedPriceMinor = decoded.embeddedPriceMinor
+                            embeddedPriceMinor = decoded.embeddedPriceMinor ?: 0L
                         )
                         onResult(true)
                     }
