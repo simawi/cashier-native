@@ -2008,8 +2008,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
         audit(
             AuditActions.CASH_MOVEMENT,
-            type + " " + MoneyMath.format(amountMinor, baseCurrency.value) +
-                " — " + reason
+            (if (type == "in") tr("إيداع") else tr("سحب")) + " " +
+                MoneyMath.format(amountMinor, baseCurrency.value) +
+                if (reason.isNotBlank()) " — " + reason.trim() else ""
         )
         viewModelScope.launch {
             try {

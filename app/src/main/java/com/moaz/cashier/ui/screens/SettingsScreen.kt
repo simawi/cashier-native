@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalOffer
@@ -108,6 +111,7 @@ import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.PrimaryButton
+import com.moaz.cashier.ui.components.SearchField
 import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.components.readableSemanticColor
@@ -172,7 +176,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         (context.applicationContext as CashierApp).repository
     }
     var pendingRestoreText by remember { mutableStateOf<String?>(null) }
-    var auditShown by remember { mutableStateOf(20) }
+    var auditShown by remember { mutableStateOf(10) }
+    var auditExpanded by rememberSaveable { mutableStateOf(false) }
+    var auditQuery by rememberSaveable { mutableStateOf("") }
+    var auditSelectedId by remember { mutableStateOf<Long?>(null) }
     val restorePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -849,63 +856,150 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
 
-        // ---- Audit log (v1.6.0) ----
+        // ---- Audit log (v1.6.0, compact v1.10.7) ----
     val settingsAudit: @Composable () -> Unit = {
-            SettingsSection(title = tr("سجل التدقيق"), subtitle = tr("من عمل شنو ومتى — العمليات الحساسة في المحل"), icon = Icons.Filled.History, color = MaterialTheme.colorScheme.onSurfaceVariant) {
-                if (auditLog.isEmpty()) {
-                    Text(
-                        tr("لا توجد عمليات مسجلة بعد."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            val filteredAudit = if (auditQuery.isBlank()) auditLog else {
+                val q = auditQuery.trim().lowercase()
+                auditLog.filter { entry ->
+                    auditActionLabel(entry.action).lowercase().contains(q) ||
+                        entry.userName.lowercase().contains(q) ||
+                        cleanAuditDetails(entry.details).lowercase().contains(q)
+                }
+            }
+            AppCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(MzSpacing.lg)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable { auditExpanded = !auditExpanded }
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconBadge(
+                        icon = Icons.Filled.History,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 48.dp, iconSize = 24.dp
                     )
-                } else {
-                    auditLog.take(auditShown).forEach { entry ->
+                    Spacer(modifier = Modifier.size(MzSpacing.md))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tr("سجل التدقيق"),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            if (auditLog.isEmpty()) tr("لا توجد عمليات مسجلة بعد.")
+                            else trf(
+                                "%s عملية — آخر نشاط %s",
+                                auditLog.size,
+                                auditRelativeTime(auditLog.first().createdAt)
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        if (auditExpanded) Icons.Filled.ExpandLess
+                        else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (auditExpanded && auditLog.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(MzSpacing.md))
+                    SearchField(
+                        value = auditQuery,
+                        onValueChange = { auditQuery = it; auditShown = 10 },
+                        placeholder = tr("ابحث بالعملية أو المستخدم أو التفاصيل")
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (filteredAudit.isEmpty()) {
+                        Text(
+                            tr("لا نتائج مطابقة"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    filteredAudit.take(auditShown).forEachIndexed { index, entry ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(1.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.outlineVariant
+                                            .copy(alpha = 0.5f)
+                                    )
+                            )
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { auditSelectedId = entry.id }
+                                .heightIn(min = 48.dp)
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            InitialAvatar(entry.userName.ifBlank { "؟" }, size = 42.dp)
-                            Spacer(modifier = Modifier.size(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(auditActionLabel(entry.action), fontWeight = FontWeight.Bold)
-                                if (entry.details.isNotBlank()) {
-                                    Text(
-                                        entry.details,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    entry.userName + " • " + SimpleDateFormat(
-                                        "yyyy-MM-dd HH:mm",
-                                        if (com.moaz.cashier.ui.AppLanguage
-                                                .isArabic
-                                        ) {
-                                            Locale.forLanguageTag(
-                                                "ar-u-nu-latn"
-                                            )
-                                        } else {
-                                            Locale.ENGLISH
-                                        }
-                                    ).format(Date(entry.createdAt)),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            InitialAvatar(entry.userName.ifBlank { "؟" }, size = 32.dp)
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                auditActionLabel(entry.action) +
+                                    if (entry.userName.isNotBlank())
+                                        " • " + entry.userName else "",
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                auditRelativeTime(entry.createdAt),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
                         }
                     }
-                    if (auditLog.size > auditShown) {
+                    if (filteredAudit.size > auditShown) {
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = { auditShown += 20 },
+                            onClick = { auditShown += 10 },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
-                            Text(trf("عرض المزيد (%s متبقي)", auditLog.size - auditShown))
+                            Text(trf("عرض المزيد (%s متبقي)", filteredAudit.size - auditShown))
                         }
                     }
                 }
+            }
+            auditLog.firstOrNull { it.id == auditSelectedId }?.let { entry ->
+                AlertDialog(
+                    onDismissRequest = { auditSelectedId = null },
+                    title = { Text(auditActionLabel(entry.action)) },
+                    text = {
+                        Column {
+                            if (entry.details.isNotBlank()) {
+                                Text(cleanAuditDetails(entry.details))
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                            Text(
+                                trf("المستخدم: %s", entry.userName),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                trf("الوقت: %s", auditFullTime(entry.createdAt)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { auditSelectedId = null }) {
+                            Text(tr("إغلاق"))
+                        }
+                    }
+                )
             }
         }
 
@@ -2277,6 +2371,34 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         )
     }
 }
+
+
+/** Old cash-movement details stored raw "in"/"out" — show Arabic (v1.10.7). */
+private fun cleanAuditDetails(details: String): String = when {
+    details.startsWith("in ") -> tr("إيداع") + details.removePrefix("in")
+    details.startsWith("out ") -> tr("سحب") + details.removePrefix("out")
+    else -> details
+}
+
+private fun auditLocale(): Locale =
+    if (com.moaz.cashier.ui.AppLanguage.isArabic)
+        Locale.forLanguageTag("ar-u-nu-latn") else Locale.ENGLISH
+
+/** Short relative time for compact audit rows (v1.10.7). */
+private fun auditRelativeTime(createdAt: Long): String {
+    val diffMin = (System.currentTimeMillis() - createdAt) / 60_000L
+    return when {
+        diffMin < 1 -> tr("الآن")
+        diffMin < 60 -> trf("قبل %s دقيقة", diffMin)
+        diffMin < 60 * 24 -> trf("قبل %s ساعة", diffMin / 60)
+        diffMin < 60 * 24 * 7 -> trf("قبل %s يوم", diffMin / (60 * 24))
+        else -> SimpleDateFormat("yyyy-MM-dd", auditLocale())
+            .format(Date(createdAt))
+    }
+}
+
+private fun auditFullTime(createdAt: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", auditLocale()).format(Date(createdAt))
 
 /** Arabic label for an audit action key (v1.6.0). */
 private fun auditActionLabel(action: String): String = when (action) {
