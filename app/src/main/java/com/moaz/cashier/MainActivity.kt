@@ -87,7 +87,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -413,31 +412,35 @@ class MainActivity : ComponentActivity() {
                                                         modifier = Modifier.width(52.dp)
                                                     )
                                                 }
-                                                val logoBitmap = remember(shopLogoPath) {
-                                                    com.moaz.cashier.data
-                                                        .ShopLogoStore
-                                                        .loadBitmap(shopLogoPath)
-                                                }
-                                                if (logoBitmap != null) {
+                                                if (com.moaz.cashier.ui.components
+                                                        .rememberHasShopLogo(
+                                                            shopLogoPath
+                                                        )
+                                                ) {
                                                     Spacer(
                                                         modifier =
                                                             Modifier.width(MzSpacing.sm)
                                                     )
-                                                    Image(
-                                                        bitmap = logoBitmap
-                                                            .asImageBitmap(),
-                                                        contentDescription =
-                                                            tr("شعار المحل"),
-                                                        contentScale =
-                                                            ContentScale.Crop,
+                                                    Surface(
+                                                        shape = RoundedCornerShape(
+                                                            MzRadius.md
+                                                        ),
+                                                        color = MaterialTheme
+                                                            .colorScheme
+                                                            .surfaceVariant,
                                                         modifier = Modifier
-                                                            .size(36.dp)
-                                                            .clip(
-                                                                RoundedCornerShape(
-                                                                    MzRadius.md
-                                                                )
+                                                            .size(38.dp)
+                                                    ) {
+                                                        com.moaz.cashier.ui
+                                                            .components
+                                                            .ShopLogoImage(
+                                                                logoPath =
+                                                                    shopLogoPath,
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .padding(2.dp)
                                                             )
-                                                    )
+                                                    }
                                                 }
                                                 Spacer(modifier = Modifier.width(MzSpacing.md))
                                                 Column(

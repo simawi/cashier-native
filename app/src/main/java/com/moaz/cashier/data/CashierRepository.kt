@@ -1924,7 +1924,9 @@ data class BackupData(
     val supplierPayments: List<SupplierPayment> = emptyList(),
     val heldCarts: List<HeldCart> = emptyList(),
     val heldCartItems: List<HeldCartItem> = emptyList(),
-    val auditLog: List<AuditLogEntry> = emptyList()
+    val auditLog: List<AuditLogEntry> = emptyList(),
+    /** Shop logo image (base64), so restore brings the logo back too. */
+    val shopLogoBase64: String? = null
 )
 
 /**

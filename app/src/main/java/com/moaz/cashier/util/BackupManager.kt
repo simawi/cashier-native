@@ -288,6 +288,11 @@ object BackupManager {
         root.put("settings", JSONObject().apply {
             data.settings.forEach { (key, value) -> put(key, value) }
         })
+        // Shop logo travels with the backup (v1.10.1); the raw
+        // device-local path in settings is meaningless elsewhere.
+        data.shopLogoBase64?.takeIf { it.isNotBlank() }?.let { logo ->
+            root.put("shopLogoBase64", logo)
+        }
         return root.toString(2)
     }
 
@@ -580,7 +585,9 @@ object BackupManager {
             },
             settings = root.optJSONObject("settings")?.let { obj ->
                 obj.keys().asSequence().associateWith { obj.optString(it) }
-            } ?: emptyMap()
+            } ?: emptyMap(),
+            shopLogoBase64 = root.optString("shopLogoBase64")
+                .takeIf { it.isNotBlank() }
         )
         BackupValidator.validate(data)
         return data

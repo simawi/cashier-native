@@ -9,7 +9,6 @@ import android.util.Patterns
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
@@ -315,7 +314,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 ShopLogoPicker(
                     logoPath = shopLogoPath,
                     onPicked = { path -> viewModel.saveShopLogoPath(path) },
-                    onRemoved = { viewModel.saveShopLogoPath(null) }
+                    onRemoved = { viewModel.saveShopLogoPath(null) },
+                    onError = { message -> viewModel.showMessage(message) }
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 OutlinedTextField(
@@ -2337,34 +2337,52 @@ private fun SettingsSection(
 }
 
 /**
- * Shop logo picker (v1.5.0): the owner picks his own logo image; it is
- * copied into internal storage exactly as chosen (no redesign) and shown
- * on printed invoices and tastefully in the app bar.
+ * Shop logo picker (v1.5.0, fixed v1.10.1): the owner picks his own
+ * logo image; it is copied into internal storage exactly as chosen
+ * (no redesign) and shown immediately here, in the top app bar, on
+ * the dashboard and on printed invoices. A failed pick now shows a
+ * clear error instead of silently doing nothing.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShopLogoPicker(
     logoPath: String?,
     onPicked: (String) -> Unit,
-    onRemoved: () -> Unit
+    onRemoved: () -> Unit,
+    onError: (String) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val bitmap = remember(logoPath) {
-        com.moaz.cashier.data.ShopLogoStore.loadBitmap(logoPath)
-    }
+    // Immediate local preview: updated the moment a pick succeeds,
+    // without waiting for the settings flow to round-trip.
+    var localPath by remember(logoPath) { mutableStateOf(logoPath) }
+    var saving by remember { mutableStateOf(false) }
+    val hasLogo = com.moaz.cashier.ui.components
+        .rememberHasShopLogo(localPath)
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts
             .GetContent()
     ) { uri ->
         if (uri != null) {
+            saving = true
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 val path = com.moaz.cashier.data.ShopLogoStore
                     .saveLogo(context, uri)
-                if (path != null) {
-                    kotlinx.coroutines.withContext(
-                        kotlinx.coroutines.Dispatchers.Main
-                    ) { onPicked(path) }
+                kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.Main
+                ) {
+                    saving = false
+                    if (path != null) {
+                        localPath = path
+                        onPicked(path)
+                    } else {
+                        onError(
+                            tr(
+                                "تعذّر قراءة هذه الصورة كشعار — " +
+                                    "اختر صورة JPG أو PNG وحاول مجدداً"
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -2376,14 +2394,14 @@ private fun ShopLogoPicker(
         Surface(
             shape = RoundedCornerShape(MzRadius.md),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.size(64.dp)
+            modifier = Modifier.size(72.dp)
         ) {
-            if (bitmap != null) {
-                androidx.compose.foundation.Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = tr("شعار المحل"),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+            if (hasLogo) {
+                com.moaz.cashier.ui.components.ShopLogoImage(
+                    logoPath = localPath,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp)
                 )
             } else {
                 Box(contentAlignment = Alignment.Center) {
@@ -2400,8 +2418,8 @@ private fun ShopLogoPicker(
         Column(modifier = Modifier.weight(1f)) {
             Text(tr("شعار المحل"), fontWeight = FontWeight.Bold)
             Text(
-                if (bitmap != null) {
-                    tr("يظهر في الفواتير المطبوعة وأعلى التطبيق")
+                if (hasLogo) {
+                    tr("يظهر أعلى التطبيق وفي الرئيسية والفواتير")
                 } else {
                     tr("أضف شعار محلك ليظهر في الفواتير")
                 },
@@ -2415,23 +2433,34 @@ private fun ShopLogoPicker(
             ) {
                 OutlinedButton(
                     onClick = { picker.launch("image/*") },
+                    enabled = !saving,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(
-                        if (bitmap != null) tr("تغيير الشعار") else tr("اختيار شعار"),
+                        when {
+                            saving -> tr("جارٍ حفظ الشعار…")
+                            hasLogo -> tr("تغيير الشعار")
+                            else -> tr("اختيار شعار")
+                        },
                         maxLines = 1
                     )
                 }
-                if (bitmap != null) {
+                if (hasLogo) {
                     TextButton(
                         onClick = {
                             com.moaz.cashier.data.ShopLogoStore
-                                .deleteLogo(logoPath)
+                                .deleteAllLogos(context)
+                            localPath = null
                             onRemoved()
                         },
+                        enabled = !saving,
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(tr("إزالة"), color = MaterialTheme.colorScheme.error, maxLines = 1)
+                        Text(
+                            tr("إزالة"),
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1
+                        )
                     }
                 }
             }

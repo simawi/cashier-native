@@ -455,6 +455,9 @@ object Translations {
         "ويستطيع تغييرها في أي وقت من «نسيت كلمة السر». " to "and they can change it anytime via «Forgot password». ",
         "يدخل التطبيق على هذا الجهاز. حسابه بالإيميل نفسه " to "enter the app on this device. Their email account itself ",
         "يظهر في الفواتير المطبوعة وأعلى التطبيق" to "Shown on printed invoices and at the top of the app",
+        "يظهر أعلى التطبيق وفي الرئيسية والفواتير" to "Shown at the top of the app, on the dashboard and on invoices",
+        "جارٍ حفظ الشعار…" to "Saving logo…",
+        "تعذّر قراءة هذه الصورة كشعار — اختر صورة JPG أو PNG وحاول مجدداً" to "Could not read this image as a logo — choose a JPG or PNG image and try again",
         "يقدر يطلب رابطاً جديداً من شاشة تأكيد الإيميل" to "they can request a new link from the email confirmation screen",
         "يوجد مدير مسجل على هذا الجهاز مسبقاً" to "A manager is already registered on this device",
         "• %s — المتبقي: %s" to "• %s — remaining: %s"

@@ -101,6 +101,25 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 repo.removeDemoData()
                 repo.saveSetting("demo_cleanup_v150", "done")
             }
+            // v1.10.1 logo self-heal: if the stored path is blank or
+            // its file is gone but a copied logo exists in internal
+            // storage, adopt it so the logo shows again everywhere.
+            val storedLogo = repo.getSetting(
+                SettingKeys.SHOP_LOGO_PATH, ""
+            )
+            if (com.moaz.cashier.data.ShopLogoStore
+                    .loadBitmap(storedLogo) == null
+            ) {
+                val existing = com.moaz.cashier.data.ShopLogoStore
+                    .existingLogoPath(getApplication())
+                if (existing != null) {
+                    repo.saveSetting(
+                        SettingKeys.SHOP_LOGO_PATH, existing
+                    )
+                } else if (storedLogo.isNotBlank()) {
+                    repo.saveSetting(SettingKeys.SHOP_LOGO_PATH, "")
+                }
+            }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
@@ -2312,7 +2331,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         // backupData() covers every table, including the v1.9 ones
         // (variants, addons, promo codes, suppliers, purchases,
         // supplier payments, held carts, audit log).
-        val data = repo.backupData()
+        val data = repo.backupData().copy(
+            shopLogoBase64 = com.moaz.cashier.data.ShopLogoStore
+                .readLogoBase64(shopLogoPath.value)
+        )
         audit(AuditActions.BACKUP_EXPORT, shopName.value)
         return com.moaz.cashier.util.BackupManager.export(data, shopName.value)
     }
@@ -2339,6 +2361,27 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 // restoreBackup re-validates before deleting anything
                 // and throws an Arabic error on a malformed backup.
                 repo.restoreBackup(data)
+                // Bring the shop logo back from the backup image;
+                // without one, clear any stale device-local path the
+                // restored settings may carry.
+                val restoredLogo = com.moaz.cashier.data.ShopLogoStore
+                    .writeLogoFromBase64(
+                        getApplication(), data.shopLogoBase64
+                    )
+                if (restoredLogo != null) {
+                    repo.saveSetting(
+                        SettingKeys.SHOP_LOGO_PATH, restoredLogo
+                    )
+                } else {
+                    val current = repo.getSetting(
+                        SettingKeys.SHOP_LOGO_PATH, ""
+                    )
+                    if (com.moaz.cashier.data.ShopLogoStore
+                            .loadBitmap(current) == null
+                    ) {
+                        repo.saveSetting(SettingKeys.SHOP_LOGO_PATH, "")
+                    }
+                }
             } catch (e: Exception) {
                 showRepoError(
                     e, tr("تعذّرت استعادة النسخة الاحتياطية — لم يتم حذف أي بيانات")

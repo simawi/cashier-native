@@ -11,6 +11,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,7 +62,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -570,6 +574,46 @@ private val AvatarPalette = listOf(
 fun avatarColor(name: String): Color {
     if (name.isBlank()) return AvatarPalette.first()
     return AvatarPalette[Math.floorMod(name.trim().hashCode(), AvatarPalette.size)]
+}
+
+/**
+ * Shop logo image (v1.10.1), shared by Settings preview, the top app
+ * bar, the dashboard hero and the invoice success dialog. Keyed by
+ * path AND file stamp so a replaced logo refreshes immediately.
+ * ContentScale.Fit: the owner's logo is shown exactly, never cropped.
+ * Renders nothing when there is no readable logo.
+ */
+@Composable
+fun ShopLogoImage(
+    logoPath: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Fit
+) {
+    val bitmap = remember(
+        logoPath,
+        com.moaz.cashier.data.ShopLogoStore.logoVersion(logoPath)
+    ) {
+        com.moaz.cashier.data.ShopLogoStore.loadBitmap(logoPath)
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = tr("شعار المحل"),
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
+}
+
+/** True when a readable shop logo exists at [logoPath]. */
+@Composable
+fun rememberHasShopLogo(logoPath: String?): Boolean {
+    return remember(
+        logoPath,
+        com.moaz.cashier.data.ShopLogoStore.logoVersion(logoPath)
+    ) {
+        com.moaz.cashier.data.ShopLogoStore.loadBitmap(logoPath) != null
+    }
 }
 
 /** Deterministic initial-letter avatar; no photos are required. */

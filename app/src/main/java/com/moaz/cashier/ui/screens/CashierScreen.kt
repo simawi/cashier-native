@@ -1219,6 +1219,18 @@ fun CashierScreen(
             },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    if (com.moaz.cashier.ui.components
+                            .rememberHasShopLogo(shopLogoPath)
+                    ) {
+                        com.moaz.cashier.ui.components.ShopLogoImage(
+                            logoPath = shopLogoPath,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .height(64.dp)
+                                .widthIn(max = 200.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
                     Surface(
                         shape = RoundedCornerShape(MzRadius.md),
                         color = MaterialTheme.colorScheme.surfaceVariant,

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,6 +114,7 @@ fun DashboardScreen(
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val shopName by viewModel.shopName.collectAsState()
+    val shopLogoPath by viewModel.shopLogoPath.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val sales by viewModel.sales.collectAsState()
     val expenses by viewModel.expenses.collectAsState()
@@ -209,7 +212,8 @@ fun DashboardScreen(
                 salesLabel = if (isManager) tr("مبيعات اليوم") else tr("مبيعاتك اليوم"),
                 salesMinor = todaySalesMinor,
                 salesCount = heroSales.size,
-                currency = baseCurrency
+                currency = baseCurrency,
+                shopLogoPath = shopLogoPath
             )
         }
 
@@ -638,7 +642,8 @@ private fun DashboardHero(
     salesLabel: String,
     salesMinor: Long,
     salesCount: Int,
-    currency: com.moaz.cashier.money.CurrencyInfo
+    currency: com.moaz.cashier.money.CurrencyInfo,
+    shopLogoPath: String? = null
 ) {
     // Animated counter: counts up to today's total on entry and
     // tweens smoothly when a new sale lands. Float precision is
@@ -699,6 +704,23 @@ private fun DashboardHero(
         )
         Column(modifier = Modifier.padding(MzSpacing.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (com.moaz.cashier.ui.components
+                        .rememberHasShopLogo(shopLogoPath)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(MzRadius.lg),
+                        color = MzColors.CardSurface,
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        com.moaz.cashier.ui.components.ShopLogoImage(
+                            logoPath = shopLogoPath,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(4.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(MzSpacing.md))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = trf("%s، %s", greeting, userName),
