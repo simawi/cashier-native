@@ -20,14 +20,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -59,6 +62,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
@@ -69,6 +73,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -109,6 +114,7 @@ import com.moaz.cashier.ui.screens.ShiftScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
 import com.moaz.cashier.ui.screens.VerifyEmailScreen
 import com.moaz.cashier.ui.theme.CashierTheme
+import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
 
 private data class MainTab(
@@ -208,6 +214,9 @@ class MainActivity : ComponentActivity() {
                             var expenseAddSignal by rememberSaveable {
                                 mutableIntStateOf(0)
                             }
+                            var showLogoutConfirm by rememberSaveable {
+                                mutableStateOf(false)
+                            }
 
                             // Employee route guard remains in place even
                             // though manager destinations are not registered
@@ -297,6 +306,47 @@ class MainActivity : ComponentActivity() {
                             // start side instead (see Scaffold content).
                             val isCompact = rememberIsCompact()
 
+                            if (showLogoutConfirm) {
+                                AlertDialog(
+                                    onDismissRequest = {
+                                        showLogoutConfirm = false
+                                    },
+                                    title = { Text(tr("تسجيل الخروج")) },
+                                    text = {
+                                        Text(
+                                            tr("متأكد إنك عايز تسجّل خروج؟ حتتحتاج الإيميل وكلمة السر للدخول تاني.")
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            onClick = {
+                                                showLogoutConfirm = false
+                                                viewModel.firebaseSignOut()
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                tr("تسجيل الخروج"),
+                                                color = MaterialTheme
+                                                    .colorScheme.error
+                                            )
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(
+                                            onClick = {
+                                                showLogoutConfirm = false
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text(tr("إلغاء"))
+                                        }
+                                    }
+                                )
+                            }
+
                             Scaffold(
                                 containerColor = MaterialTheme.colorScheme.background,
                                 snackbarHost = {
@@ -369,7 +419,10 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(10.dp))
-                                                Column {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                ) {
                                                     Text(
                                                         shopName,
                                                         fontWeight = FontWeight.Bold,
@@ -403,7 +456,8 @@ class MainActivity : ComponentActivity() {
                                             SyncStatusPill(
                                                 syncing = syncing,
                                                 pendingCount = pendingSync,
-                                                isManager = isManager
+                                                isManager = isManager,
+                                                compact = isCompact
                                             )
                                             if (isManager) {
                                                 TopBarIconButton(
@@ -420,7 +474,7 @@ class MainActivity : ComponentActivity() {
                                                 icon = Icons.Filled.Logout,
                                                 description = tr("تسجيل الخروج"),
                                                 selected = false,
-                                                onClick = { viewModel.firebaseSignOut() }
+                                                onClick = { showLogoutConfirm = true }
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                         }
@@ -454,7 +508,13 @@ class MainActivity : ComponentActivity() {
                                                             contentDescription = tab.label
                                                         )
                                                     },
-                                                    label = { Text(tab.label) },
+                                                    label = {
+                                                        Text(
+                                                            tab.label,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
                                                     colors =
                                                         NavigationBarItemDefaults.colors(
                                                             selectedIconColor =
@@ -522,7 +582,13 @@ class MainActivity : ComponentActivity() {
                                                             contentDescription = tab.label
                                                         )
                                                     },
-                                                    label = { Text(tab.label) },
+                                                    label = {
+                                                        Text(
+                                                            tab.label,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
                                                     colors =
                                                         NavigationRailItemDefaults.colors(
                                                             selectedIconColor =
@@ -560,20 +626,40 @@ class MainActivity : ComponentActivity() {
                                     startDestination = "home",
                                     modifier = Modifier.fillMaxSize(),
                                     enterTransition = {
+                                        val sign = if (
+                                            com.moaz.cashier.ui.AppLanguage.isArabic
+                                        ) -1 else 1
                                         fadeIn(tween(220)) +
-                                            slideInHorizontally(tween(220)) { it / 14 }
+                                            slideInHorizontally(tween(220)) {
+                                                sign * it / 14
+                                            }
                                     },
                                     exitTransition = {
+                                        val sign = if (
+                                            com.moaz.cashier.ui.AppLanguage.isArabic
+                                        ) -1 else 1
                                         fadeOut(tween(180)) +
-                                            slideOutHorizontally(tween(180)) { -it / 18 }
+                                            slideOutHorizontally(tween(180)) {
+                                                -sign * it / 18
+                                            }
                                     },
                                     popEnterTransition = {
+                                        val sign = if (
+                                            com.moaz.cashier.ui.AppLanguage.isArabic
+                                        ) -1 else 1
                                         fadeIn(tween(220)) +
-                                            slideInHorizontally(tween(220)) { -it / 14 }
+                                            slideInHorizontally(tween(220)) {
+                                                -sign * it / 14
+                                            }
                                     },
                                     popExitTransition = {
+                                        val sign = if (
+                                            com.moaz.cashier.ui.AppLanguage.isArabic
+                                        ) -1 else 1
                                         fadeOut(tween(180)) +
-                                            slideOutHorizontally(tween(180)) { it / 18 }
+                                            slideOutHorizontally(tween(180)) {
+                                                sign * it / 18
+                                            }
                                     }
                                 ) {
                                     composable("home") {
@@ -697,7 +783,10 @@ private fun LoadingScreen() {
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 28.dp)
+        ) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(22.dp))
@@ -710,16 +799,21 @@ private fun LoadingScreen() {
                     ),
                     contentDescription = tr("شعار CASHIER by MZ"),
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.width(240.dp)
+                    modifier = Modifier
+                        .widthIn(max = 240.dp)
+                        .width(220.dp)
                 )
             }
             Spacer(modifier = Modifier.height(24.dp))
-            CircularProgressIndicator(color = MzColors.Accent)
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary
+            )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 tr("جارٍ تجهيز CASHIER by MZ…"),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
         }
     }
@@ -736,7 +830,7 @@ private fun AppSnackbarHost(hostState: SnackbarHostState) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Filled.CheckCircle,
+                    Icons.Filled.Info,
                     contentDescription = null,
                     tint = MzColors.Cyan,
                     modifier = Modifier.size(21.dp)
@@ -745,7 +839,8 @@ private fun AppSnackbarHost(hostState: SnackbarHostState) {
                 Text(
                     data.visuals.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -756,7 +851,8 @@ private fun AppSnackbarHost(hostState: SnackbarHostState) {
 private fun SyncStatusPill(
     syncing: Boolean,
     pendingCount: Int,
-    isManager: Boolean
+    isManager: Boolean,
+    compact: Boolean = false
 ) {
     // Firestore sync runs under the manager account; employees see a
     // quiet offline pill because their changes sync from the manager.
@@ -768,16 +864,18 @@ private fun SyncStatusPill(
     }
     val label = when {
         syncing -> tr("جارٍ المزامنة")
-        !isManager -> tr("دون اتصال")
+        !isManager -> tr("المزامنة من حساب المدير")
         pendingCount > 0 -> trf("%s بانتظار المزامنة", pendingCount)
         else -> tr("متزامن")
     }
-    val color = when {
-        syncing -> MzColors.Accent
-        !isManager -> MaterialTheme.colorScheme.onSurfaceVariant
-        pendingCount > 0 -> MzColors.Warning
-        else -> MzColors.Success
-    }
+    val color = readableSemanticColor(
+        when {
+            syncing -> MzColors.Accent
+            !isManager -> MaterialTheme.colorScheme.onSurfaceVariant
+            pendingCount > 0 -> MzColors.Warning
+            else -> MzColors.Success
+        }
+    )
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = color.copy(alpha = 0.11f),
@@ -789,12 +887,18 @@ private fun SyncStatusPill(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp))
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1
-            )
+            // On phones the pill is icon-only so the shop name and the
+            // settings/logout actions keep their space; the full status
+            // stays available as the icon's content description.
+            if (!compact) {
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -820,7 +924,7 @@ private fun TopBarIconButton(
         },
         modifier = Modifier.padding(horizontal = 2.dp)
     ) {
-        IconButton(onClick = onClick, modifier = Modifier.size(42.dp)) {
+        IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
             Icon(icon, contentDescription = description, modifier = Modifier.size(21.dp))
         }
     }
@@ -836,7 +940,11 @@ private fun GateScaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { AppSnackbarHost(snackbarHostState) }
     ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
             content()
         }
     }

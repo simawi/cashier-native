@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,11 +82,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.CashierApp
 import com.moaz.cashier.data.PromoCode
@@ -92,7 +100,7 @@ import com.moaz.cashier.data.User
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.ui.rememberIsExpanded
+import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.AppCard
@@ -108,15 +116,39 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Dark-safe semantic colors: the fixed logo palette is too dark on black. */
+@Composable
+private fun successColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF4ADE80)
+    } else {
+        MzColors.Success
+    }
+
+@Composable
+private fun warningColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFFFBBF24)
+    } else {
+        MzColors.Warning
+    }
+
 /** Settings — manager only (spec 4.7). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(viewModel: CashierViewModel) {
     val currentUser by viewModel.currentUser.collectAsState()
     if (currentUser?.isManager != true) {
-        EmptyState(
-            icon = Icons.Filled.Lock,
-            message = tr("الإعدادات للمدير فقط")
-        )
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            EmptyState(
+                icon = Icons.Filled.Lock,
+                title = tr("الإعدادات للمدير فقط"),
+                message = tr("هذه الشاشة غير متاحة لحساب الموظف.")
+            )
+        }
         return
     }
 
@@ -177,7 +209,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     // with its controls/callbacks unchanged, so Expanded can arrange the
     // same sections in two columns while Compact/Medium keep one centered
     // column (max 720.dp).
-    val isExpandedWidth = rememberIsExpanded()
+    val useTwoColumns = !rememberIsCompact()
 
     val settingsHeader: @Composable () -> Unit = {
             ScreenHeader(
@@ -186,7 +218,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 trailing = {
                     StatusPill(
                         text = tr("مدير"),
-                        color = MzColors.Primary,
+                        color = MaterialTheme.colorScheme.primary,
                         icon = Icons.Filled.AdminPanelSettings
                     )
                 }
@@ -199,7 +231,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 title = tr("حسابي"),
                 subtitle = tr("حسابك الحقيقي بالإيميل وكلمة السر"),
                 icon = Icons.Filled.Email,
-                color = MzColors.Primary
+                color = MaterialTheme.colorScheme.primary
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -210,27 +242,34 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             currentUser?.name ?: "",
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             viewModel.firebaseEmail ?: currentUser?.email ?: "",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             StatusPill(
                                 text = if (currentUser?.isManager == true) {
                                     tr("مدير")
                                 } else {
                                     tr("موظف")
                                 },
-                                color = MzColors.Primary,
+                                color = MaterialTheme.colorScheme.primary,
                                 icon = Icons.Filled.AdminPanelSettings
                             )
                             StatusPill(
                                 text = tr("إيميل مؤكد"),
-                                color = MzColors.Success,
+                                color = successColor(),
                                 icon = Icons.Filled.Email
                             )
                         }
@@ -244,10 +283,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Icon(
                         Icons.Filled.Logout,
                         contentDescription = null,
-                        tint = MzColors.Danger
+                        tint = MaterialTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text(tr("تسجيل الخروج من الحساب"), color = MzColors.Danger)
+                    Text(tr("تسجيل الخروج من الحساب"), color = MaterialTheme.colorScheme.error)
                 }
                 Text(
                     tr("تسجيل الخروج يطلب الدخول بالإيميل وكلمة السر من جديد. ") +
@@ -272,6 +311,15 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     onValueChange = { name = it },
                     label = { Text(tr("اسم المحل")) },
                     singleLine = true,
+                    isError = name.isBlank(),
+                    supportingText = if (name.isBlank()) {
+                        { Text(tr("اسم المحل لا يمكن أن يكون فارغاً")) }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Next
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -279,13 +327,17 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     value = phoneValue,
                     onValueChange = { phoneValue = it },
                     label = { Text(tr("هاتف المحل")) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Phone,
+                        imeAction = ImeAction.Done
+                    ),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 PrimaryButton(
                     text = tr("حفظ بيانات المحل"),
+                    enabled = name.isNotBlank(),
                     onClick = { viewModel.saveSettings(name, phoneValue) },
                     modifier = Modifier.fillMaxWidth(),
                     icon = Icons.Filled.Save
@@ -295,25 +347,31 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Appearance & language ----
     val settingsAppearance: @Composable () -> Unit = {
-            SettingsSection(title = tr("المظهر واللغة"), subtitle = tr("الوضع المناسب لعينك ولغة التطبيق"), icon = Icons.Filled.DarkMode, color = Color(0xFF7C3AED)) {
+            SettingsSection(title = tr("المظهر واللغة"), subtitle = tr("الوضع المناسب لعينك ولغة التطبيق"), icon = Icons.Filled.DarkMode, color = Color(0xFF8B5CF6)) {
                 Text(
                     tr("المظهر"),
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = themeMode == ThemeMode.SYSTEM,
                         onClick = { viewModel.saveThemeMode(ThemeMode.SYSTEM) },
                         label = { Text(tr("حسب النظام")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = themeMode == ThemeMode.LIGHT,
                         onClick = { viewModel.saveThemeMode(ThemeMode.LIGHT) },
                         label = { Text(tr("فاتح")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = themeMode == ThemeMode.DARK,
                         onClick = { viewModel.saveThemeMode(ThemeMode.DARK) },
                         label = { Text(tr("داكن")) }
@@ -326,8 +384,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = language !=
                             com.moaz.cashier.ui.AppLanguage.ENGLISH,
                         onClick = {
@@ -338,6 +400,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text(tr("العربية")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = language ==
                             com.moaz.cashier.ui.AppLanguage.ENGLISH,
                         onClick = {
@@ -353,7 +416,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Currencies & rates ----
     val settingsCurrencies: @Composable () -> Unit = {
-            SettingsSection(title = tr("العملات وأسعار الصرف"), subtitle = tr("العملة الأساسية وأسعار التحويل للعرض"), icon = Icons.Filled.CurrencyExchange, color = Color(0xFF0F766E)) {
+            SettingsSection(title = tr("العملات وأسعار الصرف"), subtitle = tr("العملة الأساسية وأسعار التحويل للعرض"), icon = Icons.Filled.CurrencyExchange, color = Color(0xFF14B8A6)) {
                 Text(
                     trf("العملة الأساسية: %s (%s). ", baseCurrency.displayName(), baseCurrency.symbol) +
                         tr("كل المبالغ محفوظة بها، وباقي العملات للعرض والتحويل. ") +
@@ -366,44 +429,79 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     var rateText by remember(currency.code, currency.rateMicros) {
                         mutableStateOf(MoneyMath.microsToRateText(currency.rateMicros))
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(vertical = 4.dp)
                     ) {
-                        RadioButton(
-                            selected = currency.isBase,
-                            onClick = {
-                                if (!currency.isBase) pendingBaseCode = currency.code
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(
+                                selected = currency.isBase,
+                                onClick = {
+                                    if (!currency.isBase) {
+                                        pendingBaseCode = currency.code
+                                    }
+                                }
+                            )
+                            InitialAvatar(currency.code, size = 42.dp)
+                            Spacer(modifier = Modifier.size(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${currency.displayName()} (${currency.code})",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    if (currency.isBase) {
+                                        tr("العملة الأساسية")
+                                    } else {
+                                        trf("رمزها %s", currency.symbol)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
                             }
-                        )
-                        InitialAvatar(currency.code, size = 42.dp)
-                        Spacer(modifier = Modifier.size(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "${currency.displayName()} (${currency.code})",
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                if (currency.isBase) tr("العملة الأساسية") else trf("رمزها %s", currency.symbol),
-                                style = MaterialTheme.typography.bodySmall
-                            )
                         }
                         if (!currency.isBase) {
-                            OutlinedTextField(
-                                value = rateText,
-                                onValueChange = { rateText = it },
-                                label = { Text(tr("السعر")) },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Decimal
-                                ),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = {
-                                    viewModel.saveCurrencyRate(currency.code, rateText)
-                                }
-                            ) { Text(tr("حفظ")) }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = rateText,
+                                    onValueChange = { rateText = it },
+                                    label = { Text(tr("السعر")) },
+                                    isError = rateText.isNotBlank() &&
+                                        MoneyMath.rateToMicros(rateText) == null,
+                                    supportingText = if (
+                                        rateText.isNotBlank() &&
+                                        MoneyMath.rateToMicros(rateText) == null
+                                    ) {
+                                        { Text(tr("سعر صرف غير صحيح")) }
+                                    } else {
+                                        null
+                                    },
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Decimal,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.saveCurrencyRate(
+                                            currency.code, rateText
+                                        )
+                                    },
+                                    enabled = MoneyMath
+                                        .rateToMicros(rateText) != null,
+                                    modifier = Modifier.heightIn(min = 52.dp)
+                                ) { Text(tr("حفظ")) }
+                            }
                         }
                     }
                 }
@@ -412,31 +510,48 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Employees & permissions ----
     val settingsEmployees: @Composable () -> Unit = {
-            SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل ينشئها المدير من داخل التطبيق"), icon = Icons.Filled.People, color = Color(0xFF2563EB)) {
+            SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل ينشئها المدير من داخل التطبيق"), icon = Icons.Filled.People, color = Color(0xFF3B82F6)) {
+                Text(
+                    trf("%s حساب", users.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
                 users.forEach { user ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         InitialAvatar(user.name, size = 46.dp)
                         Spacer(modifier = Modifier.size(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(user.name, fontWeight = FontWeight.Bold)
+                            Text(
+                                user.name,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(
                                 user.email,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             StatusPill(
                                 text = (if (user.role == Roles.MANAGER) tr("مدير") else tr("موظف")) +
                                     if (user.active) tr(" • مفعّل") else tr(" • موقوف"),
                                 color = if (!user.active) {
-                                    MzColors.Danger
+                                    MaterialTheme.colorScheme.error
                                 } else if (user.role == Roles.MANAGER) {
-                                    MzColors.Primary
+                                    MaterialTheme.colorScheme.primary
                                 } else {
-                                    MzColors.Accent
+                                    MaterialTheme.colorScheme.secondary
                                 },
                                 icon = if (user.role == Roles.MANAGER) {
                                     Icons.Filled.AdminPanelSettings
@@ -445,22 +560,30 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 }
                             )
                         }
-                        if (user.role == Roles.EMPLOYEE &&
-                            user.uid != currentUser?.uid
+                    }
+                    if (user.role == Roles.EMPLOYEE &&
+                        user.uid != currentUser?.uid
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(
                                 onClick = {
                                     viewModel.setUserActive(user, !user.active)
-                                }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text(if (user.active) tr("إيقاف") else tr("تفعيل"))
                             }
                             TextButton(
-                                onClick = { removeEmployeeFor = user }
+                                onClick = { removeEmployeeFor = user },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text(tr("إزالة"), color = MzColors.Danger)
+                                Text(tr("إزالة"), color = MaterialTheme.colorScheme.error)
                             }
                         }
+                    }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -488,9 +611,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                     color = when {
-                        syncing -> MzColors.Accent.copy(alpha = 0.12f)
-                        pendingSync > 0 -> MzColors.Warning.copy(alpha = 0.12f)
-                        syncEverSucceeded -> MzColors.Success.copy(alpha = 0.12f)
+                        syncing -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
+                        pendingSync > 0 -> warningColor().copy(alpha = 0.12f)
+                        syncEverSucceeded -> successColor().copy(alpha = 0.12f)
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -508,9 +631,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             },
                             contentDescription = null,
                             tint = when {
-                                syncing -> MzColors.Accent
-                                pendingSync > 0 -> MzColors.Warning
-                                syncEverSucceeded -> MzColors.Success
+                                syncing -> MaterialTheme.colorScheme.secondary
+                                pendingSync > 0 -> warningColor()
+                                syncEverSucceeded -> successColor()
                                 else ->
                                     MaterialTheme.colorScheme.onSurfaceVariant
                             }
@@ -543,7 +666,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         tr("آخر مزامنة: ") + SimpleDateFormat(
-                            "yyyy-MM-dd HH:mm", Locale.getDefault()
+                            "yyyy-MM-dd HH:mm",
+                            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                Locale.forLanguageTag("ar-u-nu-latn")
+                            } else {
+                                Locale.ENGLISH
+                            }
                         ).format(Date(lastSyncAt)),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -567,7 +695,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Backup & export (v1.6.0) ----
     val settingsBackup: @Composable () -> Unit = {
-            SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = Color(0xFF0E7490)) {
+            SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = Color(0xFF06B6D4)) {
                 PrimaryButton(
                     text = tr("تصدير نسخة احتياطية"),
                     onClick = {
@@ -628,7 +756,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Data ----
     val settingsData: @Composable () -> Unit = {
-            SettingsSection(title = tr("البيانات"), subtitle = tr("بيانات تجريبية للعرض أو بدء نظيف بعد البيع"), icon = Icons.Filled.Settings, color = MzColors.Warning) {
+            SettingsSection(title = tr("البيانات"), subtitle = tr("بيانات تجريبية للعرض أو بدء نظيف بعد البيع"), icon = Icons.Filled.Settings, color = warningColor()) {
                 OutlinedButton(
                     onClick = { viewModel.loadDemoData() },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
@@ -660,10 +788,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Icon(
                         Icons.Filled.DeleteForever,
                         contentDescription = null,
-                        tint = MzColors.Danger
+                        tint = MaterialTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text(tr("مسح كل البيانات (بعد البيع)"), color = MzColors.Danger)
+                    Text(tr("مسح كل البيانات (بعد البيع)"), color = MaterialTheme.colorScheme.error)
                 }
                 if (lowStock.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(16.dp))
@@ -671,12 +799,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         Icon(
                             Icons.Filled.WarningAmber,
                             contentDescription = null,
-                            tint = MzColors.Warning
+                            tint = warningColor()
                         )
                         Spacer(modifier = Modifier.size(8.dp))
                         Text(
                             trf("تنبيه: %s منتجات قاربت على النفاد", lowStock.size),
-                            color = MzColors.Warning,
+                            color = warningColor(),
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -690,7 +818,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Audit log (v1.6.0) ----
     val settingsAudit: @Composable () -> Unit = {
-            SettingsSection(title = tr("سجل التدقيق"), subtitle = tr("من عمل شنو ومتى — العمليات الحساسة في المحل"), icon = Icons.Filled.History, color = Color(0xFF475569)) {
+            SettingsSection(title = tr("سجل التدقيق"), subtitle = tr("من عمل شنو ومتى — العمليات الحساسة في المحل"), icon = Icons.Filled.History, color = Color(0xFF94A3B8)) {
                 if (auditLog.isEmpty()) {
                     Text(
                         tr("لا توجد عمليات مسجلة بعد."),
@@ -711,12 +839,23 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     Text(
                                         entry.details,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
                                     entry.userName + " • " + SimpleDateFormat(
-                                        "yyyy-MM-dd HH:mm", Locale.getDefault()
+                                        "yyyy-MM-dd HH:mm",
+                                        if (com.moaz.cashier.ui.AppLanguage
+                                                .isArabic
+                                        ) {
+                                            Locale.forLanguageTag(
+                                                "ar-u-nu-latn"
+                                            )
+                                        } else {
+                                            Locale.ENGLISH
+                                        }
                                     ).format(Date(entry.createdAt)),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -741,6 +880,27 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val settingsPrinters: @Composable () -> Unit = {
             val savedConfig by viewModel.printerConfig.collectAsState()
             var draft by remember(savedConfig) { mutableStateOf(savedConfig) }
+            // Port kept as text so clearing the field does not snap
+            // back to 9100 while typing.
+            var portText by remember(savedConfig) {
+                mutableStateOf(savedConfig.wifiPort.toString())
+            }
+            val portValue = portText.toIntOrNull()
+            val ipValid = draft.wifiIp.split(".").let { parts ->
+                parts.size == 4 && parts.all { part ->
+                    part.isNotEmpty() && part.all { it.isDigit() } &&
+                        (part.toIntOrNull() ?: -1) in 0..255
+                }
+            }
+            val printerDraftValid = when (draft.connection) {
+                com.moaz.cashier.printer.PrinterConnection.NONE -> true
+                com.moaz.cashier.printer.PrinterConnection.BLUETOOTH ->
+                    draft.bluetoothAddress.isNotBlank()
+                com.moaz.cashier.printer.PrinterConnection.WIFI ->
+                    ipValid && portValue != null && portValue in 1..65535
+                com.moaz.cashier.printer.PrinterConnection.USB ->
+                    draft.usbVendorId != 0
+            }
             var btDevices by remember {
                 mutableStateOf(
                     com.moaz.cashier.printer.ThermalPrinter
@@ -768,11 +928,15 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 title = tr("الطابعات"),
                 subtitle = tr("طابعة حرارية بلوتوث أو WiFi أو USB — الفاتورة العربية تتطبع كصورة سليمة"),
                 icon = Icons.Filled.Print,
-                color = Color(0xFF0B3C8C)
+                color = MaterialTheme.colorScheme.primary
             ) {
                 // Connection type
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.NONE,
                         onClick = {
@@ -784,6 +948,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text(tr("بدون")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.BLUETOOTH,
                         onClick = {
@@ -807,6 +972,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text(tr("بلوتوث")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.WIFI,
                         onClick = {
@@ -818,6 +984,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text("WiFi") }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.USB,
                         onClick = {
@@ -845,12 +1012,19 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             Text(
                                 tr("ما في أجهزة مقترنة — اقرن الطابعة من إعدادات الهاتف ثم حدّث القائمة"),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MzColors.Warning
+                                color = warningColor()
                             )
                         }
                         btDevices.forEach { device ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable {
+                                        draft = draft.copy(
+                                            bluetoothAddress = device.address,
+                                            bluetoothName = device.name
+                                        )
+                                    },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 RadioButton(
@@ -863,16 +1037,20 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                         )
                                     }
                                 )
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         device.name,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         device.address,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme
-                                            .onSurfaceVariant
+                                            .onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -896,25 +1074,50 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             label = { Text(tr("عنوان IP الطابعة")) },
                             placeholder = { Text("192.168.1.100") },
                             singleLine = true,
+                            isError = draft.wifiIp.isNotBlank() && !ipValid,
+                            supportingText = if (
+                                draft.wifiIp.isNotBlank() && !ipValid
+                            ) {
+                                { Text(tr("عنوان IP غير صحيح")) }
+                            } else {
+                                null
+                            },
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                autoCorrect = false
+                                // Decimal keeps the dot key available.
+                                keyboardType = KeyboardType.Decimal,
+                                autoCorrect = false,
+                                imeAction = ImeAction.Next
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
-                            value = draft.wifiPort.toString(),
+                            value = portText,
                             onValueChange = { value ->
-                                draft = draft.copy(
-                                    wifiPort = value.filter { it.isDigit() }
-                                        .toIntOrNull() ?: 9100
-                                )
+                                portText = value.filter { it.isDigit() }
+                                    .take(5)
+                                portText.toIntOrNull()?.let { port ->
+                                    draft = draft.copy(wifiPort = port)
+                                }
                             },
                             label = { Text(tr("المنفذ (غالباً 9100)")) },
                             singleLine = true,
+                            isError = portValue == null ||
+                                portValue !in 1..65535,
+                            supportingText = if (
+                                portValue == null || portValue !in 1..65535
+                            ) {
+                                {
+                                    Text(
+                                        tr("المنفذ يجب أن يكون بين 1 و65535")
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -930,12 +1133,20 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             Text(
                                 tr("ما في طابعة USB موصلة هسي"),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MzColors.Warning
+                                color = warningColor()
                             )
                         }
                         usbDevices.forEach { device ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable {
+                                        draft = draft.copy(
+                                            usbVendorId = device.vendorId,
+                                            usbProductId = device.productId,
+                                            usbName = device.name
+                                        )
+                                    },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 RadioButton(
@@ -952,7 +1163,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 )
                                 Text(
                                     device.name,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
@@ -981,13 +1195,18 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.paperWidthMm == 58,
                         onClick = { draft = draft.copy(paperWidthMm = 58) },
                         label = { Text("58mm") }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.paperWidthMm == 80,
                         onClick = { draft = draft.copy(paperWidthMm = 80) },
                         label = { Text("80mm") }
@@ -995,7 +1214,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable {
+                            draft = draft.copy(autoPrint = !draft.autoPrint)
+                        },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -1017,44 +1240,100 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                StatusPill(
-                    text = if (savedConfig.isConfigured) {
-                        tr("طابعة مضبوطة") + ": " + when (savedConfig.connection) {
-                            com.moaz.cashier.printer.PrinterConnection.BLUETOOTH ->
-                                savedConfig.bluetoothName
-                            com.moaz.cashier.printer.PrinterConnection.WIFI ->
-                                savedConfig.wifiIp
-                            com.moaz.cashier.printer.PrinterConnection.USB ->
-                                savedConfig.usbName
-                            com.moaz.cashier.printer.PrinterConnection.NONE -> ""
-                        }
+                Surface(
+                    shape = androidx.compose.foundation.shape
+                        .RoundedCornerShape(14.dp),
+                    color = (if (savedConfig.isConfigured) {
+                        successColor()
                     } else {
-                        tr("ما في طابعة حرارية مضبوطة")
-                    },
-                    color = if (savedConfig.isConfigured) {
-                        MzColors.Success
-                    } else {
-                        MzColors.Warning
-                    },
-                    icon = Icons.Filled.Print
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrimaryButton(
-                        text = tr("حفظ إعدادات الطابعة"),
-                        icon = Icons.Filled.Save,
-                        onClick = { viewModel.savePrinterConfig(draft) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(
-                        onClick = { viewModel.testPrintThermal(context, draft) },
-                        enabled = draft.isConfigured,
-                        modifier = Modifier.weight(1f).height(52.dp)
+                        warningColor()
+                    }).copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = 12.dp, vertical = 10.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Print, contentDescription = null)
+                        Icon(
+                            Icons.Filled.Print,
+                            contentDescription = null,
+                            tint = if (savedConfig.isConfigured) {
+                                successColor()
+                            } else {
+                                warningColor()
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text(tr("اختبار طباعة"))
+                        Text(
+                            if (savedConfig.isConfigured) {
+                                tr("طابعة مضبوطة") + ": " +
+                                    when (savedConfig.connection) {
+                                        com.moaz.cashier.printer
+                                            .PrinterConnection.BLUETOOTH ->
+                                            savedConfig.bluetoothName
+                                        com.moaz.cashier.printer
+                                            .PrinterConnection.WIFI ->
+                                            savedConfig.wifiIp
+                                        com.moaz.cashier.printer
+                                            .PrinterConnection.USB ->
+                                            savedConfig.usbName
+                                        com.moaz.cashier.printer
+                                            .PrinterConnection.NONE -> ""
+                                    }
+                            } else {
+                                tr("ما في طابعة حرارية مضبوطة")
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
+                }
+                if (draft != savedConfig) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        tr("تغييرات غير محفوظة"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = warningColor(),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (!printerDraftValid) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        tr("اختر الطابعة أولاً"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                PrimaryButton(
+                    text = tr("حفظ إعدادات الطابعة"),
+                    icon = Icons.Filled.Save,
+                    enabled = printerDraftValid,
+                    onClick = { viewModel.savePrinterConfig(draft) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.testPrintThermal(context, draft) },
+                    enabled = draft.isConfigured && printerDraftValid,
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(Icons.Filled.Print, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("اختبار طباعة"), maxLines = 1)
+                }
+                if (!draft.isConfigured) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        tr("اختر طابعة أولاً لتفعيل اختبار الطباعة"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -1093,7 +1372,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 title = tr("باركود الميزان"),
                 subtitle = tr("بيع الأصناف الموزونة بباركود الميزان مباشرة"),
                 icon = Icons.Filled.Scale,
-                color = Color(0xFFB45309)
+                color = warningColor()
             ) {
                 Text(
                     tr("الميزان بيطبع باركود فيه كود الصنف والوزن أو السعر. ") +
@@ -1105,7 +1384,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable { enabled = !enabled },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -1138,8 +1419,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            autoCorrect = false
+                            // Decimal keeps comma/dot keys available.
+                            keyboardType = KeyboardType.Decimal,
+                            autoCorrect = false,
+                            imeAction = ImeAction.Next
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1156,7 +1439,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -1171,7 +1455,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -1182,13 +1467,18 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FilterChip(
+                            modifier = Modifier.heightIn(min = 48.dp),
                             selected = valueType != "price",
                             onClick = { valueType = "weight" },
                             label = { Text(tr("الوزن")) }
                         )
                         FilterChip(
+                            modifier = Modifier.heightIn(min = 48.dp),
                             selected = valueType == "price",
                             onClick = { valueType = "price" },
                             label = { Text(tr("السعر")) }
@@ -1287,7 +1577,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 title = tr("أكواد العروض"),
                 subtitle = tr("أكواد خصم بنسبة أو مبلغ، بحد أدنى وانتهاء وعدد استخدامات"),
                 icon = Icons.Filled.LocalOffer,
-                color = Color(0xFFDB2777)
+                color = Color(0xFFEC4899)
             ) {
                 if (promos.isEmpty()) {
                     Text(
@@ -1313,7 +1603,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             color = if (promo.active && !expired &&
                                 !exhausted
                             ) {
-                                MzColors.Success
+                                successColor()
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -1329,7 +1619,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             ) {
                                 Text(
                                     promo.code,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 StatusPill(
                                     text = when {
@@ -1343,8 +1636,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                             MaterialTheme.colorScheme
                                                 .onSurfaceVariant
                                         expired || exhausted ->
-                                            MzColors.Danger
-                                        else -> MzColors.Success
+                                            MaterialTheme.colorScheme.error
+                                        else -> successColor()
                                     }
                                 )
                             }
@@ -1401,7 +1694,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 contentDescription = trf(
                                     "تعديل %s", promo.code
                                 ),
-                                tint = MzColors.Accent
+                                tint = MaterialTheme.colorScheme.secondary
                             )
                         }
                         IconButton(onClick = { promoToDelete = promo }) {
@@ -1410,7 +1703,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 contentDescription = trf(
                                     "حذف %s", promo.code
                                 ),
-                                tint = MzColors.Danger
+                                tint = MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -1475,7 +1768,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         ) {
                             Text(
                                 tr("حذف نهائياً"),
-                                color = MzColors.Danger
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                     },
@@ -1494,14 +1787,20 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
     AdaptiveMaxWidth(
-        maxWidth = if (isExpandedWidth) 1100.dp else 720.dp
+        maxWidth = if (useTwoColumns) 1100.dp else 720.dp
     ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 32.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item { settingsHeader() }
-        if (isExpandedWidth) {
+        if (useTwoColumns) {
             item {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -1605,7 +1904,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 TextButton(onClick = {
                     pendingRestoreText = null
                     viewModel.restoreBackupJson(text) {}
-                }) { Text(tr("نعم، استعد النسخة"), color = MzColors.Danger) }
+                }) { Text(tr("نعم، استعد النسخة"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingRestoreText = null }) {
@@ -1631,7 +1930,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 TextButton(onClick = {
                     showSignOutConfirm = false
                     viewModel.firebaseSignOut()
-                }) { Text(tr("نعم، سجّل الخروج"), color = MzColors.Danger) }
+                }) { Text(tr("نعم، سجّل الخروج"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showSignOutConfirm = false }) {
@@ -1653,13 +1952,20 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             onDismissRequest = { if (!creating) showAddEmployee = false },
             title = { Text(tr("إنشاء حساب موظف")) },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     OutlinedTextField(
                         value = empName,
                         onValueChange = { empName = it },
                         label = { Text(tr("اسم الموظف")) },
                         singleLine = true,
                         enabled = !creating,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Next
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1672,7 +1978,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         enabled = !creating,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Email,
-                            autoCorrect = false
+                            autoCorrect = false,
+                            imeAction = ImeAction.Next
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1690,7 +1997,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         },
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
-                            autoCorrect = false
+                            autoCorrect = false,
+                            imeAction = ImeAction.Done
                         ),
                         trailingIcon = {
                             IconButton(
@@ -1781,7 +2089,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 TextButton(onClick = {
                     viewModel.removeEmployee(user)
                     removeEmployeeFor = null
-                }) { Text(tr("نعم، إزالة"), color = MzColors.Danger) }
+                }) { Text(tr("نعم، إزالة"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { removeEmployeeFor = null }) {
@@ -1831,7 +2139,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 TextButton(onClick = {
                     showClearStep1 = false
                     showClearStep2 = true
-                }) { Text(tr("متابعة"), color = MzColors.Danger) }
+                }) { Text(tr("متابعة"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showClearStep1 = false }) { Text(tr("إلغاء")) }
@@ -1853,6 +2161,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         onValueChange = { confirmWord = it },
                         label = { Text(tr("اكتب: حذف")) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrect = false,
+                            imeAction = ImeAction.Done
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                     error?.let {
@@ -1869,7 +2181,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     } else {
                         error = tr("اكتب كلمة «حذف» بالضبط للتأكيد")
                     }
-                }) { Text(tr("نعم، امسح كل شيء"), color = MzColors.Danger) }
+                }) { Text(tr("نعم، امسح كل شيء"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showClearStep2 = false }) {
@@ -1943,6 +2255,7 @@ private fun SettingsSection(
  * copied into internal storage exactly as chosen (no redesign) and shown
  * on printed invoices and tastefully in the app bar.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShopLogoPicker(
     logoPath: String?,
@@ -2010,19 +2323,29 @@ private fun ShopLogoPicker(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { picker.launch("image/*") }) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { picker.launch("image/*") },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(
                         if (bitmap != null) tr("تغيير الشعار") else tr("اختيار شعار"),
                         maxLines = 1
                     )
                 }
                 if (bitmap != null) {
-                    TextButton(onClick = {
-                        com.moaz.cashier.data.ShopLogoStore.deleteLogo(logoPath)
-                        onRemoved()
-                    }) {
-                        Text(tr("إزالة"), color = MzColors.Danger, maxLines = 1)
+                    TextButton(
+                        onClick = {
+                            com.moaz.cashier.data.ShopLogoStore
+                                .deleteLogo(logoPath)
+                            onRemoved()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(tr("إزالة"), color = MaterialTheme.colorScheme.error, maxLines = 1)
                     }
                 }
             }
@@ -2089,6 +2412,7 @@ private fun promoValueLabel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PromoEditorDialog(
     promo: PromoCode?,
@@ -2156,16 +2480,26 @@ private fun PromoEditorDialog(
                     onValueChange = { code = it },
                     label = tr("الكود"),
                     placeholder = tr("مثال: RAMADAN10"),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Next
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(tr("نوع الخصم"), fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = type != "fixed",
                         onClick = { type = "percent" },
                         label = { Text(tr("نسبة مئوية")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = type == "fixed",
                         onClick = { type = "fixed" },
                         label = { Text(tr("مبلغ ثابت")) }
@@ -2181,7 +2515,8 @@ private fun PromoEditorDialog(
                     },
                     placeholder = if (type == "fixed") "500" else "10",
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -2194,11 +2529,17 @@ private fun PromoEditorDialog(
                     ),
                     supportingText = tr("الكود ما بيشتغل لو إجمالي الفاتورة أقل من كده"),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable { hasExpiry = !hasExpiry },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             tr("له تاريخ انتهاء"),
@@ -2224,7 +2565,8 @@ private fun PromoEditorDialog(
                         supportingText = tr("الصيغة: سنة-شهر-يوم"),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
-                            autoCorrect = false
+                            autoCorrect = false,
+                            imeAction = ImeAction.Next
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2237,11 +2579,17 @@ private fun PromoEditorDialog(
                     label = tr("حد الاستخدام — اختياري"),
                     supportingText = tr("عدد مرات استخدام الكود، واتركه فارغاً لاستخدام بلا حد"),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable { active = !active },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(tr("مفعّل"), fontWeight = FontWeight.SemiBold)
                         Text(

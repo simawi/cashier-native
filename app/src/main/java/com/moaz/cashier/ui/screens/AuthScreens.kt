@@ -17,12 +17,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,13 +58,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -78,6 +86,7 @@ import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.SecondaryButton
+import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
 import kotlinx.coroutines.delay
 
@@ -160,9 +169,9 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                 Text(
                     email,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MzColors.Primary,
+                    color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -224,7 +233,8 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                 )
                 TextButton(
                     onClick = { viewModel.firebaseSignOut() },
-                    enabled = !checking && !resending
+                    enabled = !checking && !resending,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Logout,
@@ -232,10 +242,33 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(tr("تسجيل الخروج واستخدام حساب آخر"))
+                    Text(tr("تسجيل الخروج واستخدام حساب آخر"), textAlign = TextAlign.Center)
                 }
             }
         }
+    }
+}
+
+private fun submitLogin(
+    viewModel: CashierViewModel,
+    email: String,
+    password: String,
+    loading: Boolean,
+    setLoading: (Boolean) -> Unit,
+    setError: (String?) -> Unit
+) {
+    if (loading) return
+    val validation = validateEmail(email)
+        ?: if (password.isEmpty()) tr("اكتب كلمة السر") else null
+    if (validation != null) {
+        setError(validation)
+        return
+    }
+    setLoading(true)
+    // Trim: a pasted email with surrounding spaces must not fail login.
+    viewModel.firebaseLogin(email.trim(), password) { message ->
+        setLoading(false)
+        if (message != null) setError(message)
     }
 }
 
@@ -268,24 +301,17 @@ private fun LoginForm(
                 value = password,
                 onValueChange = { password = it },
                 label = tr("كلمة السر"),
-                enabled = !loading
+                enabled = !loading,
+                imeAction = ImeAction.Done,
+                onImeAction = { submitLogin(viewModel, email, password, loading,
+                    { loading = it }, { error = it }) }
             )
             error?.let { AuthErrorBanner(it) }
             PrimaryButton(
                 text = tr("دخول"),
                 onClick = {
-                    if (loading) return@PrimaryButton
-                    error = validateEmail(email)
-                    if (error == null && password.isEmpty()) {
-                        error = tr("اكتب كلمة السر")
-                    }
-                    if (error != null) return@PrimaryButton
-                    loading = true
-                    viewModel.firebaseLogin(email, password) { message ->
-                        loading = false
-                        if (message != null) error = message
-                        // On success the gate moves to verify / role resolution.
-                    }
+                    submitLogin(viewModel, email, password, loading,
+                        { loading = it }, { error = it })
                 },
                 loading = loading,
                 modifier = Modifier.fillMaxWidth(),
@@ -296,11 +322,19 @@ private fun LoginForm(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onForgot, enabled = !loading) {
-                    Text(tr("نسيت كلمة السر؟"))
+                TextButton(
+                    onClick = onForgot,
+                    enabled = !loading,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Text(tr("نسيت كلمة السر؟"), textAlign = TextAlign.Center)
                 }
-                TextButton(onClick = onRegister, enabled = !loading) {
-                    Text(tr("إنشاء حساب جديد"))
+                TextButton(
+                    onClick = onRegister,
+                    enabled = !loading,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) {
+                    Text(tr("إنشاء حساب جديد"), textAlign = TextAlign.Center)
                 }
             }
         }
@@ -342,7 +376,8 @@ private fun RegisterForm(
                 value = confirmPassword,
                 onValueChange = { confirmPassword = it },
                 label = tr("تأكيد كلمة السر"),
-                enabled = !loading
+                enabled = !loading,
+                imeAction = ImeAction.Done
             )
             error?.let { AuthErrorBanner(it) }
             PrimaryButton(
@@ -359,7 +394,7 @@ private fun RegisterForm(
                         }
                     if (error != null) return@PrimaryButton
                     loading = true
-                    viewModel.firebaseRegister(email, password) { message ->
+                    viewModel.firebaseRegister(email.trim(), password) { message ->
                         loading = false
                         if (message != null) error = message
                         // On success the gate moves to the verify screen.
@@ -379,7 +414,11 @@ private fun RegisterForm(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                TextButton(onClick = onLogin, enabled = !loading) {
+                TextButton(
+                    onClick = onLogin,
+                    enabled = !loading,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("سجّل الدخول"))
                 }
             }
@@ -409,7 +448,8 @@ private fun ForgotPasswordForm(
             EmailField(
                 value = email,
                 onValueChange = { email = it },
-                enabled = !loading
+                enabled = !loading,
+                imeAction = ImeAction.Done
             )
             error?.let { AuthErrorBanner(it) }
             if (sent) {
@@ -425,7 +465,7 @@ private fun ForgotPasswordForm(
                     if (error != null) return@PrimaryButton
                     loading = true
                     sent = false
-                    viewModel.firebaseSendPasswordReset(email) { message ->
+                    viewModel.firebaseSendPasswordReset(email.trim()) { message ->
                         loading = false
                         if (message == null) sent = true else error = message
                     }
@@ -438,8 +478,12 @@ private fun ForgotPasswordForm(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center
             ) {
-                TextButton(onClick = onBack, enabled = !loading) {
-                    Text(tr("رجوع لتسجيل الدخول"))
+                TextButton(
+                    onClick = onBack,
+                    enabled = !loading,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(tr("رجوع لتسجيل الدخول"), textAlign = TextAlign.Center)
                 }
             }
         }
@@ -480,6 +524,7 @@ private fun AuthScaffold(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 22.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -496,11 +541,15 @@ private fun AuthScaffold(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
-                        // At least one viewport tall, so the card is
-                        // vertically centered; grows (and scrolls) when
-                        // the content is taller than the window.
-                        .heightIn(min = maxHeight)
+                        // At least one viewport tall (minus the vertical
+                        // padding, so it does not always overflow by
+                        // 64dp), so the card is vertically centered;
+                        // grows and scrolls when content is taller.
+                        .heightIn(
+                            min = (maxHeight - 64.dp).coerceAtLeast(0.dp)
+                        )
                         .padding(horizontal = 32.dp, vertical = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -564,7 +613,7 @@ private fun AuthScaffoldColumn(
                         ),
                         contentDescription = tr("شعار CASHIER by MZ"),
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.width(238.dp)
+                        modifier = Modifier.widthIn(max = 238.dp).width(220.dp)
                     )
                 }
                 Spacer(modifier = Modifier.height(20.dp))
@@ -572,8 +621,9 @@ private fun AuthScaffoldColumn(
                     text = shopName,
                     style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
@@ -602,7 +652,8 @@ private fun AuthScaffoldColumn(
                         tr("تسجيل الدخول مرة واحدة — بعدها يعمل التطبيق دون إنترنت"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -616,7 +667,8 @@ private fun AuthScaffoldColumn(
                                 com.moaz.cashier.ui.AppLanguage.ARABIC
                             )
                         },
-                        label = { Text("العربية") }
+                        label = { Text("العربية") },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                     androidx.compose.material3.FilterChip(
                         selected = language ==
@@ -626,7 +678,8 @@ private fun AuthScaffoldColumn(
                                 com.moaz.cashier.ui.AppLanguage.ENGLISH
                             )
                         },
-                        label = { Text("English") }
+                        label = { Text("English") },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
             }
@@ -649,7 +702,8 @@ private fun AuthFormHeader(title: String, subtitle: String) {
 private fun EmailField(
     value: String,
     onValueChange: (String) -> Unit,
-    enabled: Boolean
+    enabled: Boolean,
+    imeAction: ImeAction = ImeAction.Next
 ) {
     AppTextField(
         value = value,
@@ -659,7 +713,9 @@ private fun EmailField(
         leadingIcon = Icons.Filled.Email,
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Email,
-            autoCorrect = false
+            capitalization = KeyboardCapitalization.None,
+            autoCorrect = false,
+            imeAction = imeAction
         ),
         enabled = enabled,
         modifier = Modifier.fillMaxWidth()
@@ -671,7 +727,9 @@ private fun PasswordField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
-    enabled: Boolean
+    enabled: Boolean,
+    imeAction: ImeAction = ImeAction.Next,
+    onImeAction: (() -> Unit)? = null
 ) {
     var visible by remember { mutableStateOf(false) }
     AppTextField(
@@ -680,7 +738,7 @@ private fun PasswordField(
         label = label,
         leadingIcon = Icons.Filled.Lock,
         trailingIcon = {
-            IconButton(onClick = { visible = !visible }) {
+            IconButton(onClick = { visible = !visible }, enabled = enabled) {
                 Icon(
                     imageVector = if (visible) {
                         Icons.Filled.VisibilityOff
@@ -702,8 +760,20 @@ private fun PasswordField(
         },
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Password,
-            autoCorrect = false
+            capitalization = KeyboardCapitalization.None,
+            autoCorrect = false,
+            imeAction = imeAction
         ),
+        // Default actions keep Next moving focus / Done closing the
+        // keyboard when no submit handler is wired.
+        keyboardActions = if (onImeAction == null) {
+            KeyboardActions.Default
+        } else {
+            KeyboardActions(
+                onDone = { onImeAction.invoke() },
+                onNext = { onImeAction.invoke() }
+            )
+        },
         enabled = enabled,
         modifier = Modifier.fillMaxWidth()
     )
@@ -743,8 +813,8 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                 Text(
                     email,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MzColors.Primary,
-                    maxLines = 1,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 AppTextField(
@@ -753,6 +823,10 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                     label = tr("اسم المدير"),
                     leadingIcon = Icons.Filled.Person,
                     enabled = !loading,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Done
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
                 error?.let { AuthErrorBanner(it) }
@@ -778,7 +852,8 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                 )
                 TextButton(
                     onClick = { viewModel.firebaseSignOut() },
-                    enabled = !loading
+                    enabled = !loading,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Logout,
@@ -786,7 +861,7 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(tr("تسجيل الخروج واستخدام حساب آخر"))
+                    Text(tr("تسجيل الخروج واستخدام حساب آخر"), textAlign = TextAlign.Center)
                 }
             }
         }
@@ -823,7 +898,7 @@ fun BlockedAccountScreen(viewModel: CashierViewModel, message: String) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -844,7 +919,9 @@ private fun AuthErrorBanner(message: String) {
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -859,7 +936,8 @@ private fun AuthErrorBanner(message: String) {
             Text(
                 message,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -867,11 +945,19 @@ private fun AuthErrorBanner(message: String) {
 
 @Composable
 private fun AuthSuccessBanner(message: String) {
+    val darkSurface =
+        MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MzColors.SuccessSoft,
-        contentColor = MzColors.Success,
-        modifier = Modifier.fillMaxWidth()
+        color = if (darkSurface) {
+            MzColors.Success.copy(alpha = 0.22f)
+        } else {
+            MzColors.SuccessSoft
+        },
+        contentColor = readableSemanticColor(MzColors.Success),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -886,7 +972,8 @@ private fun AuthSuccessBanner(message: String) {
             Text(
                 message,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
         }
     }

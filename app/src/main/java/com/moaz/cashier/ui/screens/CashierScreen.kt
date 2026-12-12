@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -87,6 +89,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,8 +98,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,6 +136,7 @@ import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.SearchField
 import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MoneyLargeStyle
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.util.InvoiceFormatter
@@ -171,12 +179,12 @@ fun CashierScreen(
     val appliedPromo by viewModel.appliedPromo.collectAsState()
     val promoError by viewModel.promoError.collectAsState()
 
-    var query by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
-    var method by remember { mutableStateOf("cash") }
-    var paidText by remember { mutableStateOf("") }
-    var discountText by remember { mutableStateOf("") }
-    var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var method by rememberSaveable { mutableStateOf("cash") }
+    var paidText by rememberSaveable { mutableStateOf("") }
+    var discountText by rememberSaveable { mutableStateOf("") }
+    var selectedCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
     var invoiceText by remember { mutableStateOf<String?>(null) }
     // Snapshot of the just-completed sale for printing (the dialog itself
     // only holds the invoice text; the cart is cleared on success).
@@ -184,10 +192,10 @@ fun CashierScreen(
     var invoicePrintItems by remember { mutableStateOf<List<SaleItem>>(emptyList()) }
     var invoiceCustomerName by remember { mutableStateOf<String?>(null) }
     var showCustomerPicker by remember { mutableStateOf(false) }
-    var showCheckout by remember { mutableStateOf(false) }
-    var splitCashText by remember { mutableStateOf("") }
-    var splitTransferText by remember { mutableStateOf("") }
-    var splitCreditText by remember { mutableStateOf("") }
+    var showCheckout by rememberSaveable { mutableStateOf(false) }
+    var splitCashText by rememberSaveable { mutableStateOf("") }
+    var splitTransferText by rememberSaveable { mutableStateOf("") }
+    var splitCreditText by rememberSaveable { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
     var showManualBarcode by remember { mutableStateOf(false) }
     var manualBarcodeText by remember { mutableStateOf("") }
@@ -196,14 +204,22 @@ fun CashierScreen(
     var showHeldList by remember { mutableStateOf(false) }
     var pendingResume by remember { mutableStateOf<HeldCart?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var completingSale by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val heldSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val categories = remember(products) {
+        val collator = java.text.Collator.getInstance(
+            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                Locale("ar")
+            } else {
+                Locale.ENGLISH
+            }
+        )
         products.map { it.category.trim() }
             .filter { it.isNotBlank() }
             .distinct()
-            .sorted()
+            .sortedWith { a, b -> collator.compare(a, b) }
     }
     LaunchedEffect(categories) {
         if (selectedCategory != null && selectedCategory !in categories) {
@@ -211,19 +227,39 @@ fun CashierScreen(
         }
     }
 
-    val filtered = remember(products, query, selectedCategory) {
+    val filtered = remember(products, query, selectedCategory, allVariants) {
+        val needle = normalizeSearchText(query)
         products
             .filter { product ->
-                val matchesQuery = query.isBlank() ||
-                    product.name.contains(query, ignoreCase = true) ||
-                    product.barcode.contains(query)
+                val matchesQuery = needle.isEmpty() ||
+                    normalizeSearchText(product.name).contains(needle) ||
+                    normalizeSearchText(product.category).contains(needle) ||
+                    normalizeSearchText(product.barcode).contains(needle) ||
+                    allVariants.any { variant ->
+                        variant.productId == product.id &&
+                            (normalizeSearchText(variant.name)
+                                .contains(needle) ||
+                                normalizeSearchText(variant.barcode)
+                                    .contains(needle))
+                    }
                 val matchesCategory = selectedCategory == null ||
                     product.category.trim() == selectedCategory
                 matchesQuery && matchesCategory
             }
             .sortedWith(
-                compareByDescending<Product> { it.stock > 0 }
-                    .thenBy { it.name.lowercase() }
+                // Available first, using the same availability rule as
+                // the product card (variants / sold-by-weight).
+                compareByDescending<Product> { product ->
+                    val productVariants = allVariants.filter {
+                        it.productId == product.id
+                    }
+                    product.soldByWeight ||
+                        if (productVariants.isNotEmpty()) {
+                            productVariants.any { it.stock > 0 }
+                        } else {
+                            product.stock > 0
+                        }
+                }.thenBy { normalizeSearchText(it.name) }
             )
     }
     LaunchedEffect(discountMinorState) {
@@ -273,8 +309,42 @@ fun CashierScreen(
     // Checkout actions shared by the bottom sheet and the Expanded side
     // panel, so both presentations run exactly the same logic.
     val onCompleteSale: () -> Unit = completeSale@{
+        // Guard against double-taps recording the same sale twice while
+        // the first completion is still writing.
+        if (completingSale) return@completeSale
         if (cart.isEmpty()) {
             message = tr("السلة فارغة — اختر منتجاً أولاً")
+            return@completeSale
+        }
+        // Invalid money text must stop the sale, never silently become
+        // zero (a cash sale paid 0 with no debt recorded).
+        val discountInvalid = discountText.isNotBlank() &&
+            (MoneyMath.parse(discountText, baseCurrency.digits) == null ||
+                discountMinorState > subtotalMinor)
+        if (discountInvalid) {
+            message = tr("راجع مبلغ الخصم — يجب أن يكون رقماً صحيحاً لا يزيد عن المجموع الفرعي")
+            return@completeSale
+        }
+        if (method != "split" && paidText.isNotBlank()) {
+            val parsedPaid = MoneyMath.parse(paidText, baseCurrency.digits)
+            if (parsedPaid == null || parsedPaid < 0L) {
+                message = tr("المبلغ المستلم غير صحيح — اكتبه بالأرقام فقط")
+                return@completeSale
+            }
+            if (method == "credit" && parsedPaid > totalMinor) {
+                message = tr("الدفعة الأولى أكبر من الإجمالي — راجع المبلغ")
+                return@completeSale
+            }
+        }
+        if (method == "split" &&
+            listOf(splitCashText, splitTransferText, splitCreditText)
+                .any { text ->
+                    text.isNotBlank() &&
+                        (MoneyMath.parse(text, baseCurrency.digits)
+                            ?: -1L) < 0L
+                }
+        ) {
+            message = tr("راجع مبالغ التوزيع — اكتبها بالأرقام فقط")
             return@completeSale
         }
         if (method == "credit" && selectedCustomerId == null) {
@@ -338,6 +408,7 @@ fun CashierScreen(
         val totalSnapshot = totalMinor
         val soldBySnapshot = viewModel.currentUser.value?.name ?: ""
         val currencyCodeSnapshot = baseCurrency.code
+        completingSale = true
         viewModel.completeSale(
             customerId = selectedCustomerId,
             paymentMethod = method,
@@ -346,6 +417,7 @@ fun CashierScreen(
             transferPaidMinor = transferPaidAmount,
             creditMinor = creditAmount
         ) { saleId ->
+            completingSale = false
             if (saleId > 0) {
                 invoicePrintSale = Sale(
                     id = saleId,
@@ -466,6 +538,7 @@ fun CashierScreen(
                     CheckoutContent(
                         modifier = Modifier
                             .fillMaxSize()
+                            .imePadding()
                             .verticalScroll(rememberScrollState())
                             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 28.dp),
                         cart = cart,
@@ -498,22 +571,23 @@ fun CashierScreen(
                         onApplyPromo = { viewModel.applyPromo(it) },
                         onRemovePromo = { viewModel.removePromo() },
                         onDiscountChange = {
-                            discountText = it
+                            discountText = sanitizeMoneyInput(it)
                             viewModel.setDiscountMinor(
-                                MoneyMath.parse(it, baseCurrency.digits) ?: 0L
+                                MoneyMath.parse(sanitizeMoneyInput(it), baseCurrency.digits) ?: 0L
                             )
                         },
                         onMethodChange = { method = it },
-                        onPaidChange = { paidText = it },
-                        onSplitCashChange = { splitCashText = it },
-                        onSplitTransferChange = { splitTransferText = it },
-                        onSplitCreditChange = { splitCreditText = it },
+                        onPaidChange = { paidText = sanitizeMoneyInput(it) },
+                        onSplitCashChange = { splitCashText = sanitizeMoneyInput(it) },
+                        onSplitTransferChange = { splitTransferText = sanitizeMoneyInput(it) },
+                        onSplitCreditChange = { splitCreditText = sanitizeMoneyInput(it) },
                         onPickCustomer = { showCustomerPicker = true },
                         onSelectDisplayCurrency = { viewModel.setDisplayCurrency(it) },
                         onDecrease = { viewModel.changeQuantity(it, -1) },
                         onIncrease = { viewModel.changeQuantity(it, 1) },
                         onRemove = { viewModel.removeFromCart(it) },
                         onCompleteSale = onCompleteSale,
+                        completingSale = completingSale,
                         onHold = onHoldInvoice
                     )
                 }
@@ -570,6 +644,7 @@ fun CashierScreen(
                         .widthIn(max = 640.dp)
                         .fillMaxWidth()
                         .heightIn(max = 760.dp)
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
                         .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
                     cart = cart,
@@ -602,22 +677,23 @@ fun CashierScreen(
                     onApplyPromo = { viewModel.applyPromo(it) },
                     onRemovePromo = { viewModel.removePromo() },
                     onDiscountChange = {
-                        discountText = it
+                        discountText = sanitizeMoneyInput(it)
                         viewModel.setDiscountMinor(
-                            MoneyMath.parse(it, baseCurrency.digits) ?: 0L
+                            MoneyMath.parse(sanitizeMoneyInput(it), baseCurrency.digits) ?: 0L
                         )
                     },
                     onMethodChange = { method = it },
-                    onPaidChange = { paidText = it },
-                    onSplitCashChange = { splitCashText = it },
-                    onSplitTransferChange = { splitTransferText = it },
-                    onSplitCreditChange = { splitCreditText = it },
+                    onPaidChange = { paidText = sanitizeMoneyInput(it) },
+                    onSplitCashChange = { splitCashText = sanitizeMoneyInput(it) },
+                    onSplitTransferChange = { splitTransferText = sanitizeMoneyInput(it) },
+                    onSplitCreditChange = { splitCreditText = sanitizeMoneyInput(it) },
                     onPickCustomer = { showCustomerPicker = true },
                     onSelectDisplayCurrency = { viewModel.setDisplayCurrency(it) },
                     onDecrease = { viewModel.changeQuantity(it, -1) },
                     onIncrease = { viewModel.changeQuantity(it, 1) },
                     onRemove = { viewModel.removeFromCart(it) },
                     onCompleteSale = onCompleteSale,
+                    completingSale = completingSale,
                     onHold = onHoldInvoice
                 )
             }
@@ -637,9 +713,14 @@ fun CashierScreen(
     if (showManualBarcode) {
         AlertDialog(
             onDismissRequest = { showManualBarcode = false },
-            title = { Text(tr("إدخال الباركود يدوياً")) },
+            title = {
+                Text(
+                    tr("إدخال الباركود يدوياً"),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         tr("اكتب باركود المنتج أو باركود الميزان ثم اضغط إضافة."),
                         style = MaterialTheme.typography.bodyMedium,
@@ -653,7 +734,22 @@ fun CashierScreen(
                         placeholder = "20…",
                         leadingIcon = Icons.Filled.QrCodeScanner,
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number
+                            // Barcodes may contain letters (Code 39 etc.),
+                            // not only digits.
+                            keyboardType = KeyboardType.Ascii,
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrect = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                val code = manualBarcodeText.trim()
+                                manualBarcodeText = ""
+                                showManualBarcode = false
+                                if (code.isNotEmpty()) {
+                                    viewModel.addScannedToCart(code) {}
+                                }
+                            }
                         )
                     )
                 }
@@ -668,7 +764,8 @@ fun CashierScreen(
                             viewModel.addScannedToCart(code) {}
                         }
                     },
-                    enabled = manualBarcodeText.isNotBlank()
+                    enabled = manualBarcodeText.isNotBlank(),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(tr("إضافة"))
                 }
@@ -708,9 +805,11 @@ fun CashierScreen(
     if (showHoldDialog) {
         AlertDialog(
             onDismissRequest = { showHoldDialog = false },
-            title = { Text(tr("تعليق الفاتورة")) },
+            title = {
+                Text(tr("تعليق الفاتورة"), modifier = Modifier.fillMaxWidth())
+            },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         tr("اكتب اسماً يميّز هذه الفاتورة لاسترجاعها لاحقاً."),
                         style = MaterialTheme.typography.bodyMedium,
@@ -721,7 +820,11 @@ fun CashierScreen(
                         value = holdLabelText,
                         onValueChange = { holdLabelText = it },
                         label = tr("اسم الفاتورة المعلّقة"),
-                        placeholder = tr("مثال: زبون أبو أحمد")
+                        placeholder = tr("مثال: زبون أبو أحمد"),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Done
+                        )
                     )
                 }
             },
@@ -795,8 +898,18 @@ fun CashierScreen(
                         message = tr("علّق فاتورة من شاشة الدفع لتظهر هنا.")
                     )
                 } else {
-                    val timeFormat = remember {
-                        SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+                    val timeFormat = remember(
+                        com.moaz.cashier.ui.AppLanguage.current
+                    ) {
+                        SimpleDateFormat(
+                            "dd/MM/yyyy  •  hh:mm a",
+                            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                Locale.Builder().setLanguage("ar")
+                                    .setExtension('u', "nu-latn").build()
+                            } else {
+                                Locale.ENGLISH
+                            }
+                        )
                     }
                     LazyColumn(
                         modifier = Modifier.heightIn(max = 520.dp),
@@ -845,7 +958,9 @@ fun CashierScreen(
                                                 style = MaterialTheme.typography
                                                     .bodySmall,
                                                 color = MaterialTheme.colorScheme
-                                                    .onSurfaceVariant
+                                                    .onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             customers.firstOrNull {
                                                 it.id == held.customerId
@@ -904,13 +1019,15 @@ fun CashierScreen(
                                             Icon(
                                                 Icons.Filled.Delete,
                                                 contentDescription = null,
-                                                tint = MzColors.Danger,
+                                                tint = readableSemanticColor(MzColors.Danger),
                                                 modifier = Modifier.size(19.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 tr("حذف"),
-                                                color = MzColors.Danger
+                                                color = readableSemanticColor(
+                                                    MzColors.Danger
+                                                )
                                             )
                                         }
                                     }
@@ -961,7 +1078,9 @@ fun CashierScreen(
     if (showCustomerPicker) {
         AlertDialog(
             onDismissRequest = { showCustomerPicker = false },
-            title = { Text(tr("اختر العميل")) },
+            title = {
+                Text(tr("اختر العميل"), modifier = Modifier.fillMaxWidth())
+            },
             text = {
                 if (customers.isEmpty()) {
                     EmptyState(
@@ -970,11 +1089,41 @@ fun CashierScreen(
                         message = tr("أضف عميلاً من تبويب العملاء أولاً.")
                     )
                 } else {
+                    var customerQuery by remember { mutableStateOf("") }
+                    val shownCustomers = remember(customers, customerQuery) {
+                        val needle = normalizeSearchText(customerQuery)
+                        if (needle.isEmpty()) {
+                            customers
+                        } else {
+                            customers.filter { customer ->
+                                normalizeSearchText(customer.name)
+                                    .contains(needle) ||
+                                    normalizeSearchText(customer.phone)
+                                        .contains(needle)
+                            }
+                        }
+                    }
+                    Column {
+                        SearchField(
+                            value = customerQuery,
+                            onValueChange = { customerQuery = it },
+                            placeholder = tr("ابحث بالاسم أو رقم الهاتف…")
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (shownCustomers.isEmpty()) {
+                            Text(
+                                tr("لا توجد نتائج مطابقة"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 16.dp)
+                            )
+                        }
                     LazyColumn(
                         modifier = Modifier.heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(customers, key = { it.id }) { customer ->
+                        items(shownCustomers, key = { it.id }) { customer ->
                             AppCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 contentPadding = PaddingValues(12.dp),
@@ -989,14 +1138,21 @@ fun CashierScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             customer.name,
-                                            style = MaterialTheme.typography.titleSmall
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         if (customer.phone.isNotBlank()) {
                                             Text(
-                                                customer.phone,
+                                                // Isolate so +249… keeps its
+                                                // order inside RTL.
+                                                "\u2066" + customer.phone +
+                                                    "\u2069",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme
-                                                    .onSurfaceVariant
+                                                    .onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -1004,17 +1160,21 @@ fun CashierScreen(
                                         Icon(
                                             Icons.Filled.CheckCircle,
                                             contentDescription = tr("مختار"),
-                                            tint = MzColors.Success
+                                            tint = readableSemanticColor(MzColors.Success)
                                         )
                                     }
                                 }
                             }
                         }
                     }
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showCustomerPicker = false }) {
+                TextButton(
+                    onClick = { showCustomerPicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("إغلاق"))
                 }
             }
@@ -1030,20 +1190,12 @@ fun CashierScreen(
                 invoiceCustomerName = null
             },
             icon = {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(MzColors.Success.copy(alpha = 0.13f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        tint = MzColors.Success,
-                        modifier = Modifier.size(36.dp)
-                    )
-                }
+                IconBadge(
+                    icon = Icons.Filled.CheckCircle,
+                    color = MzColors.Success,
+                    size = 64.dp,
+                    iconSize = 36.dp
+                )
             },
             title = {
                 Text(
@@ -1059,12 +1211,16 @@ fun CashierScreen(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        // Scrollable and height-capped: a long invoice
+                        // must not push the actions off screen. No
+                        // monospace: it breaks Arabic shaping.
                         Text(
                             text,
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace
-                            )
+                            modifier = Modifier
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                     Spacer(modifier = Modifier.height(14.dp))
@@ -1095,10 +1251,51 @@ fun CashierScreen(
                                     )
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
                             Text(tr("طباعة عبر النظام"))
                         }
+                    }
+                    // Copy/share live in the content, not the dialog
+                    // button row, where three actions clipped on narrow
+                    // screens and in English.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SecondaryButton(
+                            text = tr("نسخ"),
+                            onClick = {
+                                val clipboard = context.getSystemService(
+                                    Context.CLIPBOARD_SERVICE
+                                ) as ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    ClipData.newPlainText(tr("فاتورة"), text)
+                                )
+                                viewModel.showMessage(tr("تم نسخ الفاتورة"))
+                            },
+                            modifier = Modifier.weight(1f),
+                            icon = Icons.Filled.ContentCopy
+                        )
+                        SecondaryButton(
+                            text = tr("مشاركة"),
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        intent,
+                                        tr("مشاركة الفاتورة")
+                                    )
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            icon = Icons.Filled.Share
+                        )
                     }
                 }
             },
@@ -1113,36 +1310,6 @@ fun CashierScreen(
                     },
                     icon = Icons.Filled.Add
                 )
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        val clipboard = context.getSystemService(
-                            Context.CLIPBOARD_SERVICE
-                        ) as ClipboardManager
-                        clipboard.setPrimaryClip(
-                            ClipData.newPlainText(tr("فاتورة"), text)
-                        )
-                        viewModel.showMessage(tr("تم نسخ الفاتورة"))
-                    }) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(tr("نسخ"))
-                    }
-                    TextButton(onClick = {
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, text)
-                        }
-                        context.startActivity(
-                            Intent.createChooser(intent, tr("مشاركة الفاتورة"))
-                        )
-                    }) {
-                        Icon(Icons.Filled.Share, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(tr("مشاركة"))
-                    }
-                }
             }
         )
     }
@@ -1198,23 +1365,37 @@ private fun ProductsPane(
                                 Icon(
                                     Icons.Filled.PauseCircle,
                                     contentDescription = tr("الفواتير المعلّقة"),
-                                    tint = MzColors.Accent,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
                             if (heldCount > 0) {
                                 Surface(
-                                    shape = CircleShape,
-                                    color = MzColors.Warning,
+                                    shape = RoundedCornerShape(999.dp),
+                                    // Darker amber: white count text on
+                                    // Warning amber is under 4.5:1.
+                                    color = Color(0xFF92400E),
                                     contentColor = Color.White,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .size(20.dp)
+                                        .heightIn(min = 20.dp)
+                                        .widthIn(min = 20.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(
+                                            horizontal = 5.dp
+                                        )
+                                    ) {
                                         Text(
-                                            heldCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall
+                                            if (heldCount > 99) {
+                                                "99+"
+                                            } else {
+                                                heldCount.toString()
+                                            },
+                                            style = MaterialTheme.typography
+                                                .labelSmall,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -1223,7 +1404,7 @@ private fun ProductsPane(
                         Spacer(modifier = Modifier.width(6.dp))
                         StatusPill(
                             text = trf("%s في السلة", cartItemCount),
-                            color = MzColors.Accent,
+                            color = MaterialTheme.colorScheme.primary,
                             icon = Icons.Filled.ShoppingCart
                         )
                     }
@@ -1274,7 +1455,7 @@ private fun ProductsPane(
             Spacer(modifier = Modifier.height(8.dp))
             TextButton(
                 onClick = onManualBarcode,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 Icon(
                     Icons.Filled.QrCodeScanner,
@@ -1327,7 +1508,7 @@ private fun ProductsPane(
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = gridMinSize),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -1412,9 +1593,12 @@ private fun CheckoutContent(
     onIncrease: (CartLine) -> Unit,
     onRemove: (CartLine) -> Unit,
     onCompleteSale: () -> Unit,
+    completingSale: Boolean = false,
     onHold: () -> Unit
 ) {
-    var promoText by remember { mutableStateOf("") }
+    // Reset the promo box when a sale/hold empties the cart, so a stale
+    // code from the previous customer is not left on screen.
+    var promoText by remember(cart.isEmpty()) { mutableStateOf("") }
     Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(
@@ -1451,101 +1635,143 @@ private fun CheckoutContent(
             ) {
                 Column {
                     cart.forEachIndexed { index, line ->
-                        Row(
+                        // Two rows: name/details get the full width
+                        // (previously squeezed between the stepper and
+                        // the delete button), controls sit below.
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(vertical = 8.dp)
                         ) {
-                            InitialAvatar(line.product.name, size = 42.dp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    if (line.variant != null) {
-                                        line.product.name + " — " +
-                                            line.variant.name
-                                    } else {
-                                        line.product.name
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (line.addons.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                InitialAvatar(line.product.name, size = 42.dp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "+ " + line.addons.joinToString("، ") {
-                                            it.name
+                                        if (line.variant != null) {
+                                            line.product.name + " — " +
+                                                line.variant.name
+                                        } else {
+                                            line.product.name
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme
-                                            .onSurfaceVariant,
+                                        style = MaterialTheme.typography
+                                            .titleSmall,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                                if (line.weightGrams > 0) {
-                                    Text(
-                                        trf(
-                                            "%s كجم",
-                                            InvoiceFormatter.formatWeightKg(
-                                                line.weightGrams
-                                            )
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme
-                                            .onSurfaceVariant
-                                    )
-                                } else if (line.linePriceMinor == null) {
-                                    Text(
-                                        trf(
-                                            "%s × %s",
-                                            MoneyMath.format(
-                                                line.unitPriceMinor,
-                                                baseCurrency
+                                    if (line.addons.isNotEmpty()) {
+                                        Text(
+                                            "+ " + line.addons
+                                                .joinToString("، ") { it.name },
+                                            style = MaterialTheme.typography
+                                                .bodySmall,
+                                            color = MaterialTheme.colorScheme
+                                                .onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (line.weightGrams > 0) {
+                                        Text(
+                                            trf(
+                                                "%s كجم",
+                                                InvoiceFormatter
+                                                    .formatWeightKg(
+                                                        line.weightGrams
+                                                    )
                                             ),
-                                            line.quantity
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme
-                                            .onSurfaceVariant
+                                            style = MaterialTheme.typography
+                                                .bodySmall,
+                                            color = MaterialTheme.colorScheme
+                                                .onSurfaceVariant
+                                        )
+                                    } else if (line.linePriceMinor == null) {
+                                        Text(
+                                            "\u2066" + trf(
+                                                "%s × %s",
+                                                MoneyMath.format(
+                                                    line.unitPriceMinor,
+                                                    baseCurrency
+                                                ),
+                                                line.quantity
+                                            ) + "\u2069",
+                                            style = MaterialTheme.typography
+                                                .bodySmall,
+                                            color = MaterialTheme.colorScheme
+                                                .onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onRemove(line) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = tr("حذف من السلة"),
+                                        tint = readableSemanticColor(
+                                            MzColors.Danger
+                                        )
                                     )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (line.weightGrams > 0 ||
+                                    line.linePriceMinor != null
+                                ) {
+                                    // Weighed lines keep quantity 1.
+                                    StatusPill(
+                                        text = tr("بالوزن"),
+                                        color = MaterialTheme.colorScheme
+                                            .primary
+                                    )
+                                } else {
+                                    QuantityStepper(
+                                        quantity = line.quantity,
+                                        onDecrease = { onDecrease(line) },
+                                        onIncrease = { onIncrease(line) },
+                                        increaseEnabled = line.quantity <
+                                            (line.variant?.stock
+                                                ?: line.product.stock)
+                                    )
+                                    if (line.quantity >=
+                                        (line.variant?.stock
+                                            ?: line.product.stock)
+                                    ) {
+                                        Spacer(
+                                            modifier = Modifier.width(8.dp)
+                                        )
+                                        Text(
+                                            tr("وصلت حد المخزون المتوفر"),
+                                            style = MaterialTheme.typography
+                                                .bodySmall,
+                                            color = readableSemanticColor(
+                                                MzColors.Warning
+                                            ),
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                                if (line.weightGrams > 0 ||
+                                    line.linePriceMinor != null
+                                ) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                                 MoneyText(
                                     line.lineTotalMinor,
                                     baseCurrency,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (line.weightGrams > 0 ||
-                                line.linePriceMinor != null
-                            ) {
-                                // Weighed lines keep quantity 1.
-                                StatusPill(
-                                    text = tr("بالوزن"),
-                                    color = MzColors.Accent
-                                )
-                            } else {
-                                QuantityStepper(
-                                    quantity = line.quantity,
-                                    onDecrease = { onDecrease(line) },
-                                    onIncrease = { onIncrease(line) },
-                                    increaseEnabled = line.quantity <
-                                        (line.variant?.stock
-                                            ?: line.product.stock)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onRemove(line) },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.Delete,
-                                    contentDescription = tr("حذف من السلة"),
-                                    tint = MzColors.Danger
+                                    style = MaterialTheme.typography
+                                        .titleMedium.copy(
+                                            fontFeatureSettings = "tnum"
+                                        )
                                 )
                             }
                         }
@@ -1562,13 +1788,22 @@ private fun CheckoutContent(
         Spacer(modifier = Modifier.height(16.dp))
         AmountRow(tr("المجموع الفرعي"), subtotalMinor, baseCurrency)
         Spacer(modifier = Modifier.height(10.dp))
+        val discountTooLarge = manualDiscountMinor > subtotalMinor &&
+            subtotalMinor > 0L
         AppTextField(
             value = discountText,
             onValueChange = onDiscountChange,
             label = trf("الخصم (%s)", baseCurrency.symbol),
             placeholder = "0",
+            isError = discountTooLarge,
+            supportingText = if (discountTooLarge) {
+                tr("الخصم أكبر من المجموع الفرعي")
+            } else {
+                null
+            },
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Decimal
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next
             )
         )
         Spacer(modifier = Modifier.height(14.dp))
@@ -1592,14 +1827,16 @@ private fun CheckoutContent(
                     Icon(
                         Icons.Filled.CheckCircle,
                         contentDescription = null,
-                        tint = MzColors.Success,
+                        tint = readableSemanticColor(MzColors.Success),
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             trf("كود الخصم: %s", appliedPromoCode),
-                            style = MaterialTheme.typography.titleSmall
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (promoDiscountMinor > 0L) {
                             Text(
@@ -1620,12 +1857,17 @@ private fun CheckoutContent(
                                         "السلة الحالية (تحقق من الحد الأدنى)"
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MzColors.Warning
+                                color = readableSemanticColor(
+                                    MzColors.Warning
+                                )
                             )
                         }
                     }
                     TextButton(onClick = onRemovePromo) {
-                        Text(tr("إزالة"), color = MzColors.Danger)
+                        Text(
+                            tr("إزالة"),
+                            color = readableSemanticColor(MzColors.Danger)
+                        )
                     }
                 }
             }
@@ -1636,7 +1878,21 @@ private fun CheckoutContent(
                     onValueChange = { promoText = it },
                     label = tr("كود الخصم"),
                     placeholder = tr("مثال: WELCOME10"),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (promoText.isNotBlank() &&
+                                cart.isNotEmpty()
+                            ) {
+                                onApplyPromo(promoText)
+                            }
+                        }
+                    )
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 SecondaryButton(
@@ -1697,7 +1953,14 @@ private fun CheckoutContent(
                         onClick = {
                             onSelectDisplayCurrency(currency.code)
                         },
-                        label = { Text("${currency.displayName()} (${currency.code})") },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        label = {
+                            Text(
+                                "${currency.displayName()} (${currency.code})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor =
                                 MaterialTheme.colorScheme.secondaryContainer,
@@ -1781,7 +2044,8 @@ private fun CheckoutContent(
                 placeholder = "0",
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next
                 )
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -1792,7 +2056,8 @@ private fun CheckoutContent(
                 placeholder = "0",
                 leadingIcon = Icons.Filled.SwapHoriz,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next
                 )
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -1803,13 +2068,16 @@ private fun CheckoutContent(
                 placeholder = "0",
                 leadingIcon = Icons.Filled.CreditCard,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
                 )
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
                 FilterChip(
                     selected = false,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         val rest = totalMinor - splitTransferMinor -
                             splitCreditMinor
@@ -1824,12 +2092,15 @@ private fun CheckoutContent(
                     },
                     label = { Text(tr("الباقي نقداً")) }
                 )
+                }
                 if (splitCashText.isNotBlank() ||
                     splitTransferText.isNotBlank() ||
                     splitCreditText.isNotBlank()
                 ) {
+                    item {
                     FilterChip(
                         selected = false,
+                        modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
                             onSplitCashChange("")
                             onSplitTransferChange("")
@@ -1837,6 +2108,7 @@ private fun CheckoutContent(
                         },
                         label = { Text(tr("مسح التوزيع")) }
                     )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -1895,11 +2167,13 @@ private fun CheckoutContent(
             placeholder = MoneyMath.formatPlain(totalMinor, baseCurrency.digits),
             leadingIcon = Icons.Filled.Payments,
             keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Decimal
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done
             )
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
             FilterChip(
                 selected = paidMinor == totalMinor && paidText.isNotBlank(),
                 onClick = {
@@ -1910,14 +2184,19 @@ private fun CheckoutContent(
                         )
                     )
                 },
+                modifier = Modifier.heightIn(min = 48.dp),
                 label = { Text(tr("كامل المبلغ")) }
             )
+            }
             if (paidText.isNotBlank()) {
+                item {
                 FilterChip(
                     selected = false,
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = { onPaidChange("") },
                     label = { Text(tr("مسح المستلم")) }
                 )
+                }
             }
         }
 
@@ -1975,7 +2254,11 @@ private fun CheckoutContent(
             ) {
                 Text(
                     it,
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1984,10 +2267,15 @@ private fun CheckoutContent(
 
         Spacer(modifier = Modifier.height(18.dp))
         PrimaryButton(
-            text = tr("إتمام البيع"),
+            text = if (completingSale) {
+                tr("جارٍ إتمام البيع…")
+            } else {
+                tr("إتمام البيع")
+            },
             onClick = onCompleteSale,
             modifier = Modifier.fillMaxWidth(),
-            enabled = cart.isNotEmpty(),
+            enabled = cart.isNotEmpty() && !completingSale,
+            loading = completingSale,
             icon = Icons.Filled.CheckCircle
         )
         Spacer(modifier = Modifier.height(10.dp))
@@ -1995,7 +2283,7 @@ private fun CheckoutContent(
             text = tr("تعليق الفاتورة"),
             onClick = onHold,
             modifier = Modifier.fillMaxWidth(),
-            enabled = cart.isNotEmpty(),
+            enabled = cart.isNotEmpty() && !completingSale,
             icon = Icons.Filled.PauseCircle
         )
     }
@@ -2010,7 +2298,10 @@ private fun CategoryChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label) },
+        modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 230.dp),
+        label = {
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
         leadingIcon = if (selected) {
             {
                 Icon(
@@ -2062,8 +2353,9 @@ private fun ProductGridCard(
         enabled = !outOfStock,
         modifier = Modifier
             .fillMaxWidth()
+            .fillMaxHeight()
             .heightIn(min = 158.dp)
-            .alpha(if (outOfStock) 0.62f else 1f),
+            .alpha(if (outOfStock) 0.72f else 1f),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = if (selected) {
@@ -2082,27 +2374,27 @@ private fun ProductGridCard(
             }
         )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                InitialAvatar(product.name, size = 46.dp)
+                InitialAvatar(product.name, size = 40.dp)
                 Box(contentAlignment = Alignment.Center) {
                     Surface(
                         shape = CircleShape,
                         color = if (outOfStock) {
                             MaterialTheme.colorScheme.surfaceVariant
                         } else {
-                            MzColors.Accent
+                            MaterialTheme.colorScheme.primary
                         },
                         contentColor = if (outOfStock) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             Color.White
                         },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -2119,15 +2411,25 @@ private fun ProductGridCard(
                         modifier = Modifier.align(Alignment.TopEnd)
                     ) {
                         Surface(
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(999.dp),
                             color = MzColors.Success,
                             contentColor = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier
+                                .heightIn(min = 22.dp)
+                                .widthIn(min = 22.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 5.dp)
+                            ) {
                                 Text(
-                                    quantityInCart.toString(),
-                                    style = MaterialTheme.typography.labelSmall
+                                    if (quantityInCart > 99) {
+                                        "99+"
+                                    } else {
+                                        quantityInCart.toString()
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -2142,21 +2444,38 @@ private fun ProductGridCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.heightIn(min = 42.dp)
             )
-            if (product.category.isNotBlank()) {
-                Text(
-                    product.category,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            // Reserve the category line so cards in a row align even
+            // when some products have no category.
+            Text(
+                product.category.ifBlank { " " },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(modifier = Modifier.height(7.dp))
             if (product.soldByWeight) {
                 Text(
-                    trf(
+                    "\u2066" + trf(
                         "%s / كجم",
                         MoneyMath.format(product.priceMinor, currency)
+                    ) + "\u2069",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else if (variants.isNotEmpty()) {
+                // Cheapest variant price, labelled as a starting price.
+                Text(
+                    trf(
+                        "من %s",
+                        MoneyMath.format(
+                            variants.minOf { it.priceMinor },
+                            currency
+                        )
                     ),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFeatureSettings = "tnum"
@@ -2167,8 +2486,7 @@ private fun ProductGridCard(
                 )
             } else {
                 MoneyText(
-                    variants.minOfOrNull { it.priceMinor }
-                        ?: product.priceMinor,
+                    product.priceMinor,
                     currency,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFeatureSettings = "tnum"
@@ -2195,12 +2513,12 @@ private fun ProductGridCard(
             Spacer(modifier = Modifier.height(8.dp))
             StatusPill(
                 text = when {
-                    outOfStock -> tr("نفد من المخزون")
+                    outOfStock -> tr("نفد")
                     product.soldByWeight -> tr("يباع بالوزن")
                     variants.isNotEmpty() -> trf(
                         "متوفر • %s", variants.sumOf { it.stock }
                     )
-                    lowStock -> trf("قرب النفاد • %s", product.stock)
+                    lowStock -> trf("المتبقي %s", product.stock)
                     else -> trf("متوفر • %s", product.stock)
                 },
                 color = when {
@@ -2245,17 +2563,26 @@ private fun CartSummaryBar(
                 )
                 if (itemCount > 0) {
                     Surface(
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(999.dp),
                         color = MzColors.Success,
                         contentColor = Color.White,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(21.dp)
+                            .heightIn(min = 21.dp)
+                            .widthIn(min = 21.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 5.dp)
+                        ) {
                             Text(
-                                itemCount.toString(),
-                                style = MaterialTheme.typography.labelSmall
+                                if (itemCount > 99) {
+                                    "99+"
+                                } else {
+                                    itemCount.toString()
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
                             )
                         }
                     }
@@ -2296,7 +2623,7 @@ private fun PaymentOption(
 ) {
     Surface(
         modifier = modifier
-            .height(64.dp)
+            .heightIn(min = 64.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
@@ -2329,10 +2656,10 @@ private fun PaymentOption(
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 4.dp)
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
             )
         }
     }
@@ -2401,6 +2728,8 @@ private fun VariantAddonSheet(
     ) {
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .heightIn(max = 760.dp)
                 .verticalScroll(rememberScrollState())
@@ -2413,7 +2742,7 @@ private fun VariantAddonSheet(
                     Text(
                         pending.product.name,
                         style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -2435,7 +2764,7 @@ private fun VariantAddonSheet(
                         AppCard(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .alpha(if (available) 1f else 0.55f),
+                                .alpha(if (available) 1f else 0.72f),
                             contentPadding = PaddingValues(14.dp),
                             onClick = if (available) {
                                 { selectedVariantId = variant.id }
@@ -2456,7 +2785,7 @@ private fun VariantAddonSheet(
                                         null
                                     },
                                     tint = if (selected) {
-                                        MzColors.Success
+                                        readableSemanticColor(MzColors.Success)
                                     } else {
                                         MaterialTheme.colorScheme
                                             .onSurfaceVariant
@@ -2484,7 +2813,9 @@ private fun VariantAddonSheet(
                                             MaterialTheme.colorScheme
                                                 .onSurfaceVariant
                                         } else {
-                                            MzColors.Danger
+                                            readableSemanticColor(
+                                                MzColors.Danger
+                                            )
                                         }
                                     )
                                 }
@@ -2545,14 +2876,16 @@ private fun VariantAddonSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    trf(
+                                    "\u2066" + trf(
                                         "+%s",
                                         MoneyMath.format(
                                             addon.priceMinor, currency
                                         )
-                                    ),
+                                    ) + "\u2069",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
@@ -2606,16 +2939,26 @@ private fun WeightEntryDialog(
         .toDoubleOrNull()
     val weightGrams = when {
         parsed == null || parsed <= 0.0 -> 0
-        inKilograms -> kotlin.math.round(parsed * 1000.0).toInt()
-        else -> kotlin.math.round(parsed).toInt()
+        inKilograms -> kotlin.math.round(parsed * 1000.0)
+            .coerceAtMost(10_000_000.0).toInt()
+        else -> kotlin.math.round(parsed)
+            .coerceAtMost(10_000_000.0).toInt()
     }
+    val weightInvalid = weightText.isNotBlank() && weightGrams <= 0
     val linePriceMinor = priceForGrams(weightGrams)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(trf("وزن %s", product.name)) },
+        title = {
+            Text(
+                trf("وزن %s", product.name),
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     trf(
                         "السعر: %s / كجم",
@@ -2628,27 +2971,58 @@ private fun WeightEntryDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = inKilograms,
-                        onClick = { inKilograms = true },
+                        onClick = {
+                            if (!inKilograms) {
+                                // Convert the typed value, do not
+                                // reinterpret 1250 g as 1250 kg.
+                                if (weightGrams > 0) {
+                                    weightText = InvoiceFormatter
+                                        .formatWeightKg(weightGrams)
+                                }
+                                inKilograms = true
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
                         label = { Text(tr("كيلوغرام")) }
                     )
                     FilterChip(
                         selected = !inKilograms,
-                        onClick = { inKilograms = false },
+                        onClick = {
+                            if (inKilograms) {
+                                if (weightGrams > 0) {
+                                    weightText = weightGrams.toString()
+                                }
+                                inKilograms = false
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
                         label = { Text(tr("غرام")) }
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 AppTextField(
                     value = weightText,
-                    onValueChange = { weightText = it },
+                    onValueChange = { weightText = sanitizeMoneyInput(it) },
                     label = if (inKilograms) {
                         tr("الوزن بالكيلوغرام")
                     } else {
                         tr("الوزن بالغرام")
                     },
                     placeholder = if (inKilograms) "1.250" else "1250",
+                    isError = weightInvalid,
+                    supportingText = if (weightInvalid) {
+                        tr("أدخل وزناً صحيحاً أكبر من صفر")
+                    } else {
+                        null
+                    },
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (weightGrams > 0) onConfirm(weightGrams)
+                        }
                     )
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -2673,7 +3047,8 @@ private fun WeightEntryDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(weightGrams) },
-                enabled = weightGrams > 0
+                enabled = weightGrams > 0,
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(tr("إضافة للسلة"))
             }
@@ -2684,4 +3059,50 @@ private fun WeightEntryDialog(
             }
         }
     )
+}
+
+/**
+ * Normalizes text for POS search: trims, lowercases, unifies Arabic
+ * letter variants (أ/إ/آ→ا, ة→ه, ى→ي, ؤ→و, ئ→ي), strips diacritics and
+ * tatweel, and converts Arabic-Indic digits to Latin so a barcode typed
+ * with Arabic digits still matches.
+ */
+private fun normalizeSearchText(text: String): String {
+    val builder = StringBuilder()
+    for (ch in text.trim().lowercase()) {
+        when {
+            ch in '٠'..'٩' -> builder.append('0' + (ch - '٠'))
+            ch in '۰'..'۹' -> builder.append('0' + (ch - '۰'))
+            ch == 'أ' || ch == 'إ' || ch == 'آ' || ch == 'ٱ' ->
+                builder.append('ا')
+            ch == 'ة' -> builder.append('ه')
+            ch == 'ى' || ch == 'ئ' -> builder.append('ي')
+            ch == 'ؤ' -> builder.append('و')
+            ch == 'ـ' -> Unit
+            ch in '\u064B'..'\u0652' || ch == '\u0670' -> Unit
+            else -> builder.append(ch)
+        }
+    }
+    return builder.toString()
+}
+
+/**
+ * Keeps money fields numeric while typing/pasting: digits (Latin or
+ * Arabic-Indic), one decimal separator and thousands commas only.
+ * A leading minus or stray letters can no longer reach the parser.
+ */
+private fun sanitizeMoneyInput(text: String): String {
+    val builder = StringBuilder()
+    var separatorSeen = false
+    for (ch in text) {
+        when {
+            ch.isDigit() || ch in '٠'..'٩' -> builder.append(ch)
+            ch == ',' || ch == '٬' -> builder.append(ch)
+            (ch == '.' || ch == '٫') && !separatorSeen -> {
+                separatorSeen = true
+                builder.append(ch)
+            }
+        }
+    }
+    return builder.toString()
 }

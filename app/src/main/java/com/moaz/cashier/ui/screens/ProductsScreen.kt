@@ -10,16 +10,23 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -31,20 +38,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Scale
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Scale
 import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -74,8 +82,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.CashierApp
@@ -87,25 +99,27 @@ import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.ui.rememberIsCompact
-import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
-import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.AppTextField
+import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
+import com.moaz.cashier.ui.components.LoadingSkeleton
 import com.moaz.cashier.ui.components.MoneyText
 import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.SearchField
 import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.util.CsvExporter
 import com.moaz.cashier.util.ImportedProduct
 import com.moaz.cashier.util.ProductImporter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -210,25 +224,61 @@ fun ProductsScreen(
     val inventoryValueMinor = products.sumOf {
         it.priceMinor * it.stock.coerceAtLeast(0).toLong()
     }
-    val filtered = remember(products, query, filter, selectedCategory) {
-        products.filter { product ->
-            val matchesQuery = query.isBlank() ||
-                product.name.contains(query, ignoreCase = true) ||
-                product.barcode.contains(query) ||
-                product.category.contains(query, ignoreCase = true)
-            val matchesFilter = when (filter) {
-                ProductFilter.ALL -> true
-                ProductFilter.LOW_STOCK ->
-                    product.stock in 1..product.lowStockThreshold
-                ProductFilter.OUT_OF_STOCK -> product.stock <= 0
+    // Search ignores Arabic letter variants/diacritics and matches
+    // barcodes (including scale codes) by compacted digits, so a typed
+    // or Arabic-digit barcode still finds the product.
+    val normalizedQuery = remember(query) { cashierSearchNormalize(query) }
+    val queryFiltered = remember(products, normalizedQuery, query) {
+        if (normalizedQuery.isEmpty()) {
+            products
+        } else {
+            products.filter { product ->
+                cashierSearchNormalize(product.name)
+                    .contains(normalizedQuery) ||
+                    cashierSearchNormalize(product.category)
+                        .contains(normalizedQuery) ||
+                    cashierBarcodeMatches(product.barcode, query) ||
+                    cashierBarcodeMatches(product.scaleCode, query)
             }
-            val matchesCategory = selectedCategory == null ||
-                product.category.trim() == selectedCategory
-            matchesQuery && matchesFilter && matchesCategory
+        }
+    }
+    fun matchesStock(product: Product, stockFilter: ProductFilter): Boolean =
+        when (stockFilter) {
+            ProductFilter.ALL -> true
+            ProductFilter.LOW_STOCK ->
+                product.stock in 1..product.lowStockThreshold
+            ProductFilter.OUT_OF_STOCK -> product.stock <= 0
+        }
+    // Facet counts: stock chips count within search+category, category
+    // chips count within search+stock filter, so every chip number is
+    // exactly what tapping it will show.
+    val stockFacetBase = queryFiltered.filter {
+        selectedCategory == null || it.category.trim() == selectedCategory
+    }
+    val categoryFacetBase = queryFiltered.filter {
+        matchesStock(it, filter)
+    }
+    val categoryCounts = remember(categoryFacetBase) {
+        categoryFacetBase.groupingBy { it.category.trim() }.eachCount()
+    }
+    val filtered = remember(queryFiltered, filter, selectedCategory) {
+        queryFiltered.filter { product ->
+            matchesStock(product, filter) &&
+                (selectedCategory == null ||
+                    product.category.trim() == selectedCategory)
         }.sortedWith(
             compareBy<Product> { it.stock > it.lowStockThreshold }
                 .thenBy { it.name.lowercase() }
         )
+    }
+    val searchOrFilterActive = query.isNotBlank() ||
+        filter != ProductFilter.ALL || selectedCategory != null
+    // Room flows start empty while loading; do not flash the
+    // "no products yet" state before the first emission arrives.
+    var initialLoadDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(600)
+        initialLoadDone = true
     }
 
     // Adaptive layout (v1.7.0): Compact keeps the single-column list;
@@ -244,7 +294,7 @@ fun ProductsScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            if (isManager) {
+            if (isManager && filtered.isNotEmpty()) {
                 ExtendedFloatingActionButton(
                     onClick = {
                         editing = null
@@ -256,7 +306,7 @@ fun ProductsScreen(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(tr("منتج جديد"))
+                    Text(tr("منتج جديد"), maxLines = 1)
                 }
             }
         }
@@ -268,7 +318,7 @@ fun ProductsScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 16.dp,
-                bottom = 96.dp
+                bottom = 112.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -282,37 +332,52 @@ fun ProductsScreen(
                     },
                     trailing = {
                         StatusPill(
-                            text = trf("%s منتج", products.size),
-                            color = MzColors.Accent,
+                            text = trf("%s منتج", cashierGrouped(products.size)),
+                            color = cashierAccentTextColor(),
                             icon = Icons.Filled.Inventory
                         )
                     }
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     InventorySummaryCard(
                         label = tr("وحدات بالمخزون"),
-                        value = inventoryUnits.toString(),
+                        value = cashierGrouped(inventoryUnits),
                         icon = Icons.Filled.Inventory,
-                        color = MzColors.Accent,
-                        modifier = Modifier.weight(1f)
+                        color = cashierAccentTextColor(),
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     InventorySummaryCard(
                         label = tr("قرب النفاد"),
-                        value = lowStockCount.toString(),
+                        value = cashierGrouped(lowStockCount),
                         icon = Icons.Filled.WarningAmber,
-                        color = MzColors.Warning,
-                        modifier = Modifier.weight(1f),
-                        onClick = { filter = ProductFilter.LOW_STOCK }
+                        color = cashierWarningColor(),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = {
+                            filter = if (filter == ProductFilter.LOW_STOCK) {
+                                ProductFilter.ALL
+                            } else {
+                                ProductFilter.LOW_STOCK
+                            }
+                        }
                     )
                     InventorySummaryCard(
                         label = tr("نفدت"),
-                        value = outOfStockCount.toString(),
+                        value = cashierGrouped(outOfStockCount),
                         icon = Icons.Filled.Delete,
-                        color = MzColors.Danger,
-                        modifier = Modifier.weight(1f),
-                        onClick = { filter = ProductFilter.OUT_OF_STOCK }
+                        color = cashierDangerColor(),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = {
+                            filter = if (filter == ProductFilter.OUT_OF_STOCK) {
+                                ProductFilter.ALL
+                            } else {
+                                ProductFilter.OUT_OF_STOCK
+                            }
+                        }
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -324,7 +389,7 @@ fun ProductsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconBadge(
                             icon = Icons.Filled.Payments,
-                            color = MzColors.Primary,
+                            color = cashierAccentTextColor(),
                             size = 44.dp
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -332,11 +397,14 @@ fun ProductsScreen(
                             Text(
                                 tr("قيمة المخزون بسعر البيع"),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                             MoneyText(
                                 inventoryValueMinor,
                                 baseCurrency,
+                                maxLines = 2,
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontFeatureSettings = "tnum"
                                 ),
@@ -356,28 +424,42 @@ fun ProductsScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         ProductFilterChip(
-                            label = trf("الكل (%s)", products.size),
+                            label = trf("الكل (%s)", cashierGrouped(stockFacetBase.size)),
                             selected = filter == ProductFilter.ALL,
                             onClick = { filter = ProductFilter.ALL }
                         )
                     }
                     item {
                         ProductFilterChip(
-                            label = trf("قرب النفاد (%s)", lowStockCount),
+                            label = trf(
+                                "قرب النفاد (%s)",
+                                cashierGrouped(
+                                    stockFacetBase.count {
+                                        it.stock in 1..it.lowStockThreshold
+                                    }
+                                )
+                            ),
                             selected = filter == ProductFilter.LOW_STOCK,
                             onClick = { filter = ProductFilter.LOW_STOCK }
                         )
                     }
                     item {
                         ProductFilterChip(
-                            label = trf("نفدت (%s)", outOfStockCount),
+                            label = trf(
+                                "نفدت (%s)",
+                                cashierGrouped(
+                                    stockFacetBase.count { it.stock <= 0 }
+                                )
+                            ),
                             selected = filter == ProductFilter.OUT_OF_STOCK,
                             onClick = { filter = ProductFilter.OUT_OF_STOCK }
                         )
                     }
                     items(categories, key = { it }) { category ->
                         ProductFilterChip(
-                            label = category,
+                            label = category + " (" +
+                                cashierGrouped(categoryCounts[category] ?: 0) +
+                                ")",
                             selected = selectedCategory == category,
                             onClick = {
                                 selectedCategory =
@@ -385,6 +467,17 @@ fun ProductsScreen(
                             }
                         )
                     }
+                }
+                if (searchOrFilterActive) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        trf(
+                            "النتائج المعروضة: %s",
+                            cashierGrouped(filtered.size)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -436,7 +529,35 @@ fun ProductsScreen(
                 }
             }
 
-            if (products.isEmpty()) {
+            if (filtered.isEmpty() && searchOrFilterActive) {
+                // Searching/filtering must never claim there are no
+                // products at all; offer one tap back to the full list.
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.Inventory,
+                            title = if (query.isNotBlank()) {
+                                tr("لا توجد نتائج للبحث")
+                            } else {
+                                tr("لا توجد نتائج مطابقة")
+                            },
+                            message = if (query.isNotBlank()) {
+                                tr("جرّب كلمة بحث مختلفة.")
+                            } else {
+                                tr("غيّر كلمة البحث أو الفلاتر المختارة.")
+                            },
+                            actionLabel = tr("عرض الكل"),
+                            onAction = {
+                                query = ""
+                                filter = ProductFilter.ALL
+                                selectedCategory = null
+                            }
+                        )
+                    }
+                }
+            } else if (products.isEmpty() && !initialLoadDone) {
+                item { LoadingSkeleton(height = 220.dp) }
+            } else if (products.isEmpty()) {
                 item {
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
@@ -456,16 +577,6 @@ fun ProductsScreen(
                             } else {
                                 null
                             }
-                        )
-                    }
-                }
-            } else if (filtered.isEmpty()) {
-                item {
-                    AppCard(modifier = Modifier.fillMaxWidth()) {
-                        EmptyState(
-                            icon = Icons.Filled.Inventory,
-                            title = tr("لا توجد منتجات مطابقة"),
-                            message = tr("غيّر كلمة البحث أو الفلاتر المختارة.")
                         )
                     }
                 }
@@ -523,7 +634,7 @@ fun ProductsScreen(
                 Icon(
                     Icons.Filled.UploadFile,
                     contentDescription = null,
-                    tint = MzColors.Accent
+                    tint = cashierAccentTextColor()
                 )
             },
             title = { Text(tr("معاينة الاستيراد")) },
@@ -564,7 +675,7 @@ fun ProductsScreen(
                         Text(
                             tr("تنبيهات من الملف:"),
                             fontWeight = FontWeight.Bold,
-                            color = MzColors.Warning
+                            color = cashierWarningColor()
                         )
                         preview.warnings.take(10).forEach { warning ->
                             Text(
@@ -588,13 +699,14 @@ fun ProductsScreen(
                     if (preview.rows.isEmpty()) {
                         Text(
                             tr("ما في منتجات صالحة في الملف — راجع القالب وحاول تاني."),
-                            color = MzColors.Danger
+                            color = cashierDangerColor()
                         )
                     }
                 }
             },
             confirmButton = {
                 TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
                     enabled = preview.rows.isNotEmpty() && !importing,
                     onClick = {
                         importing = true
@@ -628,6 +740,7 @@ fun ProductsScreen(
             },
             dismissButton = {
                 TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
                     enabled = !importing,
                     onClick = { importPreview = null }
                 ) { Text(tr("إلغاء")) }
@@ -642,7 +755,7 @@ fun ProductsScreen(
                 Icon(
                     Icons.Filled.Inventory,
                     contentDescription = null,
-                    tint = MzColors.Success
+                    tint = cashierSuccessColor()
                 )
             },
             title = { Text(tr("نتيجة الاستيراد")) },
@@ -684,7 +797,10 @@ fun ProductsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { importReport = null }) {
+                TextButton(
+                    onClick = { importReport = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("تمام"))
                 }
             }
@@ -699,13 +815,13 @@ fun ProductsScreen(
                     modifier = Modifier
                         .size(58.dp)
                         .clip(CircleShape)
-                        .background(MzColors.Danger.copy(alpha = 0.12f)),
+                        .background(cashierDangerColor().copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = null,
-                        tint = MzColors.Danger
+                        tint = cashierDangerColor()
                     )
                 }
             },
@@ -721,13 +837,17 @@ fun ProductsScreen(
                     onClick = {
                         viewModel.deleteProduct(product)
                         toDelete = null
-                    }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = cashierDangerColor())
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) { Text(tr("إلغاء")) }
+                TextButton(
+                    onClick = { toDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text(tr("إلغاء")) }
             }
         )
     }
@@ -754,13 +874,15 @@ private fun InventorySummaryCard(
                 value,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontFeatureSettings = "tnum"
-                )
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -776,7 +898,15 @@ private fun ProductFilterChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label) },
+        modifier = Modifier.heightIn(min = 48.dp),
+        label = {
+            Text(
+                label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp)
+            )
+        },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = MaterialTheme.colorScheme.surface,
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -791,6 +921,7 @@ private fun ProductFilterChip(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductListCard(
     product: Product,
@@ -805,58 +936,60 @@ private fun ProductListCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            InitialAvatar(product.name, size = 54.dp)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    product.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val meta = listOf(product.category, product.barcode)
-                    .filter { it.isNotBlank() }
-                    .joinToString("  •  ")
-                if (meta.isNotBlank()) {
+        Column {
+            Row(verticalAlignment = Alignment.Top) {
+                InitialAvatar(product.name, size = 50.dp)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        product.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-                Spacer(modifier = Modifier.height(7.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StatusPill(
-                        text = when {
-                            outOfStock -> tr("نفد من المخزون")
-                            lowStock -> trf("قرب النفاد • %s", product.stock)
-                            else -> trf("المخزون %s", product.stock)
-                        },
-                        color = when {
-                            outOfStock -> MzColors.Danger
-                            lowStock -> MzColors.Warning
-                            else -> MzColors.Success
-                        },
-                        icon = if (lowStock || outOfStock) {
-                            Icons.Filled.WarningAmber
-                        } else {
-                            null
-                        }
-                    )
-                    if (product.soldByWeight) {
-                        StatusPill(
-                            text = tr("بالوزن"),
-                            color = MzColors.Accent,
-                            icon = Icons.Filled.Scale
+                    if (product.category.isNotBlank()) {
+                        Text(
+                            product.category,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (isManager) {
+                    if (product.barcode.isNotBlank()) {
+                        Text(
+                            product.barcode,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                textDirection = TextDirection.Ltr
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        tr("سعر البيع"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    MoneyText(
+                        product.priceMinor,
+                        currency,
+                        maxLines = 2,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (isManager) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(horizontalAlignment = Alignment.End) {
                         Text(
                             tr("التكلفة"),
                             style = MaterialTheme.typography.bodySmall,
@@ -865,7 +998,8 @@ private fun ProductListCard(
                         MoneyText(
                             product.costMinor,
                             currency,
-                            style = MaterialTheme.typography.bodySmall.copy(
+                            maxLines = 2,
+                            style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = "tnum"
                             ),
@@ -874,43 +1008,74 @@ private fun ProductListCard(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    tr("سعر البيع"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatusPill(
+                    text = when {
+                        outOfStock -> tr("نفد من المخزون")
+                        lowStock -> trf(
+                            "قرب النفاد • %s",
+                            cashierGrouped(product.stock)
+                        )
+                        else -> trf(
+                            "المخزون %s",
+                            cashierGrouped(product.stock)
+                        )
+                    },
+                    color = when {
+                        outOfStock -> cashierDangerColor()
+                        lowStock -> cashierWarningColor()
+                        else -> cashierSuccessColor()
+                    },
+                    icon = if (lowStock || outOfStock) {
+                        Icons.Filled.WarningAmber
+                    } else {
+                        null
+                    }
                 )
-                MoneyText(
-                    product.priceMinor,
-                    currency,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (isManager) {
-                    Row {
-                        IconButton(
-                            onClick = onEdit,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Edit,
-                                contentDescription = trf("تعديل %s", product.name),
-                                tint = MzColors.Accent
-                            )
-                        }
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = trf("حذف %s", product.name),
-                                tint = MzColors.Danger
-                            )
-                        }
+                if (product.soldByWeight) {
+                    StatusPill(
+                        text = tr("بالوزن"),
+                        color = cashierAccentTextColor(),
+                        icon = Icons.Filled.Scale
+                    )
+                }
+            }
+            if (isManager) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = cashierAccentTextColor()
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            tr("تعديل"),
+                            color = cashierAccentTextColor(),
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = trf("حذف %s", product.name),
+                            tint = cashierDangerColor()
+                        )
                     }
                 }
             }
@@ -968,26 +1133,32 @@ private fun ProductEditorSheet(
                 .fillMaxWidth()
                 .heightIn(max = 760.dp)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(
                     icon = Icons.Filled.Inventory,
-                    color = MzColors.Accent,
+                    color = cashierAccentTextColor(),
                     size = 48.dp,
                     iconSize = 25.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         if (product == null) tr("إضافة منتج جديد") else tr("تعديل المنتج"),
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         tr("بيانات المنتج والسعر والمخزون"),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -998,72 +1169,103 @@ private fun ProductEditorSheet(
                 label = tr("اسم المنتج"),
                 placeholder = tr("مثال: سكر 1 كيلو"),
                 leadingIcon = Icons.Filled.Inventory,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next
+                ),
                 isError = error == tr("اكتب اسم المنتج")
+            )
+            AppTextField(
+                value = barcode,
+                onValueChange = { barcode = it.trim() },
+                label = tr("الباركود"),
+                leadingIcon = Icons.Filled.QrCode2,
+                trailingIcon = {
+                    IconButton(
+                        onClick = { showScanner = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.QrCodeScanner,
+                            contentDescription = tr("مسح الباركود بالكاميرا"),
+                            tint = cashierAccentTextColor()
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrect = false,
+                    imeAction = ImeAction.Next
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            AppTextField(
+                value = category,
+                onValueChange = { category = it },
+                label = tr("الفئة"),
+                leadingIcon = Icons.Filled.Category,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next
+                ),
+                modifier = Modifier.fillMaxWidth()
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppTextField(
-                    value = barcode,
-                    onValueChange = { barcode = it },
-                    label = tr("الباركود"),
-                    leadingIcon = Icons.Filled.QrCode2,
-                    trailingIcon = {
-                        IconButton(onClick = { showScanner = true }) {
-                            Icon(
-                                Icons.Filled.QrCodeScanner,
-                                contentDescription = tr("مسح الباركود بالكاميرا"),
-                                tint = MzColors.Accent
-                            )
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                AppTextField(
-                    value = category,
-                    onValueChange = { category = it },
-                    label = tr("الفئة"),
-                    leadingIcon = Icons.Filled.Category,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AppTextField(
                     value = cost,
-                    onValueChange = { cost = it },
+                    onValueChange = { cost = cashierMoneyInput(it) },
                     label = trf("التكلفة (%s)", currency.symbol),
                     leadingIcon = Icons.Filled.Payments,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
+                        keyboardType = KeyboardType.Decimal,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Next
                     ),
+                    isError = error == tr("سعر التكلفة غير صحيح"),
                     modifier = Modifier.weight(1f)
                 )
                 AppTextField(
                     value = price,
-                    onValueChange = { price = it },
+                    onValueChange = { price = cashierMoneyInput(it) },
                     label = trf("سعر البيع (%s)", currency.symbol),
                     leadingIcon = Icons.Filled.Sell,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
+                        keyboardType = KeyboardType.Decimal,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Next
                     ),
+                    isError = error == tr("اكتب سعر البيع") ||
+                        error == tr("سعر البيع غير صحيح"),
                     modifier = Modifier.weight(1f)
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppTextField(
                     value = stock,
-                    onValueChange = { stock = it },
+                    onValueChange = { stock = cashierWholeNumberInput(it) },
                     label = tr("المخزون الحالي"),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number
+                        keyboardType = KeyboardType.Number,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Next
                     ),
+                    isError = error ==
+                        tr("المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر"),
                     modifier = Modifier.weight(1f)
                 )
                 AppTextField(
                     value = threshold,
-                    onValueChange = { threshold = it },
+                    onValueChange = {
+                        threshold = cashierWholeNumberInput(it)
+                    },
                     label = tr("حد تنبيه النفاد"),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number
+                        keyboardType = KeyboardType.Number,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Done
                     ),
+                    isError = error ==
+                        tr("حد التنبيه يجب أن يكون رقماً صحيحاً لا يقل عن صفر"),
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1076,7 +1278,7 @@ private fun ProductEditorSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconBadge(
                         icon = Icons.Filled.Scale,
-                        color = MzColors.Accent,
+                        color = cashierAccentTextColor(),
                         size = 40.dp,
                         iconSize = 21.dp
                     )
@@ -1102,15 +1304,19 @@ private fun ProductEditorSheet(
                     AppTextField(
                         value = scaleCode,
                         onValueChange = { value ->
-                            scaleCode = value.filter { it.isDigit() }
+                            scaleCode = cashierWholeNumberInput(value)
                         },
                         label = tr("كود الميزان"),
                         placeholder = tr("مثال: 00123"),
                         leadingIcon = Icons.Filled.QrCode2,
                         supportingText = tr("الرقم المعرّف للصنف داخل باركود الميزان، كما هو مضبوط في الميزان."),
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number
+                            keyboardType = KeyboardType.Number,
+                            autoCorrect = false,
+                            imeAction = ImeAction.Done
                         ),
+                        isError = error ==
+                            tr("اكتب كود الميزان للمنتج الموزون"),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1170,7 +1376,9 @@ private fun ProductEditorSheet(
                             name.isBlank() -> error = tr("اكتب اسم المنتج")
                             cost.isNotBlank() && costMinor == null ->
                                 error = tr("سعر التكلفة غير صحيح")
-                            price.isNotBlank() && priceMinor == null ->
+                            price.isBlank() || priceMinor == 0L ->
+                                error = tr("اكتب سعر البيع")
+                            priceMinor == null ->
                                 error = tr("سعر البيع غير صحيح")
                             stock.isNotBlank() &&
                                 (stockValue == null || stockValue < 0) ->
@@ -1269,26 +1477,37 @@ private fun ExpandableSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(vertical = 2.dp),
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconBadge(
                     icon = icon,
-                    color = MzColors.Accent,
+                    color = cashierAccentTextColor(),
                     size = 40.dp,
                     iconSize = 21.dp
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(title, fontWeight = FontWeight.Bold)
+                    Text(
+                        title,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                StatusPill(text = count.toString(), color = MzColors.Accent)
+                StatusPill(
+                    text = cashierGrouped(count),
+                    color = cashierAccentTextColor()
+                )
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = if (expanded) {
@@ -1349,47 +1568,55 @@ private fun VariantsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(variant.name, fontWeight = FontWeight.SemiBold)
                     Text(
-                        trf("المخزون %s", variant.stock) +
+                        variant.name,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        trf("المخزون %s", cashierGrouped(variant.stock)) +
                             if (variant.barcode.isNotBlank()) {
                                 "  •  " + variant.barcode
                             } else {
                                 ""
                             },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    MoneyText(
+                        variant.priceMinor,
+                        currency,
+                        maxLines = 2,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
-                MoneyText(
-                    variant.priceMinor,
-                    currency,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.primary
-                )
                 IconButton(
                     onClick = {
                         editing = variant
                         showEditor = true
                     },
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Edit,
                         contentDescription = trf("تعديل %s", variant.name),
-                        tint = MzColors.Accent
+                        tint = cashierAccentTextColor()
                     )
                 }
                 IconButton(
                     onClick = { toDelete = variant },
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = trf("حذف %s", variant.name),
-                        tint = MzColors.Danger
+                        tint = cashierDangerColor()
                     )
                 }
             }
@@ -1437,6 +1664,7 @@ private fun VariantsSection(
             },
             confirmButton = {
                 TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         if (viewModel.isManager()) {
                             scope.launch {
@@ -1447,11 +1675,14 @@ private fun VariantsSection(
                         toDelete = null
                     }
                 ) {
-                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = cashierDangerColor())
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) {
+                TextButton(
+                    onClick = { toDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("إلغاء"))
                 }
             }
@@ -1507,52 +1738,83 @@ private fun VariantEditorDialog(
                     onValueChange = { name = it },
                     label = tr("اسم المتغير"),
                     placeholder = tr("مثال: كبير / صغير / نكهة مانجو"),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next
+                    ),
+                    isError = error == tr("اكتب اسم المتغير"),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AppTextField(
                         value = price,
-                        onValueChange = { price = it },
+                        onValueChange = { price = cashierMoneyInput(it) },
                         label = trf("سعر البيع (%s)", currency.symbol),
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal
+                            keyboardType = KeyboardType.Decimal,
+                            autoCorrect = false,
+                            imeAction = ImeAction.Next
                         ),
+                        isError = error == tr("اكتب سعر البيع") ||
+                            error == tr("سعر البيع غير صحيح"),
                         modifier = Modifier.weight(1f)
                     )
                     AppTextField(
                         value = cost,
-                        onValueChange = { cost = it },
+                        onValueChange = { cost = cashierMoneyInput(it) },
                         label = trf("التكلفة (%s)", currency.symbol),
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal
+                            keyboardType = KeyboardType.Decimal,
+                            autoCorrect = false,
+                            imeAction = ImeAction.Next
                         ),
+                        isError = error == tr("سعر التكلفة غير صحيح"),
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AppTextField(
-                        value = stock,
-                        onValueChange = { stock = it },
-                        label = tr("المخزون الحالي"),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    AppTextField(
-                        value = barcode,
-                        onValueChange = { barcode = it },
-                        label = tr("الباركود"),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                AppTextField(
+                    value = stock,
+                    onValueChange = { stock = cashierWholeNumberInput(it) },
+                    label = tr("المخزون الحالي"),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Next
+                    ),
+                    isError = error ==
+                        tr("المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر"),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AppTextField(
+                    value = barcode,
+                    onValueChange = { barcode = it.trim() },
+                    label = tr("الباركود"),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            it,
+                            modifier = Modifier.padding(12.dp),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(
+                modifier = Modifier.heightIn(min = 48.dp),
                 onClick = {
                     val priceMinor = MoneyMath.parse(price, currency.digits)
                     val costMinor = MoneyMath.parse(cost, currency.digits)
@@ -1560,7 +1822,9 @@ private fun VariantEditorDialog(
                     when {
                         name.isBlank() ->
                             error = tr("اكتب اسم المتغير")
-                        price.isNotBlank() && priceMinor == null ->
+                        price.isBlank() || priceMinor == 0L ->
+                            error = tr("اكتب سعر البيع")
+                        priceMinor == null ->
                             error = tr("سعر البيع غير صحيح")
                         cost.isNotBlank() && costMinor == null ->
                             error = tr("سعر التكلفة غير صحيح")
@@ -1585,7 +1849,10 @@ private fun VariantEditorDialog(
             ) { Text(tr("حفظ")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr("إلغاء")) }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text(tr("إلغاء")) }
         }
     )
 }
@@ -1627,46 +1894,52 @@ private fun AddonsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(addon.name, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        addon.name,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         if (addon.active) tr("مفعّلة") else tr("موقوفة"),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (addon.active) {
-                            MzColors.Success
+                            cashierSuccessColor()
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
+                    MoneyText(
+                        addon.priceMinor,
+                        currency,
+                        maxLines = 2,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
-                MoneyText(
-                    addon.priceMinor,
-                    currency,
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.primary
-                )
                 IconButton(
                     onClick = {
                         editing = addon
                         showEditor = true
                     },
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Edit,
                         contentDescription = trf("تعديل %s", addon.name),
-                        tint = MzColors.Accent
+                        tint = cashierAccentTextColor()
                     )
                 }
                 IconButton(
                     onClick = { toDelete = addon },
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = trf("حذف %s", addon.name),
-                        tint = MzColors.Danger
+                        tint = cashierDangerColor()
                     )
                 }
             }
@@ -1709,6 +1982,7 @@ private fun AddonsSection(
             },
             confirmButton = {
                 TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
                         if (viewModel.isManager()) {
                             scope.launch {
@@ -1719,11 +1993,14 @@ private fun AddonsSection(
                         toDelete = null
                     }
                 ) {
-                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = cashierDangerColor())
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) {
+                TextButton(
+                    onClick = { toDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("إلغاء"))
                 }
             }
@@ -1764,15 +2041,23 @@ private fun AddonEditorDialog(
                     onValueChange = { name = it },
                     label = tr("اسم الإضافة"),
                     placeholder = tr("مثال: جبن إضافي"),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next
+                    ),
+                    isError = error == tr("اكتب اسم الإضافة"),
                     modifier = Modifier.fillMaxWidth()
                 )
                 AppTextField(
                     value = price,
-                    onValueChange = { price = it },
+                    onValueChange = { price = cashierMoneyInput(it) },
                     label = trf("سعر الإضافة (%s)", currency.symbol),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
+                        keyboardType = KeyboardType.Decimal,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Done
                     ),
+                    isError = error == tr("سعر الإضافة غير صحيح"),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1790,12 +2075,24 @@ private fun AddonEditorDialog(
                     )
                 }
                 error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            it,
+                            modifier = Modifier.padding(12.dp),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(
+                modifier = Modifier.heightIn(min = 48.dp),
                 onClick = {
                     val priceMinor = MoneyMath.parse(price, currency.digits)
                     when {
@@ -1816,7 +2113,10 @@ private fun AddonEditorDialog(
             ) { Text(tr("حفظ")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr("إلغاء")) }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text(tr("إلغاء")) }
         }
     )
 }

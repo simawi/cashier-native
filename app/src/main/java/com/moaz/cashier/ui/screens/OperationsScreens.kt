@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,9 +75,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -141,16 +146,33 @@ private fun paymentIcon(method: String): ImageVector = when (method) {
     else -> Icons.Filled.Payments
 }
 
+@Composable
+private fun successColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF4ADE80)
+    } else {
+        MzColors.Success
+    }
+
+@Composable
+private fun warningColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFFFBBF24)
+    } else {
+        MzColors.Warning
+    }
+
+@Composable
 private fun paymentColor(method: String): Color = when (method) {
-    "transfer" -> Color(0xFF2563EB)
-    "credit" -> MzColors.Warning
-    "split" -> Color(0xFF7C3AED)
-    else -> MzColors.Success
+    "transfer" -> Color(0xFF3B82F6)
+    "credit" -> warningColor()
+    "split" -> Color(0xFF8B5CF6)
+    else -> successColor()
 }
 
 private fun formatDateTime(millis: Long): String {
     val pattern = if (AppLanguage.isArabic) "d MMM yyyy، h:mm a" else "d MMM yyyy, h:mm a"
-    val locale = if (AppLanguage.isArabic) Locale("ar") else Locale.ENGLISH
+    val locale = if (AppLanguage.isArabic) Locale.forLanguageTag("ar-u-nu-latn") else Locale.ENGLISH
     return SimpleDateFormat(pattern, locale).format(Date(millis))
 }
 
@@ -230,8 +252,9 @@ private fun InfoRow(label: String, value: String) {
             text = value,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }
@@ -260,7 +283,14 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
 
     val customerNames = remember(customers) { customers.associate { it.id to it.name } }
     val filtered = remember(sales, query, customerNames) {
-        val q = query.trim()
+        // Accept Arabic-Indic digits for invoice numbers (١٢٣ -> 123).
+        val q = query.trim().map { ch ->
+            when (ch) {
+                in '٠'..'٩' -> '0' + (ch - '٠')
+                in '۰'..'۹' -> '0' + (ch - '۰')
+                else -> ch
+            }
+        }.joinToString("")
         if (q.isEmpty()) {
             sales
         } else {
@@ -306,6 +336,14 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             onValueChange = { query = it },
             placeholder = tr("ابحث برقم الفاتورة أو العميل أو الكاشير")
         )
+        if (query.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                trf("عرض %s من %s فاتورة", filtered.size, sales.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Spacer(Modifier.height(12.dp))
 
         if (filtered.isEmpty()) {
@@ -386,7 +424,7 @@ private fun SaleCard(
                 } else {
                     paymentIcon(sale.paymentMethod)
                 },
-                color = if (sale.voided) MzColors.Danger else paymentColor(sale.paymentMethod)
+                color = if (sale.voided) MaterialTheme.colorScheme.error else paymentColor(sale.paymentMethod)
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -394,11 +432,14 @@ private fun SaleCard(
                     Text(
                         text = trf("فاتورة رقم %s", sale.id),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (sale.voided) {
                         Spacer(Modifier.width(8.dp))
-                        StatusPill(text = tr("ملغاة"), color = MzColors.Danger)
+                        StatusPill(text = tr("ملغاة"), color = MaterialTheme.colorScheme.error)
                     }
                 }
                 Text(
@@ -475,6 +516,7 @@ private fun SaleDetailSheet(
                 .fillMaxWidth()
                 .heightIn(max = 760.dp)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
@@ -494,7 +536,7 @@ private fun SaleDetailSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(
                     icon = Icons.Filled.ReceiptLong,
-                    color = MzColors.Accent,
+                    color = MaterialTheme.colorScheme.secondary,
                     size = 48.dp,
                     iconSize = 26.dp
                 )
@@ -512,7 +554,7 @@ private fun SaleDetailSheet(
                     )
                 }
                 if (sale.voided) {
-                    StatusPill(text = tr("ملغاة"), color = MzColors.Danger)
+                    StatusPill(text = tr("ملغاة"), color = MaterialTheme.colorScheme.error)
                 } else {
                     StatusPill(
                         text = paymentLabel(sale.paymentMethod),
@@ -602,7 +644,7 @@ private fun SaleDetailSheet(
                     label = tr("الخصم"),
                     minor = -sale.discountMinor,
                     currency = currency,
-                    color = MzColors.Success
+                    color = successColor()
                 )
             }
             MoneyRow(tr("الإجمالي"), sale.totalMinor, currency, bold = true)
@@ -623,7 +665,7 @@ private fun SaleDetailSheet(
                     label = tr("المتبقي ديناً على العميل"),
                     minor = sale.creditMinor,
                     currency = currency,
-                    color = MzColors.Warning
+                    color = warningColor()
                 )
             }
 
@@ -657,7 +699,7 @@ private fun SaleDetailSheet(
                     SecondaryButton(
                         text = tr("إلغاء الفاتورة"),
                         icon = Icons.Filled.Block,
-                        contentColor = MzColors.Danger,
+                        contentColor = MaterialTheme.colorScheme.error,
                         onClick = { confirmVoid = true },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -687,7 +729,7 @@ private fun SaleDetailSheet(
                         onDismiss()
                     }
                 ) {
-                    Text(tr("نعم، إلغاء الفاتورة"), color = MzColors.Danger)
+                    Text(tr("نعم، إلغاء الفاتورة"), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -707,7 +749,7 @@ private fun ReturnRow(ret: SaleReturn, currency: CurrencyInfo) {
     ) {
         IconBadge(
             icon = Icons.Filled.AssignmentReturn,
-            color = MzColors.Warning,
+            color = warningColor(),
             size = 36.dp,
             iconSize = 19.dp
         )
@@ -738,12 +780,13 @@ private fun ReturnRow(ret: SaleReturn, currency: CurrencyInfo) {
             minor = -ret.totalMinor,
             currency = currency,
             style = MaterialTheme.typography.bodyLarge,
-            color = MzColors.Warning
+            color = warningColor()
         )
     }
 }
 
 /** Return / exchange form for one invoice, shown inside the detail sheet. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReturnForm(
     viewModel: CashierViewModel,
@@ -778,7 +821,7 @@ private fun ReturnForm(
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconBadge(
             icon = Icons.Filled.AssignmentReturn,
-            color = MzColors.Warning,
+            color = warningColor(),
             size = 48.dp,
             iconSize = 26.dp
         )
@@ -843,24 +886,33 @@ private fun ReturnForm(
                     increaseEnabled = qty < maxQty
                 )
             }
+            if (maxQty == 0) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    tr("لا كمية قابلة للإرجاع من هذا الصنف"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (qty > 0) {
                 Spacer(Modifier.height(10.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = backToStock,
                         onClick = { restock[item.id] = true },
                         label = { Text(tr("يرجع للمخزون")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = !backToStock,
                         onClick = { restock[item.id] = false },
                         label = { Text(tr("تالف")) }
                     )
-                    Spacer(Modifier.weight(1f))
                     MoneyText(
                         minor = item.priceMinor * qty,
                         currency = currency,
@@ -874,14 +926,19 @@ private fun ReturnForm(
     Spacer(Modifier.height(4.dp))
     SectionHeader(title = tr("طريقة رد المبلغ"))
     Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         FilterChip(
+            modifier = Modifier.heightIn(min = 48.dp),
             selected = refundMethod == "cash",
             onClick = { refundMethod = "cash" },
             label = { Text(tr("نقداً")) }
         )
         if (sale.customerId != null) {
             FilterChip(
+                modifier = Modifier.heightIn(min = 48.dp),
                 selected = refundMethod == "debt",
                 onClick = { refundMethod = "debt" },
                 label = { Text(tr("خصم من دين العميل")) }
@@ -894,6 +951,7 @@ private fun ReturnForm(
         onValueChange = { reason = it },
         label = tr("سبب الإرجاع (اختياري)"),
         placeholder = tr("مثال: مقاس غير مناسب"),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth()
     )
     Spacer(Modifier.height(14.dp))
@@ -904,8 +962,16 @@ private fun ReturnForm(
         minor = totalMinor,
         currency = currency,
         bold = true,
-        color = MzColors.Warning
+        color = warningColor()
     )
+    if (!anySelected) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            tr("اختر كمية مرجعة واحدة على الأقل"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
     Spacer(Modifier.height(14.dp))
     PrimaryButton(
         text = tr("تأكيد المرتجع"),
@@ -948,9 +1014,21 @@ private fun ReturnForm(
             icon = { Icon(Icons.Filled.AssignmentReturn, contentDescription = null) },
             title = { Text(tr("تم تسجيل المرتجع")) },
             text = {
-                Text(
-                    tr("يمكنك طباعة إيصال المرتجع، أو بدء عملية بيع جديدة لاستبدال البضاعة.")
-                )
+                Column {
+                    Text(
+                        tr("يمكنك طباعة إيصال المرتجع، أو بدء عملية بيع جديدة لاستبدال البضاعة.")
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = {
+                            doneReturnId = null
+                            onExchange()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(tr("بيع جديد (استبدال)"))
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -979,23 +1057,13 @@ private fun ReturnForm(
                 }
             },
             dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            doneReturnId = null
-                            onExchange()
-                        }
-                    ) {
-                        Text(tr("بيع جديد (استبدال)"))
+                TextButton(
+                    onClick = {
+                        doneReturnId = null
+                        onDone()
                     }
-                    TextButton(
-                        onClick = {
-                            doneReturnId = null
-                            onDone()
-                        }
-                    ) {
-                        Text(tr("إغلاق"))
-                    }
+                ) {
+                    Text(tr("إغلاق"))
                 }
             }
         )
@@ -1048,7 +1116,7 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
 
     AdaptiveMaxWidth(maxWidth = 1000.dp) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1113,7 +1181,7 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                             } else {
                                                 Icons.Filled.NorthEast
                                             },
-                                            color = if (isIn) MzColors.Success else MzColors.Danger,
+                                            color = if (isIn) successColor() else MaterialTheme.colorScheme.error,
                                             size = 38.dp,
                                             iconSize = 20.dp
                                         )
@@ -1144,7 +1212,7 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                             },
                                             currency = currency,
                                             style = MaterialTheme.typography.bodyLarge,
-                                            color = if (isIn) MzColors.Success else MzColors.Danger
+                                            color = if (isIn) successColor() else MaterialTheme.colorScheme.error
                                         )
                                     }
 
@@ -1289,7 +1357,7 @@ private fun OpenShiftCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(
                 icon = Icons.Filled.LockOpen,
-                color = MzColors.Success,
+                color = successColor(),
                 size = 48.dp,
                 iconSize = 26.dp
             )
@@ -1317,8 +1385,12 @@ private fun OpenShiftCard(
             onValueChange = { openingText = it },
             label = tr("الفكة الافتتاحية في الدرج"),
             placeholder = tr("0"),
+            supportingText = tr("اكتب صفراً لو الدرج فارغ"),
             leadingIcon = Icons.Filled.Payments,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done
+            ),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(14.dp))
@@ -1348,7 +1420,7 @@ private fun ShiftSummaryCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(
                 icon = Icons.Filled.Schedule,
-                color = MzColors.Accent,
+                color = MaterialTheme.colorScheme.secondary,
                 size = 48.dp,
                 iconSize = 26.dp
             )
@@ -1365,15 +1437,21 @@ private fun ShiftSummaryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            StatusPill(text = tr("مفتوحة"), color = MzColors.Success)
+            StatusPill(text = tr("مفتوحة"), color = successColor())
         }
         Spacer(Modifier.height(14.dp))
         if (summary == null) {
-            Box(
+            Column(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 CircularProgressIndicator()
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    tr("جارٍ تحميل ملخص الوردية…"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             InfoRow(label = tr("عدد الفواتير"), value = summary.salesCount.toString())
@@ -1385,7 +1463,7 @@ private fun ShiftSummaryCard(
                     label = tr("مرتجعات نقدية"),
                     minor = -summary.cashReturnsMinor,
                     currency = currency,
-                    color = MzColors.Warning
+                    color = warningColor()
                 )
             }
             if (summary.debtCollectedCashMinor > 0) {
@@ -1407,7 +1485,7 @@ private fun ShiftSummaryCard(
                     label = tr("مصروفات"),
                     minor = -summary.expensesMinor,
                     currency = currency,
-                    color = MzColors.Danger
+                    color = MaterialTheme.colorScheme.error
                 )
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -1420,7 +1498,7 @@ private fun ShiftSummaryCard(
                     label = tr("إخراج كاش"),
                     minor = -summary.cashOutMinor,
                     currency = currency,
-                    color = MzColors.Danger
+                    color = MaterialTheme.colorScheme.error
                 )
             }
             MoneyRow(
@@ -1428,12 +1506,13 @@ private fun ShiftSummaryCard(
                 minor = summary.expectedCashMinor,
                 currency = currency,
                 bold = true,
-                color = MzColors.Accent
+                color = MaterialTheme.colorScheme.secondary
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CashMovementForm(
     currency: CurrencyInfo,
@@ -1450,13 +1529,18 @@ private fun CashMovementForm(
             subtitle = tr("إدخال أو إخراج مبلغ من الدرج خارج المبيعات")
         )
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             FilterChip(
+                modifier = Modifier.heightIn(min = 48.dp),
                 selected = type == "in",
                 onClick = { type = "in" },
                 label = { Text(tr("إدخال")) }
             )
             FilterChip(
+                modifier = Modifier.heightIn(min = 48.dp),
                 selected = type == "out",
                 onClick = { type = "out" },
                 label = { Text(tr("إخراج")) }
@@ -1468,8 +1552,20 @@ private fun CashMovementForm(
             onValueChange = { amountText = it },
             label = tr("المبلغ"),
             placeholder = tr("0"),
+            isError = amountText.isNotBlank() &&
+                (amountMinor == null || amountMinor <= 0),
+            supportingText = if (amountText.isNotBlank() &&
+                (amountMinor == null || amountMinor <= 0)
+            ) {
+                tr("أدخل مبلغاً صحيحاً أكبر من صفر")
+            } else {
+                null
+            },
             leadingIcon = Icons.Filled.Payments,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next
+            ),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(10.dp))
@@ -1478,6 +1574,7 @@ private fun CashMovementForm(
             onValueChange = { reason = it },
             label = tr("السبب"),
             placeholder = tr("مثال: فكة إضافية من الخزنة"),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(14.dp))
@@ -1512,7 +1609,7 @@ private fun CloseShiftCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(
                 icon = Icons.Filled.Lock,
-                color = MzColors.Warning,
+                color = warningColor(),
                 size = 48.dp,
                 iconSize = 26.dp
             )
@@ -1536,8 +1633,12 @@ private fun CloseShiftCard(
             onValueChange = { countedText = it },
             label = tr("الكاش المعدود في الدرج"),
             placeholder = tr("0"),
+            supportingText = tr("اكتب صفراً لو الدرج فارغ"),
             leadingIcon = Icons.Filled.MoneyOff,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Next
+            ),
             modifier = Modifier.fillMaxWidth()
         )
         if (countedMinor != null && expectedMinor != null) {
@@ -1549,9 +1650,9 @@ private fun CloseShiftCard(
                 currency = currency,
                 bold = true,
                 color = when {
-                    difference == 0L -> MzColors.Success
-                    difference > 0 -> MzColors.Accent
-                    else -> MzColors.Danger
+                    difference == 0L -> successColor()
+                    difference > 0 -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.error
                 }
             )
         }
@@ -1560,6 +1661,7 @@ private fun CloseShiftCard(
             value = note,
             onValueChange = { note = it },
             label = tr("ملاحظة الإغلاق (اختياري)"),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(14.dp))
@@ -1623,7 +1725,7 @@ private fun RecentShiftCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(
                 icon = if (shift.isOpen) Icons.Filled.LockOpen else Icons.Filled.History,
-                color = if (shift.isOpen) MzColors.Success else MzColors.Accent,
+                color = if (shift.isOpen) successColor() else MaterialTheme.colorScheme.secondary,
                 size = 42.dp,
                 iconSize = 22.dp
             )
@@ -1635,13 +1737,14 @@ private fun RecentShiftCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(8.dp))
                     StatusPill(
                         text = if (shift.isOpen) tr("مفتوحة") else tr("مغلقة"),
                         color = if (shift.isOpen) {
-                            MzColors.Success
+                            successColor()
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
@@ -1666,7 +1769,7 @@ private fun RecentShiftCard(
                     Text(
                         text = tr("اضغط لعرض تقرير Z وطباعته"),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MzColors.Accent
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
             }
@@ -1691,9 +1794,9 @@ private fun RecentShiftCard(
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = when {
-                            difference == 0L -> MzColors.Success
-                            difference > 0 -> MzColors.Accent
-                            else -> MzColors.Danger
+                            difference == 0L -> successColor()
+                            difference > 0 -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.error
                         }
                     )
                 }
@@ -1761,6 +1864,29 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         purchases.sortedByDescending { it.createdAt }
     }
 
+    var supplierQuery by remember { mutableStateOf("") }
+    val filteredSuppliers = remember(suppliers, supplierQuery) {
+        val q = supplierQuery.trim()
+        if (q.isEmpty()) {
+            suppliers
+        } else {
+            suppliers.filter { supplier ->
+                supplier.name.contains(q, ignoreCase = true) ||
+                    supplier.phone.contains(q)
+            }
+        }
+    }
+    val filteredPurchases = remember(sortedPurchases, supplierQuery, supplierNames) {
+        val q = supplierQuery.trim()
+        if (q.isEmpty()) {
+            sortedPurchases
+        } else {
+            sortedPurchases.filter { purchase ->
+                (supplierNames[purchase.supplierId] ?: "")
+                    .contains(q, ignoreCase = true)
+            }
+        }
+    }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
     var showSupplierEditor by remember { mutableStateOf(false) }
     var supplierToDelete by remember { mutableStateOf<Supplier?>(null) }
@@ -1788,6 +1914,27 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                     onBack = onBack
                 )
             }
+            if (suppliers.isNotEmpty()) {
+                item {
+                    SearchField(
+                        value = supplierQuery,
+                        onValueChange = { supplierQuery = it },
+                        placeholder = tr("ابحث باسم المورد أو الهاتف…")
+                    )
+                    if (supplierQuery.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            trf(
+                                "عرض %s من %s مورد",
+                                filteredSuppliers.size,
+                                suppliers.size
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             item {
                 AppCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -1800,7 +1947,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconBadge(
                             icon = Icons.Filled.LocalShipping,
-                            color = MzColors.Primary,
+                            color = MaterialTheme.colorScheme.primary,
                             size = 44.dp
                         )
                         Spacer(Modifier.width(12.dp))
@@ -1842,19 +1989,32 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         modifier = Modifier.weight(1f)
                     )
                 }
-                if (suppliers.isNotEmpty() && products.isEmpty()) {
+                if (suppliers.isEmpty() || products.isEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        tr("أضف منتجات أولاً عشان تقدر تستلم مشتريات عليها."),
+                        if (suppliers.isEmpty()) {
+                            tr("أضف مورداً ومنتجات أولاً لتفعيل استلام المشتريات.")
+                        } else {
+                            tr("أضف منتجات أولاً عشان تقدر تستلم مشتريات عليها.")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            if (suppliers.isEmpty()) {
+            if (filteredSuppliers.isEmpty()) {
                 item {
                     AppCard(modifier = Modifier.fillMaxWidth()) {
+                        if (suppliers.isNotEmpty()) {
+                            EmptyState(
+                                icon = Icons.Filled.Storefront,
+                                title = tr("لا يوجد موردون مطابقون لبحثك"),
+                                message = tr(
+                                    "جرّب اسماً أو رقم هاتف مختلفاً، أو امسح البحث."
+                                )
+                            )
+                        } else {
                         EmptyState(
                             icon = Icons.Filled.Storefront,
                             title = tr("لا يوجد موردون بعد"),
@@ -1867,11 +2027,12 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                 showSupplierEditor = true
                             }
                         )
+                        }
                     }
                 }
             } else {
                 items(
-                    suppliers.chunked(listColumns),
+                    filteredSuppliers.chunked(listColumns),
                     key = { row -> row.first().id }
                 ) { row ->
                     Row(
@@ -1906,24 +2067,32 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 SectionHeader(
                     title = tr("سجل المشتريات"),
-                    subtitle = trf("%s عملية استلام", sortedPurchases.size)
+                    subtitle = trf("%s عملية استلام", filteredPurchases.size)
                 )
             }
-            if (sortedPurchases.isEmpty()) {
+            if (filteredPurchases.isEmpty()) {
                 item {
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.ReceiptLong,
-                            title = tr("لا توجد مشتريات بعد"),
-                            message = tr(
-                                "ستظهر هنا عمليات استلام البضاعة من الموردين."
-                            )
+                            title = if (sortedPurchases.isEmpty()) {
+                                tr("لا توجد مشتريات بعد")
+                            } else {
+                                tr("لا نتائج مطابقة")
+                            },
+                            message = if (sortedPurchases.isEmpty()) {
+                                tr(
+                                    "ستظهر هنا عمليات استلام البضاعة من الموردين."
+                                )
+                            } else {
+                                tr("جرّب كلمة بحث مختلفة.")
+                            }
                         )
                     }
                 }
             } else {
                 items(
-                    sortedPurchases.chunked(listColumns),
+                    filteredPurchases.chunked(listColumns),
                     key = { row -> row.first().id }
                 ) { row ->
                     Row(
@@ -1997,7 +2166,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         supplierToDelete = null
                     }
                 ) {
-                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -2104,21 +2273,21 @@ private fun SupplierCard(
                         )
                     }
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Filled.Edit,
                         contentDescription = trf("تعديل %s", supplier.name),
-                        tint = MzColors.Accent
+                        tint = MaterialTheme.colorScheme.secondary
                     )
                 }
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = trf("حذف %s", supplier.name),
-                        tint = MzColors.Danger
+                        tint = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -2139,9 +2308,9 @@ private fun SupplierCard(
                             style = MaterialTheme.typography.titleMedium
                                 .copy(fontFeatureSettings = "tnum"),
                             color = if (balanceMinor > 0) {
-                                MzColors.Warning
+                                warningColor()
                             } else {
-                                MzColors.Success
+                                successColor()
                             }
                         )
                     }
@@ -2156,8 +2325,8 @@ private fun SupplierCard(
                     color = when {
                         balanceMinor == null ->
                             MaterialTheme.colorScheme.onSurfaceVariant
-                        balanceMinor > 0 -> MzColors.Warning
-                        else -> MzColors.Success
+                        balanceMinor > 0 -> warningColor()
+                        else -> successColor()
                     }
                 )
             }
@@ -2187,7 +2356,7 @@ private fun PurchaseCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(
                     icon = Icons.Filled.LocalShipping,
-                    color = MzColors.Accent,
+                    color = MaterialTheme.colorScheme.secondary,
                     size = 42.dp,
                     iconSize = 22.dp
                 )
@@ -2220,9 +2389,9 @@ private fun PurchaseCard(
                         tr("مسدّدة")
                     },
                     color = if (remainingMinor > 0) {
-                        MzColors.Warning
+                        warningColor()
                     } else {
-                        MzColors.Success
+                        successColor()
                     }
                 )
             }
@@ -2236,9 +2405,9 @@ private fun PurchaseCard(
                     currency = currency,
                     bold = true,
                     color = if (remainingMinor > 0) {
-                        MzColors.Warning
+                        warningColor()
                     } else {
-                        MzColors.Success
+                        successColor()
                     }
                 )
             }
@@ -2274,12 +2443,18 @@ private fun SupplierEditorDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 AppTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = tr("اسم المورد"),
                     leadingIcon = Icons.Filled.Storefront,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth()
                 )
                 AppTextField(
@@ -2288,7 +2463,8 @@ private fun SupplierEditorDialog(
                     label = tr("رقم الهاتف"),
                     leadingIcon = Icons.Filled.Phone,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Phone
+                        keyboardType = KeyboardType.Phone,
+                        imeAction = ImeAction.Next
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -2296,6 +2472,7 @@ private fun SupplierEditorDialog(
                     value = note,
                     onValueChange = { note = it },
                     label = tr("ملاحظة (اختياري)"),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth()
                 )
                 error?.let {
@@ -2327,6 +2504,7 @@ private fun SupplierEditorDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SupplierPaymentDialog(
     supplier: Supplier,
@@ -2345,7 +2523,12 @@ private fun SupplierPaymentDialog(
         onDismissRequest = onDismiss,
         title = { Text(trf("دفعة للمورد — %s", supplier.name)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 MoneyRow(tr("المستحق له الآن"), balanceMinor, currency)
                 AppTextField(
                     value = amountText,
@@ -2353,23 +2536,30 @@ private fun SupplierPaymentDialog(
                     label = trf("مبلغ الدفعة (%s)", currency.symbol),
                     leadingIcon = Icons.Filled.Payments,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = method != "transfer",
                         onClick = { method = "cash" },
                         label = { Text(tr("نقداً")) }
                     )
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = method == "transfer",
                         onClick = { method = "transfer" },
                         label = { Text(tr("تحويل")) }
                     )
                     if (balanceMinor > 0) {
                         FilterChip(
+                            modifier = Modifier.heightIn(min = 48.dp),
                             selected = amountMinor == balanceMinor,
                             onClick = {
                                 amountText = MoneyMath.formatPlain(
@@ -2384,6 +2574,7 @@ private fun SupplierPaymentDialog(
                     value = note,
                     onValueChange = { note = it },
                     label = tr("ملاحظة (اختياري)"),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth()
                 )
                 error?.let {
@@ -2440,14 +2631,15 @@ private fun ReceivePurchaseSheet(
     var error by remember { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val filteredProducts = remember(products, query) {
+    val matchedProducts = remember(products, query) {
         val q = query.trim()
         products.filter { product ->
             q.isEmpty() ||
                 product.name.contains(q, ignoreCase = true) ||
                 product.barcode.contains(q)
-        }.take(30)
+        }
     }
+    val filteredProducts = matchedProducts.take(30)
     val lineCosts = lines.map { line ->
         MoneyMath.parse(line.costText, currency.digits)
     }
@@ -2471,13 +2663,14 @@ private fun ReceivePurchaseSheet(
                 .fillMaxWidth()
                 .heightIn(max = 820.dp)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(
                     icon = Icons.Filled.LocalShipping,
-                    color = MzColors.Accent,
+                    color = MaterialTheme.colorScheme.secondary,
                     size = 48.dp,
                     iconSize = 25.dp
                 )
@@ -2501,9 +2694,16 @@ private fun ReceivePurchaseSheet(
             ) {
                 items(suppliers, key = { it.id }) { supplier ->
                     FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
                         selected = supplierId == supplier.id,
                         onClick = { supplierId = supplier.id },
-                        label = { Text(supplier.name) }
+                        label = {
+                            Text(
+                                supplier.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     )
                 }
             }
@@ -2541,6 +2741,7 @@ private fun ReceivePurchaseSheet(
                                 )
                             }
                         }
+                        .heightIn(min = 56.dp)
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2564,13 +2765,27 @@ private fun ReceivePurchaseSheet(
                         contentDescription = trf(
                             "إضافة %s", product.name
                         ),
-                        tint = MzColors.Accent
+                        tint = MaterialTheme.colorScheme.secondary
                     )
                 }
             }
+            if (matchedProducts.size > filteredProducts.size) {
+                Text(
+                    trf(
+                        "عرض أول %s منتج — ابحث بالاسم أو الباركود لعرض الباقي",
+                        filteredProducts.size
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (filteredProducts.isEmpty()) {
                 Text(
-                    tr("لا توجد منتجات مطابقة"),
+                    if (products.isEmpty()) {
+                        tr("لا توجد منتجات بعد")
+                    } else {
+                        tr("لا توجد منتجات مطابقة")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2601,14 +2816,14 @@ private fun ReceivePurchaseSheet(
                                             i != index
                                         }
                                     },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         Icons.Filled.Delete,
                                         contentDescription = trf(
                                             "حذف %s", line.productName
                                         ),
-                                        tint = MzColors.Danger
+                                        tint = MaterialTheme.colorScheme.error
                                     )
                                 }
                             }
@@ -2659,7 +2874,8 @@ private fun ReceivePurchaseSheet(
                                         currency.symbol
                                     ),
                                     keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Decimal
+                                        keyboardType = KeyboardType.Decimal,
+                                        imeAction = ImeAction.Next
                                     ),
                                     modifier = Modifier.weight(1f)
                                 )
@@ -2681,7 +2897,7 @@ private fun ReceivePurchaseSheet(
                 minor = totalMinor,
                 currency = currency,
                 bold = true,
-                color = MzColors.Accent
+                color = MaterialTheme.colorScheme.secondary
             )
             AppTextField(
                 value = paidText,
@@ -2690,10 +2906,20 @@ private fun ReceivePurchaseSheet(
                 supportingText = tr("اتركه فارغاً أو صفراً لو الشراء كله بالآجل"),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Next
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+            if (paidMinor != null && totalMinor > 0 &&
+                paidMinor > totalMinor
+            ) {
+                Text(
+                    tr("المدفوع أكبر من إجمالي المشتريات"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             if (paidMinor != null && totalMinor > 0) {
                 MoneyRow(
                     label = tr("المتبقي مستحقاً للمورد"),
@@ -2701,9 +2927,9 @@ private fun ReceivePurchaseSheet(
                     currency = currency,
                     bold = true,
                     color = if (totalMinor - paidMinor > 0) {
-                        MzColors.Warning
+                        warningColor()
                     } else {
-                        MzColors.Success
+                        successColor()
                     }
                 )
             }
@@ -2712,6 +2938,7 @@ private fun ReceivePurchaseSheet(
                 onValueChange = { note = it },
                 label = tr("ملاحظة (اختياري)"),
                 placeholder = tr("مثال: فاتورة المورد رقم 123"),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth()
             )
             error?.let {

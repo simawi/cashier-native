@@ -7,16 +7,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -63,8 +68,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Customer
@@ -73,20 +82,23 @@ import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.ui.rememberIsCompact
-import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
+import com.moaz.cashier.ui.components.LoadingSkeleton
 import com.moaz.cashier.ui.components.MoneyText
 import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.SearchField
 import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.theme.MzColors
+import java.util.Locale
+import kotlinx.coroutines.delay
 
 private enum class CustomerFilter { ALL, WITH_DEBT, NO_DEBT }
 
@@ -130,23 +142,49 @@ fun CustomersScreen(
     }
     val totalDebtMinor = debts.values.sumOf { it.coerceAtLeast(0L) }
     val customersWithDebt = debts.values.count { it > 0 }
-    val filtered = remember(customers, debts, query, filter) {
-        customers.filter { customer ->
-            val matchesQuery = query.isBlank() ||
-                customer.name.contains(query, ignoreCase = true) ||
-                customer.phone.contains(query) ||
-                customer.note.contains(query, ignoreCase = true)
+    // Search ignores Arabic letter variants (أ/ا, ة/ه, ي/ى), diacritics,
+    // extra spaces and Arabic-Indic digits, and matches phone numbers by
+    // digits so 09…, +249… and spaced numbers all find the same customer.
+    val normalizedQuery = remember(query) { cashierSearchNormalize(query) }
+    val queryDigits = remember(query) { cashierSearchDigits(query) }
+    val queryFiltered = remember(customers, normalizedQuery, queryDigits) {
+        if (normalizedQuery.isEmpty()) {
+            customers
+        } else {
+            customers.filter { customer ->
+                cashierSearchNormalize(customer.name)
+                    .contains(normalizedQuery) ||
+                    cashierSearchNormalize(customer.note)
+                        .contains(normalizedQuery) ||
+                    cashierPhoneMatches(customer.phone, queryDigits)
+            }
+        }
+    }
+    // Chip counts describe the current search, not the whole shop, so
+    // they always add up to what tapping the chip will show.
+    val queryWithDebt = queryFiltered.count { (debts[it.id] ?: 0L) > 0 }
+    val filtered = remember(queryFiltered, debts, filter) {
+        queryFiltered.filter { customer ->
             val debt = debts[customer.id] ?: 0L
-            val matchesFilter = when (filter) {
+            when (filter) {
                 CustomerFilter.ALL -> true
                 CustomerFilter.WITH_DEBT -> debt > 0
                 CustomerFilter.NO_DEBT -> debt <= 0
             }
-            matchesQuery && matchesFilter
         }.sortedWith(
             compareByDescending<Customer> { debts[it.id] ?: 0L }
                 .thenBy { it.name.lowercase() }
         )
+    }
+    val searchOrFilterActive =
+        query.isNotBlank() || filter != CustomerFilter.ALL
+    // The Room flow starts empty while loading; do not flash the
+    // "no customers yet" state (or the FAB) before the first emission
+    // has had a chance to arrive.
+    var initialLoadDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(600)
+        initialLoadDone = true
     }
 
     // Adaptive layout (v1.7.0): Compact keeps the single-column list;
@@ -162,6 +200,7 @@ fun CustomersScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
+            if (filtered.isNotEmpty()) {
             ExtendedFloatingActionButton(
                 onClick = { showAdd = true },
                 containerColor = MzColors.Accent,
@@ -170,7 +209,8 @@ fun CustomersScreen(
             ) {
                 Icon(Icons.Filled.PersonAdd, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(tr("عميل جديد"))
+                Text(tr("عميل جديد"), maxLines = 1)
+            }
             }
         }
     ) { padding ->
@@ -181,7 +221,7 @@ fun CustomersScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 16.dp,
-                bottom = 96.dp
+                bottom = 112.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -191,17 +231,20 @@ fun CustomersScreen(
                     subtitle = tr("متابعة أرصدة العملاء وتسجيل الدفعات"),
                     trailing = {
                         StatusPill(
-                            text = trf("%s عميل", customers.size),
-                            color = MzColors.Accent,
+                            text = trf("%s عميل", cashierGrouped(customers.size)),
+                            color = cashierAccentTextColor(),
                             icon = Icons.Filled.People
                         )
                     }
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     AppCard(
-                        modifier = Modifier.weight(1.25f),
+                        modifier = Modifier.weight(1.25f).fillMaxHeight(),
                         containerColor = if (totalDebtMinor > 0) {
                             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.62f)
                         } else {
@@ -213,9 +256,9 @@ fun CustomersScreen(
                             IconBadge(
                                 icon = Icons.Filled.Payments,
                                 color = if (totalDebtMinor > 0) {
-                                    MzColors.Danger
+                                    cashierDangerColor()
                                 } else {
-                                    MzColors.Success
+                                    cashierSuccessColor()
                                 },
                                 size = 40.dp
                             )
@@ -228,31 +271,38 @@ fun CustomersScreen(
                             MoneyText(
                                 totalDebtMinor,
                                 baseCurrency,
+                                maxLines = 2,
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontFeatureSettings = "tnum"
                                 ),
                                 color = if (totalDebtMinor > 0) {
-                                    MzColors.Danger
+                                    cashierDangerColor()
                                 } else {
-                                    MzColors.Success
+                                    cashierSuccessColor()
                                 }
                             )
                         }
                     }
                     AppCard(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         contentPadding = PaddingValues(15.dp),
-                        onClick = { filter = CustomerFilter.WITH_DEBT }
+                        onClick = {
+                            filter = if (filter == CustomerFilter.WITH_DEBT) {
+                                CustomerFilter.ALL
+                            } else {
+                                CustomerFilter.WITH_DEBT
+                            }
+                        }
                     ) {
                         Column {
                             IconBadge(
                                 icon = Icons.Filled.People,
-                                color = MzColors.Warning,
+                                color = cashierWarningColor(),
                                 size = 40.dp
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                customersWithDebt.toString(),
+                                cashierGrouped(customersWithDebt),
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontFeatureSettings = "tnum"
                                 )
@@ -276,29 +326,70 @@ fun CustomersScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         CustomerFilterChip(
-                            label = trf("الكل (%s)", customers.size),
+                            label = trf("الكل (%s)", cashierGrouped(queryFiltered.size)),
                             selected = filter == CustomerFilter.ALL,
                             onClick = { filter = CustomerFilter.ALL }
                         )
                     }
                     item {
                         CustomerFilterChip(
-                            label = trf("لديهم دين (%s)", customersWithDebt),
+                            label = trf("لديهم دين (%s)", cashierGrouped(queryWithDebt)),
                             selected = filter == CustomerFilter.WITH_DEBT,
                             onClick = { filter = CustomerFilter.WITH_DEBT }
                         )
                     }
                     item {
                         CustomerFilterChip(
-                            label = trf("بدون دين (%s)", customers.size - customersWithDebt),
+                            label = trf(
+                                "بدون دين (%s)",
+                                cashierGrouped(queryFiltered.size - queryWithDebt)
+                            ),
                             selected = filter == CustomerFilter.NO_DEBT,
                             onClick = { filter = CustomerFilter.NO_DEBT }
                         )
                     }
                 }
+                if (searchOrFilterActive) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        trf(
+                            "النتائج المعروضة: %s",
+                            cashierGrouped(filtered.size)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            if (customers.isEmpty()) {
+            if (filtered.isEmpty() && searchOrFilterActive) {
+                // Searching/filtering must never claim there are no
+                // customers at all; offer one tap back to the full list.
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.People,
+                            title = if (query.isNotBlank()) {
+                                tr("لا توجد نتائج للبحث")
+                            } else {
+                                tr("لا توجد نتائج مطابقة")
+                            },
+                            message = if (query.isNotBlank()) {
+                                tr("جرّب كلمة بحث مختلفة.")
+                            } else {
+                                tr("غيّر كلمة البحث أو فلتر الديون المختار.")
+                            },
+                            actionLabel = tr("عرض الكل"),
+                            onAction = {
+                                query = ""
+                                filter = CustomerFilter.ALL
+                            }
+                        )
+                    }
+                }
+            } else if (customers.isEmpty() && !initialLoadDone) {
+                item { LoadingSkeleton(height = 220.dp) }
+            } else if (customers.isEmpty()) {
                 item {
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
@@ -307,16 +398,6 @@ fun CustomersScreen(
                             message = tr("أضف أول عميل لمتابعة مشترياته وديونه ودفعاته."),
                             actionLabel = tr("إضافة عميل"),
                             onAction = { showAdd = true }
-                        )
-                    }
-                }
-            } else if (filtered.isEmpty()) {
-                item {
-                    AppCard(modifier = Modifier.fillMaxWidth()) {
-                        EmptyState(
-                            icon = Icons.Filled.People,
-                            title = tr("لا يوجد عملاء مطابقون"),
-                            message = tr("غيّر كلمة البحث أو فلتر الديون المختار.")
                         )
                     }
                 }
@@ -396,13 +477,13 @@ fun CustomersScreen(
                     modifier = Modifier
                         .size(58.dp)
                         .clip(CircleShape)
-                        .background(MzColors.Danger.copy(alpha = 0.12f)),
+                        .background(cashierDangerColor().copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = null,
-                        tint = MzColors.Danger
+                        tint = cashierDangerColor()
                     )
                 }
             },
@@ -418,13 +499,17 @@ fun CustomersScreen(
                     onClick = {
                         viewModel.deleteCustomer(customer)
                         toDelete = null
-                    }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = cashierDangerColor())
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) { Text(tr("إلغاء")) }
+                TextButton(
+                    onClick = { toDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text(tr("إلغاء")) }
             }
         )
     }
@@ -439,7 +524,15 @@ private fun CustomerFilterChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label) },
+        modifier = Modifier.heightIn(min = 48.dp),
+        label = {
+            Text(
+                label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp)
+            )
+        },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = MaterialTheme.colorScheme.surface,
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -466,19 +559,22 @@ private fun CustomerCard(
     onDelete: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    // A negative balance means the customer overpaid; show it as credit
+    // in their favour instead of a confusing negative "debt".
+    val inCredit = debtMinor < 0
     AppCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp)
     ) {
       Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            InitialAvatar(customer.name, size = 54.dp)
+        Row(verticalAlignment = Alignment.Top) {
+            InitialAvatar(customer.name, size = 50.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     customer.name,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (customer.phone.isNotBlank()) {
@@ -492,8 +588,12 @@ private fun CustomerCard(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             customer.phone,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                textDirection = TextDirection.Ltr
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -502,95 +602,107 @@ private fun CustomerCard(
                         customer.note,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                if (debtMinor > 0) {
-                    StatusPill(
-                        text = tr("عليه دين"),
-                        color = MzColors.Danger,
-                        icon = Icons.Filled.Payments
+            }
+            if (isManager) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = trf("حذف %s", customer.name),
+                        tint = cashierDangerColor()
                     )
-                } else {
-                    StatusPill(
-                        text = tr("لا يوجد دين"),
-                        color = MzColors.Success,
-                        icon = Icons.Filled.CheckCircle
-                    )
-                }
-                if (debtMinor > 0 && debtAgeDays != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.History,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MzColors.Warning
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            when (debtAgeDays) {
-                                0L -> tr("أقدم دين: اليوم")
-                                1L -> tr("أقدم دين: من يوم")
-                                else -> trf("أقدم دين: من %s يوم", debtAgeDays)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MzColors.Warning,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    tr("الرصيد المستحق"),
+                    if (inCredit) {
+                        tr("رصيد لصالح العميل")
+                    } else {
+                        tr("الرصيد المستحق")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 MoneyText(
-                    debtMinor,
+                    if (inCredit) -debtMinor else debtMinor,
                     currency,
+                    maxLines = 2,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFeatureSettings = "tnum"
                     ),
                     color = if (debtMinor > 0) {
-                        MzColors.Danger
+                        cashierDangerColor()
                     } else {
-                        MzColors.Success
+                        cashierSuccessColor()
                     }
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (debtMinor > 0) {
-                        TextButton(onClick = onPay) {
-                            Icon(
-                                Icons.Filled.Payments,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(tr("تسجيل دفعة"))
-                        }
-                    }
-                    if (isManager) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = trf("حذف %s", customer.name),
-                                tint = MzColors.Danger
-                            )
-                        }
-                    }
-                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            if (debtMinor > 0) {
+                StatusPill(
+                    text = tr("عليه دين"),
+                    color = cashierDangerColor(),
+                    icon = Icons.Filled.Payments
+                )
+            } else {
+                StatusPill(
+                    text = tr("لا يوجد دين"),
+                    color = cashierSuccessColor(),
+                    icon = Icons.Filled.CheckCircle
+                )
+            }
+        }
+        if (debtMinor > 0 && debtAgeDays != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.History,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = cashierWarningColor()
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    when (debtAgeDays) {
+                        0L -> tr("أقدم دين: اليوم")
+                        1L -> tr("أقدم دين: من يوم")
+                        else -> trf(
+                            "أقدم دين: من %s يوم",
+                            cashierGrouped(debtAgeDays)
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cashierWarningColor(),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        if (debtMinor > 0) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onPay,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Payments,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(tr("تسجيل دفعة"), maxLines = 1)
             }
         }
         if (debtMinor > 0 && customer.phone.isNotBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = {
                     val digits = normalizeWhatsAppPhone(customer.phone)
@@ -616,15 +728,19 @@ private fun CustomerCard(
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(48.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 Icon(
                     Icons.Filled.Chat,
                     contentDescription = null,
-                    tint = Color(0xFF128C7E)
+                    tint = cashierWhatsAppColor()
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(tr("واتساب تذكير"), color = Color(0xFF128C7E))
+                Text(
+                    tr("واتساب تذكير"),
+                    color = cashierWhatsAppColor(),
+                    maxLines = 1
+                )
             }
         }
       }
@@ -660,6 +776,8 @@ private fun AddCustomerSheet(
                 .fillMaxWidth()
                 .heightIn(max = 680.dp)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -673,14 +791,26 @@ private fun AddCustomerSheet(
                 onValueChange = { name = it },
                 label = tr("اسم العميل"),
                 leadingIcon = Icons.Filled.Person,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next
+                ),
                 isError = error != null && name.isBlank()
             )
             AppTextField(
                 value = phone,
-                onValueChange = { phone = it },
+                onValueChange = { value ->
+                    phone = cashierLatinDigits(value).filter { ch ->
+                        ch.isDigit() || ch == '+' || ch == ' ' || ch == '-'
+                    }
+                },
                 label = tr("رقم الهاتف"),
                 leadingIcon = Icons.Filled.Phone,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Phone,
+                    autoCorrect = false,
+                    imeAction = ImeAction.Next
+                )
             )
             AppTextField(
                 value = note,
@@ -744,6 +874,8 @@ private fun RecordPaymentSheet(
                 .fillMaxWidth()
                 .heightIn(max = 680.dp)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -772,42 +904,65 @@ private fun RecordPaymentSheet(
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = MzColors.Danger
+                            color = cashierDangerColor()
                         )
                     }
                 }
             }
             AppTextField(
                 value = amount,
-                onValueChange = { amount = it },
+                onValueChange = { amount = cashierMoneyInput(it) },
                 label = trf("مبلغ الدفعة (%s)", currency.symbol),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal
+                    keyboardType = KeyboardType.Decimal,
+                    autoCorrect = false,
+                    imeAction = ImeAction.Done
                 ),
                 isError = error != null
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
+                    modifier = Modifier.heightIn(min = 48.dp),
                     selected = amountMinor == debtMinor && amount.isNotBlank(),
                     onClick = {
                         amount = MoneyMath.formatPlain(debtMinor, currency.digits)
                     },
                     label = { Text(tr("سداد كامل الدين")) }
                 )
-                FilterChip(
-                    selected = amountMinor == debtMinor / 2 && amount.isNotBlank(),
-                    onClick = {
-                        amount = MoneyMath.formatPlain(debtMinor / 2, currency.digits)
-                    },
-                    label = { Text(tr("نصف الدين")) }
-                )
+                if (debtMinor >= 2) {
+                    FilterChip(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        selected = amountMinor == debtMinor / 2 &&
+                            amount.isNotBlank(),
+                        onClick = {
+                            amount = MoneyMath.formatPlain(
+                                debtMinor / 2,
+                                currency.digits
+                            )
+                        },
+                        label = { Text(tr("نصف الدين")) }
+                    )
+                }
             }
-            if (amount.isNotBlank() && amountMinor > 0) {
+            if (amount.isNotBlank() && amountMinor > debtMinor) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cashierWarningColor().copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        tr("المبلغ أكبر من الدين الحالي، والزيادة ستبقى رصيداً لصالح العميل."),
+                        modifier = Modifier.padding(14.dp),
+                        color = cashierWarningColor(),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else if (amount.isNotBlank() && amountMinor > 0) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = if (remainingMinor == 0L) {
-                        MzColors.Success.copy(alpha = 0.12f)
+                        cashierSuccessColor().copy(alpha = 0.12f)
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant
                     },
@@ -829,8 +984,9 @@ private fun RecordPaymentSheet(
                         MoneyText(
                             remainingMinor,
                             currency,
+                            maxLines = 2,
                             color = if (remainingMinor == 0L) {
-                                MzColors.Success
+                                cashierSuccessColor()
                             } else {
                                 Color.Unspecified
                             }
@@ -870,14 +1026,21 @@ private fun SheetTitle(
     subtitle: String
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(icon = icon, color = MzColors.Accent, size = 48.dp, iconSize = 25.dp)
+        IconBadge(icon = icon, color = cashierAccentTextColor(), size = 48.dp, iconSize = 25.dp)
         Spacer(modifier = Modifier.width(12.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -898,3 +1061,155 @@ private fun ErrorBanner(message: String) {
         )
     }
 }
+
+// ---------------------------------------------------------------------------
+// Shared search / formatting / semantic-color helpers for the list screens
+// (Customers, Products, Expenses live in this package).
+// ---------------------------------------------------------------------------
+
+/**
+ * Normalizes text for search: trims and collapses spaces, lowercases,
+ * folds Arabic letter variants (أ إ آ -> ا, ة -> ه, ى -> ي, ؤ -> و,
+ * ئ -> ي), strips diacritics/tatweel and converts Arabic-Indic digits
+ * to Latin digits, so typing the name the way it sounds still matches.
+ */
+internal fun cashierSearchNormalize(text: String): String {
+    val builder = StringBuilder()
+    var lastWasSpace = true
+    for (raw in text) {
+        val ch = when (raw) {
+            in '\u0660'..'\u0669' -> '0' + (raw - '\u0660')
+            in '\u06F0'..'\u06F9' -> '0' + (raw - '\u06F0')
+            'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+            'ة' -> 'ه'
+            'ى', 'ئ' -> 'ي'
+            'ؤ' -> 'و'
+            else -> raw
+        }
+        when {
+            ch in '\u064B'..'\u0652' || ch == '\u0670' || ch == 'ـ' -> Unit
+            ch.isWhitespace() -> {
+                if (!lastWasSpace) builder.append(' ')
+                lastWasSpace = true
+            }
+            else -> {
+                builder.append(ch.lowercaseChar())
+                lastWasSpace = false
+            }
+        }
+    }
+    return builder.toString().trim()
+}
+
+/** Digits of [text] as Latin digits only (for phone/barcode search). */
+internal fun cashierSearchDigits(text: String): String =
+    cashierLatinDigits(text).filter { it.isDigit() }
+
+/** Converts Arabic-Indic digits to Latin digits, leaving the rest. */
+internal fun cashierLatinDigits(text: String): String =
+    text.map { ch ->
+        when (ch) {
+            in '\u0660'..'\u0669' -> '0' + (ch - '\u0660')
+            in '\u06F0'..'\u06F9' -> '0' + (ch - '\u06F0')
+            else -> ch
+        }
+    }.joinToString("")
+
+/**
+ * Phone search by digits: local (09…), international (+249…) and spaced
+ * forms of the same number all match each other.
+ */
+internal fun cashierPhoneMatches(phone: String, queryDigits: String): Boolean {
+    if (queryDigits.isEmpty()) return false
+    fun core(digits: String): String = when {
+        digits.startsWith("249") && digits.length > 3 -> digits.drop(3)
+        digits.startsWith("0") -> digits.drop(1)
+        else -> digits
+    }
+    val phoneDigits = cashierSearchDigits(phone)
+    if (phoneDigits.isEmpty()) return false
+    val queryCore = core(queryDigits)
+    return phoneDigits.contains(queryDigits) ||
+        (queryCore.length >= 3 && core(phoneDigits).contains(queryCore))
+}
+
+/** Barcode search ignoring spaces/dashes and digit script. */
+internal fun cashierBarcodeMatches(barcode: String, query: String): Boolean {
+    fun compact(value: String): String =
+        cashierSearchNormalize(value).filter { it.isLetterOrDigit() }
+    val needle = compact(query)
+    return needle.isNotEmpty() && compact(barcode).contains(needle)
+}
+
+/** Keeps only characters MoneyMath.parse understands in a money field. */
+internal fun cashierMoneyInput(value: String): String =
+    cashierLatinDigits(value).filter { ch ->
+        ch.isDigit() || ch == '.' || ch == ',' || ch == '٫' ||
+            ch == '٬' || ch == ' '
+    }
+
+/** Whole-number input: Latin digits only (stock, thresholds, codes). */
+internal fun cashierWholeNumberInput(value: String): String =
+    cashierSearchDigits(value)
+
+/** Grouped count for pills/chips/summaries (1,234 instead of 1234). */
+internal fun cashierGrouped(value: Long): String =
+    String.format(Locale.US, "%,d", value)
+
+internal fun cashierGrouped(value: Int): String =
+    cashierGrouped(value.toLong())
+
+/*
+ * Semantic text colors that stay readable on the black dark theme.
+ * The fixed MzColors values are tuned for light surfaces and fall below
+ * readable contrast for small text on dark cards, so dark mode uses the
+ * brighter 300/400-level equivalents. Dark is detected from the actual
+ * theme background, so the manual light/dark setting is respected.
+ */
+@Composable
+internal fun cashierDangerColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFFF87171)
+    } else {
+        MzColors.Danger
+    }
+
+@Composable
+internal fun cashierWarningColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFFFBBF24)
+    } else {
+        MzColors.Warning
+    }
+
+@Composable
+internal fun cashierSuccessColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF4ADE80)
+    } else {
+        MzColors.Success
+    }
+
+@Composable
+internal fun cashierAccentTextColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF38BDF8)
+    } else {
+        Color(0xFF0369A1)
+    }
+
+@Composable
+internal fun cashierOrangeColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFFFB923C)
+    } else {
+        Color(0xFFC2410C)
+    }
+
+@Composable
+internal fun cashierWhatsAppColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF25D366)
+    } else {
+        Color(0xFF075E54)
+    }

@@ -11,9 +11,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,16 +84,38 @@ import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.util.CsvExporter
 import kotlinx.coroutines.launch
 
+/** Dark-safe semantic colors: the fixed logo palette is too dark on black. */
+@Composable
+private fun successColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF4ADE80)
+    } else {
+        MzColors.Success
+    }
+
+@Composable
+private fun warningColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFFFBBF24)
+    } else {
+        MzColors.Warning
+    }
+
 /** Reports — manager only, with KPI cards, chart and ranked top sellers. */
 @Composable
 fun ReportsScreen(viewModel: CashierViewModel) {
     val currentUser by viewModel.currentUser.collectAsState()
     if (currentUser?.isManager != true) {
-        EmptyState(
-            icon = Icons.Filled.Lock,
-            title = tr("التقارير للمدير فقط"),
-            message = tr("هذه الشاشة غير متاحة لحساب الموظف.")
-        )
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            EmptyState(
+                icon = Icons.Filled.Lock,
+                title = tr("التقارير للمدير فقط"),
+                message = tr("هذه الشاشة غير متاحة لحساب الموظف.")
+            )
+        }
         return
     }
 
@@ -125,7 +148,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
     val isCompactWidth = rememberIsCompact()
     val isExpandedWidth = rememberIsExpanded()
     val kpiColumns = if (isCompactWidth) 2 else 3
-    val employeeColumns = if (isExpandedWidth) 2 else 1
+    val employeeColumns = if (isCompactWidth) 1 else 2
 
     AdaptiveMaxWidth(maxWidth = 1100.dp) {
     LazyColumn(
@@ -145,7 +168,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 trailing = {
                     StatusPill(
                         text = periodLabel,
-                        color = MzColors.Accent,
+                        color = MaterialTheme.colorScheme.secondary,
                         icon = Icons.Filled.BarChart
                     )
                 }
@@ -207,10 +230,15 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(currencies, key = { it.code }) { currency ->
                         FilterChip(
+                            modifier = Modifier.heightIn(min = 48.dp),
                             selected = displayCurrency.code == currency.code,
                             onClick = { displayCode = currency.code },
                             label = {
-                                Text("${currency.displayName()} (${currency.code})")
+                                Text(
+                                    "${currency.displayName()} (${currency.code})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = MaterialTheme.colorScheme.surface,
@@ -235,6 +263,12 @@ fun ReportsScreen(viewModel: CashierViewModel) {
         val data = report
         if (data == null) {
             item {
+                Text(
+                    tr("جارٍ تحميل التقارير…"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     repeat(kpiColumns) {
                         LoadingSkeleton(
@@ -257,7 +291,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             minor = convert(data.salesTotalMinor),
                             currency = displayCurrency,
                             icon = Icons.Filled.ShoppingCart,
-                            color = MzColors.Accent,
+                            color = MaterialTheme.colorScheme.secondary,
                             subtitle = periodLabel,
                             modifier = modifier
                         )
@@ -268,7 +302,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             minor = convert(data.profitMinor),
                             currency = displayCurrency,
                             icon = Icons.Filled.TrendingUp,
-                            color = MzColors.Success,
+                            color = successColor(),
                             subtitle = tr("بعد تكلفة المنتجات"),
                             modifier = modifier
                         )
@@ -279,7 +313,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             minor = convert(data.expensesTotalMinor),
                             currency = displayCurrency,
                             icon = Icons.Filled.ReceiptLong,
-                            color = Color(0xFFEA580C),
+                            color = Color(0xFFF97316),
                             subtitle = periodLabel,
                             modifier = modifier
                         )
@@ -292,7 +326,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             ),
                             currency = displayCurrency,
                             icon = Icons.Filled.AccountBalanceWallet,
-                            color = MzColors.Primary,
+                            color = MaterialTheme.colorScheme.primary,
                             subtitle = tr("المبيعات ناقص المصروفات"),
                             modifier = modifier
                         )
@@ -303,21 +337,21 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             minor = convert(data.returnsTotalMinor),
                             currency = displayCurrency,
                             icon = Icons.Filled.Undo,
-                            color = Color(0xFFB45309),
+                            color = Color(0xFFF59E0B),
                             subtitle = periodLabel,
                             modifier = modifier
                         )
                     },
                     { modifier ->
                         StatCard(
-                            label = tr("صافي المبيعات بعد المرتجعات"),
+                            label = tr("صافي المبيعات"),
                             minor = convert(
                                 data.salesTotalMinor - data.returnsTotalMinor
                             ),
                             currency = displayCurrency,
                             icon = Icons.Filled.TrendingUp,
-                            color = MzColors.Accent,
-                            subtitle = periodLabel,
+                            color = MaterialTheme.colorScheme.secondary,
+                            subtitle = tr("بعد خصم المرتجعات"),
                             modifier = modifier
                         )
                     }
@@ -344,13 +378,14 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                     },
                     contentPadding = PaddingValues(16.dp)
                 ) {
+                    Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconBadge(
                             icon = Icons.Filled.People,
                             color = if (data.outstandingDebtMinor > 0) {
-                                MzColors.Danger
+                                MaterialTheme.colorScheme.error
                             } else {
-                                MzColors.Success
+                                successColor()
                             },
                             size = 48.dp,
                             iconSize = 25.dp
@@ -367,18 +402,22 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        MoneyText(
-                            convert(data.outstandingDebtMinor),
-                            displayCurrency,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = if (data.outstandingDebtMinor > 0) {
-                                MzColors.Danger
-                            } else {
-                                MzColors.Success
-                            }
-                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    MoneyText(
+                        convert(data.outstandingDebtMinor),
+                        displayCurrency,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = if (data.outstandingDebtMinor > 0) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            successColor()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 1
+                    )
                     }
                 }
             }
@@ -484,7 +523,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                                         fontWeight = FontWeight.Bold,
                                                         fontFeatureSettings = "tnum"
                                                     ),
-                                                    color = MzColors.Success
+                                                    color = successColor()
                                                 )
                                             }
                                         }
@@ -515,16 +554,22 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Long Arabic labels ellipsize side by side on phones;
+                // stack them on Compact, keep the row on wider windows.
+                val exportButtons: @Composable (Modifier) -> Unit = { buttonModifier ->
                     OutlinedButton(
                         onClick = {
                             CsvExporter.shareTextFile(context, "cashier-employees.csv", viewModel.buildEmployeeStatsCsv(), "text/csv", tr("تصدير تقرير الموظفين"))
                         },
-                        modifier = Modifier.weight(1f).height(52.dp)
+                        modifier = buttonModifier.height(52.dp)
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("تصدير تقرير الموظفين"), maxLines = 1)
+                        Text(
+                            tr("تصدير تقرير الموظفين"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     OutlinedButton(
                         onClick = {
@@ -532,11 +577,24 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                 CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))
                             }
                         },
-                        modifier = Modifier.weight(1f).height(52.dp)
+                        modifier = buttonModifier.height(52.dp)
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("تصدير المبيعات Excel/CSV"), maxLines = 1)
+                        Text(
+                            tr("تصدير المبيعات Excel/CSV"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (isCompactWidth) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        exportButtons(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        exportButtons(Modifier.weight(1f))
                     }
                 }
             }
@@ -602,7 +660,7 @@ private fun ReportsChartCard(
                         Icon(
                             Icons.Filled.EmojiEvents,
                             contentDescription = null,
-                            tint = MzColors.Warning
+                            tint = warningColor()
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -679,7 +737,7 @@ private fun PeriodOption(
         modifier = modifier.height(52.dp),
         shape = RoundedCornerShape(14.dp),
         color = if (selected) {
-            MzColors.Accent
+            MzColors.Primary
         } else {
             Color.Transparent
         },
@@ -690,13 +748,18 @@ private fun PeriodOption(
         }
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -710,9 +773,9 @@ private fun TopSellerCard(
 ) {
     val rankColor = when (rank) {
         1 -> Color(0xFFD97706)
-        2 -> Color(0xFF64748B)
+        2 -> Color(0xFF94A3B8)
         3 -> Color(0xFFB45309)
-        else -> MzColors.Accent
+        else -> MaterialTheme.colorScheme.secondary
     }
     AppCard(
         modifier = Modifier.fillMaxWidth(),

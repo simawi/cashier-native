@@ -7,16 +7,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -60,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,12 +77,11 @@ import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.ui.rememberIsCompact
-import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
+import com.moaz.cashier.ui.components.LoadingSkeleton
 import com.moaz.cashier.ui.components.MoneyText
 import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.ScreenHeader
@@ -81,11 +89,14 @@ import com.moaz.cashier.ui.components.SearchField
 import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.StatCard
 import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.theme.MzColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /** Expenses — manager only, with today/month totals and category filters. */
 @Composable
@@ -95,12 +106,35 @@ fun ExpensesScreen(
     onOpenAddConsumed: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
+    if (currentUser == null) {
+        // Account still loading: do not flash the manager-only message.
+        Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                LoadingSkeleton(height = 120.dp)
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    tr("جارٍ التحميل…"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
+    }
     if (currentUser?.isManager != true) {
-        EmptyState(
-            icon = Icons.Filled.Lock,
-            title = tr("المصروفات للمدير فقط"),
-            message = tr("هذه الشاشة غير متاحة لحساب الموظف.")
-        )
+        Box(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            EmptyState(
+                icon = Icons.Filled.Lock,
+                title = tr("المصروفات للمدير فقط"),
+                message = tr("هذه الشاشة غير متاحة لحساب الموظف.")
+            )
+        }
         return
     }
 
@@ -135,16 +169,42 @@ fun ExpensesScreen(
     val monthTotalMinor = expenses
         .filter { it.createdAt >= startOfMonth() }
         .sumOf { it.amountMinor }
-    val filtered = remember(expenses, query, selectedCategory) {
-        expenses.filter { expense ->
-            val matchesQuery = query.isBlank() ||
-                expense.title.contains(query, ignoreCase = true) ||
-                expense.category.contains(query, ignoreCase = true) ||
-                expense.note.contains(query, ignoreCase = true)
-            val matchesCategory = selectedCategory == null ||
-                expense.category.trim() == selectedCategory
-            matchesQuery && matchesCategory
+    // Search ignores Arabic letter variants, diacritics and extra
+    // spaces, matching title, category and note.
+    val normalizedQuery = remember(query) { cashierSearchNormalize(query) }
+    val queryFiltered = remember(expenses, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) {
+            expenses
+        } else {
+            expenses.filter { expense ->
+                cashierSearchNormalize(expense.title)
+                    .contains(normalizedQuery) ||
+                    cashierSearchNormalize(expense.category)
+                        .contains(normalizedQuery) ||
+                    cashierSearchNormalize(expense.note)
+                        .contains(normalizedQuery)
+            }
         }
+    }
+    // Category chip counts describe the current search, so each number
+    // is exactly what tapping the chip will show.
+    val categoryCounts = remember(queryFiltered) {
+        queryFiltered.groupingBy { it.category.trim() }.eachCount()
+    }
+    val filtered = remember(queryFiltered, selectedCategory) {
+        queryFiltered.filter { expense ->
+            selectedCategory == null ||
+                expense.category.trim() == selectedCategory
+        }
+    }
+    val searchOrFilterActive =
+        query.isNotBlank() || selectedCategory != null
+    // Room flows start empty while loading; do not flash the
+    // "no expenses yet" state before the first emission arrives.
+    var initialLoadDone by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(600)
+        initialLoadDone = true
     }
 
     // Adaptive layout (v1.7.0): Compact keeps the single-column list;
@@ -160,6 +220,7 @@ fun ExpensesScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
+            if (filtered.isNotEmpty()) {
             ExtendedFloatingActionButton(
                 onClick = { showAdd = true },
                 containerColor = MzColors.Accent,
@@ -168,7 +229,8 @@ fun ExpensesScreen(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(tr("مصروف جديد"))
+                Text(tr("مصروف جديد"), maxLines = 1)
+            }
             }
         }
     ) { padding ->
@@ -179,7 +241,7 @@ fun ExpensesScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 16.dp,
-                bottom = 96.dp
+                bottom = 112.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -189,32 +251,35 @@ fun ExpensesScreen(
                     subtitle = tr("تسجيل ومتابعة مصروفات تشغيل المحل"),
                     trailing = {
                         StatusPill(
-                            text = trf("%s مصروف", expenses.size),
-                            color = Color(0xFFEA580C),
+                            text = trf("%s مصروف", cashierGrouped(expenses.size)),
+                            color = cashierOrangeColor(),
                             icon = Icons.Filled.ReceiptLong
                         )
                     }
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     StatCard(
                         label = tr("مصروفات اليوم"),
                         minor = todayTotalMinor,
                         currency = baseCurrency,
                         icon = Icons.Filled.Today,
-                        color = Color(0xFFEA580C),
+                        color = cashierOrangeColor(),
                         subtitle = tr("منذ بداية اليوم"),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     StatCard(
                         label = tr("مصروفات الشهر"),
                         minor = monthTotalMinor,
                         currency = baseCurrency,
                         icon = Icons.Filled.CalendarMonth,
-                        color = MzColors.Primary,
+                        color = cashierAccentTextColor(),
                         subtitle = tr("منذ بداية الشهر"),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
             }
@@ -229,14 +294,18 @@ fun ExpensesScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             ExpenseCategoryChip(
-                                label = tr("كل الفئات"),
+                                label = tr("كل الفئات") + " (" +
+                                    cashierGrouped(queryFiltered.size) + ")",
                                 selected = selectedCategory == null,
                                 onClick = { selectedCategory = null }
                             )
                         }
                         items(categories, key = { it }) { category ->
                             ExpenseCategoryChip(
-                                label = category,
+                                label = category + " (" +
+                                    cashierGrouped(
+                                        categoryCounts[category] ?: 0
+                                    ) + ")",
                                 selected = selectedCategory == category,
                                 onClick = {
                                     selectedCategory =
@@ -250,9 +319,47 @@ fun ExpensesScreen(
                         }
                     }
                 }
+                if (searchOrFilterActive) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        trf(
+                            "النتائج المعروضة: %s",
+                            cashierGrouped(filtered.size)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            if (expenses.isEmpty()) {
+            if (filtered.isEmpty() && searchOrFilterActive) {
+                // Searching/filtering must never claim there are no
+                // expenses at all; offer one tap back to the full list.
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.ReceiptLong,
+                            title = if (query.isNotBlank()) {
+                                tr("لا توجد نتائج للبحث")
+                            } else {
+                                tr("لا توجد نتائج مطابقة")
+                            },
+                            message = if (query.isNotBlank()) {
+                                tr("جرّب كلمة بحث مختلفة.")
+                            } else {
+                                tr("غيّر كلمة البحث أو الفئة المختارة.")
+                            },
+                            actionLabel = tr("عرض الكل"),
+                            onAction = {
+                                query = ""
+                                selectedCategory = null
+                            }
+                        )
+                    }
+                }
+            } else if (expenses.isEmpty() && !initialLoadDone) {
+                item { LoadingSkeleton(height = 220.dp) }
+            } else if (expenses.isEmpty()) {
                 item {
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
@@ -261,16 +368,6 @@ fun ExpensesScreen(
                             message = tr("سجّل أول مصروف لمتابعة تكاليف تشغيل المحل."),
                             actionLabel = tr("إضافة مصروف"),
                             onAction = { showAdd = true }
-                        )
-                    }
-                }
-            } else if (filtered.isEmpty()) {
-                item {
-                    AppCard(modifier = Modifier.fillMaxWidth()) {
-                        EmptyState(
-                            icon = Icons.Filled.ReceiptLong,
-                            title = tr("لا توجد مصروفات مطابقة"),
-                            message = tr("غيّر كلمة البحث أو الفئة المختارة.")
                         )
                     }
                 }
@@ -322,13 +419,13 @@ fun ExpensesScreen(
                     modifier = Modifier
                         .size(58.dp)
                         .clip(CircleShape)
-                        .background(MzColors.Danger.copy(alpha = 0.12f)),
+                        .background(cashierDangerColor().copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = null,
-                        tint = MzColors.Danger
+                        tint = cashierDangerColor()
                     )
                 }
             },
@@ -341,13 +438,17 @@ fun ExpensesScreen(
                     onClick = {
                         viewModel.deleteExpense(expense)
                         toDelete = null
-                    }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = cashierDangerColor())
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) { Text(tr("إلغاء")) }
+                TextButton(
+                    onClick = { toDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text(tr("إلغاء")) }
             }
         )
     }
@@ -362,7 +463,15 @@ private fun ExpenseCategoryChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label) },
+        modifier = Modifier.heightIn(min = 48.dp),
+        label = {
+            Text(
+                label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp)
+            )
+        },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = MaterialTheme.colorScheme.surface,
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -377,21 +486,24 @@ private fun ExpenseCategoryChip(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExpenseCard(
     expense: Expense,
     currency: CurrencyInfo,
     onDelete: () -> Unit
 ) {
+    // Arabic month/weekday names with Latin digits, matching the money
+    // amounts elsewhere; the time separates same-day expenses.
     val dateText = remember(expense.createdAt, com.moaz.cashier.ui.AppLanguage.current) {
         SimpleDateFormat(
             if (com.moaz.cashier.ui.AppLanguage.isArabic) {
-                "EEEE، d MMMM yyyy"
+                "EEEE، d MMMM yyyy • h:mm a"
             } else {
-                "EEEE, d MMMM yyyy"
+                "EEEE, d MMMM yyyy • h:mm a"
             },
             if (com.moaz.cashier.ui.AppLanguage.isArabic) {
-                Locale("ar")
+                Locale.forLanguageTag("ar-u-nu-latn")
             } else {
                 Locale.ENGLISH
             }
@@ -402,61 +514,39 @@ private fun ExpenseCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBadge(
-                icon = Icons.Filled.ReceiptLong,
-                color = Color(0xFFEA580C),
-                size = 50.dp,
-                iconSize = 25.dp
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    expense.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Column {
+            Row(verticalAlignment = Alignment.Top) {
+                IconBadge(
+                    icon = Icons.Filled.ReceiptLong,
+                    color = cashierOrangeColor(),
+                    size = 50.dp,
+                    iconSize = 25.dp
                 )
-                Text(
-                    dateText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (expense.note.isNotBlank()) {
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        expense.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        expense.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-                if (expense.category.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(7.dp))
-                    StatusPill(
-                        text = expense.category,
-                        color = Color(0xFFEA580C),
-                        icon = Icons.Filled.Category
+                    Text(
+                        dateText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (expense.note.isNotBlank()) {
+                        Text(
+                            expense.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    tr("المبلغ"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                MoneyText(
-                    expense.amountMinor,
-                    currency,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = Color(0xFFEA580C)
-                )
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier.size(48.dp)
@@ -464,7 +554,41 @@ private fun ExpenseCard(
                     Icon(
                         Icons.Filled.Delete,
                         contentDescription = trf("حذف %s", expense.title),
-                        tint = MzColors.Danger
+                        tint = cashierDangerColor()
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (expense.category.isNotBlank()) {
+                    StatusPill(
+                        text = if (expense.category.length > 28) {
+                            expense.category.take(27) + "…"
+                        } else {
+                            expense.category
+                        },
+                        color = cashierOrangeColor(),
+                        icon = Icons.Filled.Category
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        tr("المبلغ"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    MoneyText(
+                        expense.amountMinor,
+                        currency,
+                        maxLines = 2,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = cashierOrangeColor()
                     )
                 }
             }
@@ -498,26 +622,32 @@ private fun AddExpenseSheet(
                 .fillMaxWidth()
                 .heightIn(max = 700.dp)
                 .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(
                     icon = Icons.Filled.ReceiptLong,
-                    color = Color(0xFFEA580C),
+                    color = cashierOrangeColor(),
                     size = 48.dp,
                     iconSize = 25.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         tr("إضافة مصروف جديد"),
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         tr("سجّل مصروف تشغيل المحل بدقة"),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -528,23 +658,34 @@ private fun AddExpenseSheet(
                 label = tr("عنوان المصروف"),
                 placeholder = tr("مثال: إيجار المحل"),
                 leadingIcon = Icons.Filled.ReceiptLong,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next
+                ),
                 isError = error == tr("اكتب عنوان المصروف")
             )
             AppTextField(
                 value = amount,
-                onValueChange = { amount = it },
+                onValueChange = { amount = cashierMoneyInput(it) },
                 label = trf("المبلغ (%s)", currency.symbol),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal
-                )
+                    keyboardType = KeyboardType.Decimal,
+                    autoCorrect = false,
+                    imeAction = ImeAction.Next
+                ),
+                isError = error == tr("أدخل مبلغاً صحيحاً أكبر من صفر")
             )
             AppTextField(
                 value = category,
                 onValueChange = { category = it },
                 label = tr("الفئة"),
                 placeholder = tr("مثال: إيجار، كهرباء، نقل"),
-                leadingIcon = Icons.Filled.Category
+                leadingIcon = Icons.Filled.Category,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next
+                )
             )
             if (categories.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -552,7 +693,15 @@ private fun AddExpenseSheet(
                         FilterChip(
                             selected = category == existing,
                             onClick = { category = existing },
-                            label = { Text(existing) }
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            label = {
+                                Text(
+                                    existing,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 200.dp)
+                                )
+                            }
                         )
                     }
                 }

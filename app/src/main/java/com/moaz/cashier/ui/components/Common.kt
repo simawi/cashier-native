@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -57,11 +60,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +84,30 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+/**
+ * Returns [color] adjusted so small semantic text/icons (success green,
+ * warning amber, danger red, deep logo blue) stay readable on the current
+ * theme surface. The brand palette was picked for light surfaces; on the
+ * black dark theme those same colors fall below usable contrast, so they
+ * are lightened toward white. Colors that are already light (e.g. white
+ * pills on the dashboard hero gradient) pass through unchanged when
+ * [onDarkBackground] is set.
+ */
+@Composable
+fun readableSemanticColor(
+    color: Color,
+    onDarkBackground: Boolean = false
+): Color {
+    if (color == Color.Unspecified) return color
+    val surfaceIsDark =
+        onDarkBackground || MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return if (surfaceIsDark && color.luminance() < 0.35f) {
+        lerp(color, Color.White, 0.45f)
+    } else {
+        color
+    }
+}
+
 /** Money with the currency symbol always visible and tabular digits. */
 @Composable
 fun MoneyText(
@@ -88,11 +118,36 @@ fun MoneyText(
     color: Color = Color.Unspecified,
     maxLines: Int = 1
 ) {
+    val text = MoneyMath.format(minor, currency)
+    // Long amounts shrink a step instead of ellipsizing digits away:
+    // a clipped amount is worse than a slightly smaller one.
+    val adjustedStyle = when {
+        text.length > 18 && style.fontSize.value > 15f ->
+            style.copy(
+                fontSize = (style.fontSize.value * 0.72f).sp,
+                lineHeight = if (style.lineHeight.value.isFinite()) {
+                    (style.lineHeight.value * 0.78f).sp
+                } else {
+                    style.lineHeight
+                }
+            )
+        text.length > 14 && style.fontSize.value > 15f ->
+            style.copy(
+                fontSize = (style.fontSize.value * 0.85f).sp,
+                lineHeight = if (style.lineHeight.value.isFinite()) {
+                    (style.lineHeight.value * 0.88f).sp
+                } else {
+                    style.lineHeight
+                }
+            )
+        else -> style
+    }
     Text(
-        text = MoneyMath.format(minor, currency),
+        // Bidi isolates keep "-1,200 symbol" in order inside RTL text.
+        text = "\u2066" + text + "\u2069",
         modifier = modifier,
-        style = style,
-        color = color,
+        style = adjustedStyle,
+        color = readableSemanticColor(color),
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis
     )
@@ -155,14 +210,18 @@ fun ScreenHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -184,7 +243,12 @@ fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     subtitle,
@@ -194,15 +258,22 @@ fun SectionHeader(
             }
         }
         if (actionLabel != null && onAction != null) {
-            Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.secondary,
+            Box(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onAction)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -218,8 +289,10 @@ fun SearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth().height(58.dp),
-        placeholder = { Text(placeholder) },
+        modifier = modifier.fillMaxWidth().heightIn(min = 58.dp),
+        placeholder = {
+            Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
         leadingIcon = {
             Icon(
                 Icons.Filled.Search,
@@ -237,12 +310,13 @@ fun SearchField(
             null
         },
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         shape = RoundedCornerShape(18.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surface,
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            focusedBorderColor = MzColors.Accent,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline
         )
     )
 }
@@ -258,6 +332,7 @@ fun AppTextField(
     leadingIcon: ImageVector? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     isError: Boolean = false,
     supportingText: String? = null,
@@ -269,13 +344,16 @@ fun AppTextField(
         onValueChange = onValueChange,
         enabled = enabled,
         modifier = modifier.fillMaxWidth(),
-        label = { Text(label) },
-        placeholder = placeholder?.let { { Text(it) } },
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        placeholder = placeholder?.let {
+            { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        },
         leadingIcon = leadingIcon?.let {
             { Icon(it, contentDescription = null) }
         },
         trailingIcon = trailingIcon,
         keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         visualTransformation = visualTransformation,
         isError = isError,
         supportingText = supportingText?.let { { Text(it) } },
@@ -284,8 +362,25 @@ fun AppTextField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surface,
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            focusedBorderColor = MzColors.Accent,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+            // Disabled fields must stay legible (e.g. while a login or a
+            // sale is in flight), not fade into the card.
+            disabledContainerColor =
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledPlaceholderColor =
+                MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            disabledLeadingIconColor =
+                MaterialTheme.colorScheme.onSurfaceVariant,
+            disabledTrailingIconColor =
+                MaterialTheme.colorScheme.onSurfaceVariant,
+            errorContainerColor = MaterialTheme.colorScheme.surface,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            errorBorderColor = MaterialTheme.colorScheme.error,
+            errorLabelColor = MaterialTheme.colorScheme.error,
+            errorSupportingTextColor = MaterialTheme.colorScheme.error
         )
     )
 }
@@ -300,23 +395,37 @@ fun PrimaryButton(
     icon: ImageVector? = null,
     loading: Boolean = false
 ) {
+    // Deep logo blue in light mode (white on Accent is under 4.5:1);
+    // cyan with dark text in dark mode, matching the theme primary.
+    val container = MaterialTheme.colorScheme.primary
+    val content = MaterialTheme.colorScheme.onPrimary
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(54.dp),
+        modifier = modifier.heightIn(min = 54.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MzColors.Accent,
-            contentColor = Color.White,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            containerColor = container,
+            contentColor = content,
+            // While loading the button is disabled internally but must
+            // keep its filled look so the spinner stays visible.
+            disabledContainerColor = if (loading) {
+                container
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            disabledContentColor = if (loading) {
+                content
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
         ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
     ) {
         if (loading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(21.dp),
-                color = Color.White,
+                color = content,
                 strokeWidth = 2.5.dp
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -327,9 +436,9 @@ fun PrimaryButton(
         Text(
             text,
             style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -347,12 +456,22 @@ fun SecondaryButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(54.dp),
+        modifier = modifier.heightIn(min = 54.dp),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) {
+                MaterialTheme.colorScheme.outline
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = contentColor
+            contentColor = contentColor,
+            disabledContainerColor =
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
     ) {
         if (icon != null) {
@@ -362,9 +481,9 @@ fun SecondaryButton(
         Text(
             text,
             style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -398,15 +517,19 @@ fun InitialAvatar(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(size / 3))
-            .background(containerColor.copy(alpha = 0.14f))
+            .background(readableSemanticColor(containerColor).copy(alpha = 0.14f))
             .semantics { contentDescription = name },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = initial,
-            color = containerColor,
+            color = readableSemanticColor(containerColor),
             fontSize = (size.value * 0.42f).sp,
-            fontWeight = FontWeight.Black
+            // Arabic initials clip at the top without an explicit
+            // line height a little taller than the glyph.
+            lineHeight = (size.value * 0.52f).sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1
         )
     }
 }
@@ -424,13 +547,13 @@ fun IconBadge(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(14.dp))
-            .background(color.copy(alpha = 0.13f)),
+            .background(readableSemanticColor(color).copy(alpha = 0.13f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = color,
+            tint = readableSemanticColor(color),
             modifier = Modifier.size(iconSize)
         )
     }
@@ -442,13 +565,15 @@ fun StatusPill(
     text: String,
     color: Color,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null
+    icon: ImageVector? = null,
+    onDarkBackground: Boolean = false
 ) {
+    val readable = readableSemanticColor(color, onDarkBackground)
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = color.copy(alpha = 0.12f),
-        contentColor = color
+        color = readable.copy(alpha = 0.12f),
+        contentColor = readable
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -462,7 +587,7 @@ fun StatusPill(
                 text,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
-                softWrap = false
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -497,7 +622,7 @@ fun StatCard(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(color)
+                        .background(readableSemanticColor(color))
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -505,7 +630,7 @@ fun StatCard(
                 label,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(3.dp))
@@ -523,7 +648,7 @@ fun StatCard(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -553,8 +678,11 @@ fun QuantityStepper(
             Text(
                 text = quantity.toString(),
                 style = NumberStyle,
-                modifier = Modifier.width(28.dp),
-                textAlign = TextAlign.Center
+                modifier = Modifier
+                    .widthIn(min = 28.dp)
+                    .padding(horizontal = 2.dp),
+                textAlign = TextAlign.Center,
+                maxLines = 1
             )
             IconButton(
                 onClick = onIncrease,
@@ -579,7 +707,10 @@ fun EmptyState(
 ) {
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        // Centers when the caller gives the state a full-height area;
+        // no effect when it wraps its content.
+        verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
@@ -615,7 +746,8 @@ fun EmptyState(
             PrimaryButton(
                 text = actionLabel,
                 onClick = onAction,
-                icon = Icons.Filled.Add
+                icon = Icons.Filled.Add,
+                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()
             )
         }
     }
@@ -670,7 +802,8 @@ fun SalesBarChart(
     val todayColor = MzColors.Cyan
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
     val chartLocale =
-        if (com.moaz.cashier.ui.AppLanguage.isArabic) Locale("ar") else Locale.ENGLISH
+        if (com.moaz.cashier.ui.AppLanguage.isArabic) Locale.Builder().setLanguage("ar")
+                .setExtension('u', "nu-latn").build() else Locale.ENGLISH
     val dayFormat = remember(chartLocale) { SimpleDateFormat("EEE", chartLocale) }
     val dateFormat = remember(chartLocale) { SimpleDateFormat("d/M", chartLocale) }
 
@@ -741,7 +874,8 @@ fun SalesBarChart(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (daily.size <= 7) {
                             Text(
@@ -766,8 +900,8 @@ private fun compactMoney(minor: Long, currency: CurrencyInfo): String {
     val major = minor / perMajor
     val absolute = abs(major)
     val number = when {
-        absolute >= 1_000_000 -> String.format(Locale.US, "%.1fM", major / 1_000_000)
-        absolute >= 1_000 -> String.format(Locale.US, "%.1fK", major / 1_000)
+        absolute >= 999_950 -> String.format(Locale.US, "%.1fM", major / 1_000_000)
+        absolute >= 999.95 -> String.format(Locale.US, "%.1fK", major / 1_000)
         else -> MoneyMath.formatPlain(minor, currency.digits)
     }
     return "$number ${currency.symbol}"

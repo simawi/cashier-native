@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CreditCard
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -108,7 +112,27 @@ fun DashboardScreen(
     val report by viewModel.report.collectAsState()
     val reportPeriod by viewModel.reportPeriod.collectAsState()
 
-    val user = currentUser ?: return
+    val user = currentUser
+    if (user == null) {
+        // Never a blank screen while the account resolves.
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    tr("جارٍ تحميل لوحة التحكم…"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
+    }
     val isManager = user.isManager
 
     LaunchedEffect(user.uid, isManager) {
@@ -117,7 +141,7 @@ fun DashboardScreen(
         }
     }
 
-    val todayStart = remember { startOfToday() }
+    val todayStart = startOfToday()
     val validSales = remember(sales) { sales.filter { !it.voided } }
     val todaySales = remember(validSales, todayStart) {
         validSales.filter { it.createdAt >= todayStart }
@@ -138,21 +162,15 @@ fun DashboardScreen(
     val todayReport = report?.takeIf {
         reportPeriod == CashierViewModel.ReportPeriod.TODAY
     }
-    val dateText = remember(com.moaz.cashier.ui.AppLanguage.current) {
-        SimpleDateFormat(
-            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
-                "EEEE، d MMMM yyyy"
-            } else {
-                "EEEE, d MMMM yyyy"
-            },
-            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
-                Locale("ar")
-            } else {
-                Locale.ENGLISH
-            }
-        ).format(Date())
-    }
-    val greeting = remember(com.moaz.cashier.ui.AppLanguage.current) {
+    val dateText = SimpleDateFormat(
+        if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+            "EEEE، d MMMM yyyy"
+        } else {
+            "EEEE, d MMMM yyyy"
+        },
+        arabicLatinLocale()
+    ).format(Date())
+    val greeting = run {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (hour < 12) tr("صباح الخير") else tr("مساء الخير")
     }
@@ -316,9 +334,12 @@ fun DashboardScreen(
                             )
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         rowActions.forEach { action ->
-                            action(Modifier.weight(1f))
+                            action(Modifier.weight(1f).fillMaxHeight())
                         }
                         repeat(actionColumns - rowActions.size) {
                             Spacer(modifier = Modifier.weight(1f))
@@ -340,7 +361,10 @@ fun DashboardScreen(
                 if (todayReport == null) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         (0 until 4).chunked(kpiColumns).forEach { rowIndexes ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 rowIndexes.forEach {
                                     LoadingSkeleton(
                                         modifier = Modifier.weight(1f),
@@ -413,9 +437,12 @@ fun DashboardScreen(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         kpiCards.chunked(kpiColumns).forEach { rowCards ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 rowCards.forEach { card ->
-                                    card(Modifier.weight(1f))
+                                    card(Modifier.weight(1f).fillMaxHeight())
                                 }
                                 repeat(kpiColumns - rowCards.size) {
                                     Spacer(modifier = Modifier.weight(1f))
@@ -453,7 +480,7 @@ fun DashboardScreen(
                                     onAction(DashboardAction.OPEN_REPORTS)
                                 },
                                 onPrint = { sale ->
-                                    viewModel.printInvoice(context, sale.id)
+                                    viewModel.printInvoiceSmart(context, sale.id)
                                 }
                             )
                         }
@@ -475,14 +502,17 @@ fun DashboardScreen(
                     subtitle = tr("ما تحتاجه لإكمال يومك بسرعة")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     SummaryCountCard(
                         label = tr("عملياتك اليوم"),
                         value = employeeTodaySales.size.toString(),
                         subtitle = tr("عملية بيع"),
                         icon = Icons.Filled.ShoppingCart,
                         color = MzColors.Accent,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                     SummaryCountCard(
                         label = tr("قرب النفاد"),
@@ -490,7 +520,7 @@ fun DashboardScreen(
                         subtitle = tr("منتج يحتاج انتباه"),
                         icon = Icons.Filled.WarningAmber,
                         color = MzColors.Warning,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
                     )
                 }
@@ -607,11 +637,20 @@ private fun DashboardHero(
             .clip(MaterialTheme.shapes.extraLarge)
             .background(
                 Brush.horizontalGradient(
-                    colors = listOf(
-                        MzColors.PrimaryDark,
-                        MzColors.Primary,
-                        MzColors.Accent
-                    )
+                    // Dark at the reading start in both directions.
+                    colors = if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                        listOf(
+                            MzColors.Accent,
+                            MzColors.Primary,
+                            MzColors.PrimaryDark
+                        )
+                    } else {
+                        listOf(
+                            MzColors.PrimaryDark,
+                            MzColors.Primary,
+                            MzColors.Accent
+                        )
+                    }
                 )
             )
     ) {
@@ -638,28 +677,29 @@ private fun DashboardHero(
                         text = trf("%s، %s", greeting, userName),
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = "$shopName  •  $dateText",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.82f),
-                        maxLines = 1,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 StatusPill(
                     text = "CASHIER by MZ",
-                    color = Color.White
+                    color = Color.White,
+                    onDarkBackground = true
                 )
             }
             Spacer(modifier = Modifier.height(24.dp))
             Text(
                 salesLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.82f)
+                color = Color.White.copy(alpha = 0.88f)
             )
             Spacer(modifier = Modifier.height(4.dp))
             MoneyText(
@@ -672,7 +712,8 @@ private fun DashboardHero(
             StatusPill(
                 text = trf("%s عملية بيع اليوم", salesCount),
                 color = Color.White,
-                icon = Icons.Filled.ShoppingCart
+                icon = Icons.Filled.ShoppingCart,
+                onDarkBackground = true
             )
         }
     }
@@ -695,13 +736,18 @@ private fun QuickActionCard(
         Column {
             IconBadge(icon = icon, color = color, size = 46.dp, iconSize = 24.dp)
             Spacer(modifier = Modifier.height(12.dp))
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -729,7 +775,9 @@ private fun SummaryCountCard(
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 value,
@@ -740,7 +788,9 @@ private fun SummaryCountCard(
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -755,16 +805,17 @@ private fun RecentSaleCard(
     val (label, icon, color) = when (sale.paymentMethod) {
         "transfer" -> Triple(tr("تحويل"), Icons.Filled.SwapHoriz, Color(0xFF2563EB))
         "credit" -> Triple(tr("دين"), Icons.Filled.CreditCard, MzColors.Warning)
+        "split" -> Triple(
+            tr("مقسّم"),
+            Icons.Filled.AccountBalanceWallet,
+            Color(0xFF7C3AED)
+        )
         else -> Triple(tr("نقداً"), Icons.Filled.Payments, MzColors.Success)
     }
     val time = remember(sale.createdAt, com.moaz.cashier.ui.AppLanguage.current) {
         SimpleDateFormat(
             "d/M  •  hh:mm a",
-            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
-                Locale("ar")
-            } else {
-                Locale.ENGLISH
-            }
+            arabicLatinLocale()
         ).format(Date(sale.createdAt))
     }
     AppCard(
@@ -777,7 +828,9 @@ private fun RecentSaleCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     trf("عملية بيع #%s", sale.id),
-                    style = MaterialTheme.typography.titleSmall
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     buildString {
@@ -919,3 +972,15 @@ private fun startOfToday(): Long {
     cal.set(Calendar.MILLISECOND, 0)
     return cal.timeInMillis
 }
+
+/**
+ * Arabic month/day names with Latin digits, matching the digits used for
+ * money and quantities everywhere else in the app.
+ */
+private fun arabicLatinLocale(): Locale =
+    if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+        Locale.Builder().setLanguage("ar")
+            .setExtension('u', "nu-latn").build()
+    } else {
+        Locale.ENGLISH
+    }
