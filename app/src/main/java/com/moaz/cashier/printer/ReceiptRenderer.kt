@@ -40,7 +40,14 @@ object ReceiptRenderer {
         items: List<SaleItem>,
         customerName: String?
     ): Bitmap {
-        val r = Renderer(dotsWidth)
+        // Height grows with the item count (title wraps + addons +
+        // amount row per item); Renderer also grows its canvas on
+        // demand, so a long invoice is never silently truncated.
+        val estimatedHeight = 1400 + items.sumOf { item ->
+            220 + item.productName.length * 4 +
+                item.variantName.length * 4 + item.addonsText.length * 4
+        }
+        val r = Renderer(dotsWidth, estimatedHeight)
         r.logo(logoPath)
         r.centered(shopName, r.titleSize, bold = true)
         if (phone.isNotBlank()) {
@@ -114,7 +121,7 @@ object ReceiptRenderer {
         }
         val change = SaleCalculator.change(sale.paidMinor, sale.totalMinor)
         if (change > 0 && sale.creditMinor == 0L) {
-            r.row(tr("الباقي للزبون"), money(change))
+            r.row(tr("الباقي للعميل"), money(change))
         }
         if (sale.creditMinor > 0) {
             r.row(tr("المتبقي ديناً"), money(sale.creditMinor), bold = true)
@@ -134,7 +141,7 @@ object ReceiptRenderer {
         title: String,
         rows: List<Pair<String, String?>>
     ): Bitmap {
-        val r = Renderer(dotsWidth)
+        val r = Renderer(dotsWidth, 1200 + rows.size * 160)
         r.logo(logoPath)
         r.centered(shopName, r.titleSize, bold = true)
         if (phone.isNotBlank()) {
@@ -179,21 +186,44 @@ object ReceiptRenderer {
         return r.finish()
     }
 
-    private class Renderer(private val width: Int) {
+    private class Renderer(
+        private val width: Int,
+        estimatedHeight: Int = 6000
+    ) {
         private val pad = 14f
         private val contentWidth = (width - pad * 2).toInt()
         val titleSize = if (width <= 384) 34f else 42f
         val bodySize = if (width <= 384) 25f else 30f
         val smallSize = if (width <= 384) 21f else 25f
 
-        // Generous canvas, cropped to the used height in finish().
-        private val bitmap: Bitmap =
-            Bitmap.createBitmap(width, 6000, Bitmap.Config.ARGB_8888)
-        private val canvas = Canvas(bitmap)
+        // Canvas sized from the caller's estimate and grown on
+        // demand in ensureSpace(); cropped to used height in finish().
+        private var bitmap: Bitmap = Bitmap.createBitmap(
+            width, estimatedHeight.coerceAtLeast(800),
+            Bitmap.Config.ARGB_8888
+        )
+        private var canvas = Canvas(bitmap)
         private var y = 16f
 
         init {
             canvas.drawColor(Color.WHITE)
+        }
+
+        /** Grows the canvas so [needed] more pixels fit below y. */
+        private fun ensureSpace(needed: Float) {
+            if (y + needed <= bitmap.height) return
+            val newHeight = maxOf(
+                bitmap.height * 2,
+                (y + needed + 400f).toInt()
+            )
+            val grown = Bitmap.createBitmap(
+                width, newHeight, Bitmap.Config.ARGB_8888
+            )
+            val grownCanvas = Canvas(grown)
+            grownCanvas.drawColor(Color.WHITE)
+            grownCanvas.drawBitmap(bitmap, 0f, 0f, null)
+            bitmap = grown
+            canvas = grownCanvas
         }
 
         private fun paint(size: Float, bold: Boolean): TextPaint {
@@ -213,7 +243,24 @@ object ReceiptRenderer {
             try {
                 val file = File(logoPath)
                 if (!file.exists() || file.length() == 0L) return
-                val source = BitmapFactory.decodeFile(logoPath) ?: return
+                // Bounds first + downsample: never decode a huge
+                // logo at full size just to print it small.
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeFile(logoPath, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
+                var sampleSize = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) /
+                    (sampleSize * 2) >= width
+                ) {
+                    sampleSize *= 2
+                }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                }
+                val source = BitmapFactory.decodeFile(logoPath, options)
+                    ?: return
                 val maxWidth = width * 0.55f
                 val maxHeight = width * 0.38f
                 val scale = minOf(
@@ -224,6 +271,7 @@ object ReceiptRenderer {
                 val w = source.width * scale
                 val h = source.height * scale
                 val left = (width - w) / 2f
+                ensureSpace(h + 20f)
                 val dest = RectF(left, y, left + w, y + h)
                 canvas.drawBitmap(source, null, dest, Paint(Paint.FILTER_BITMAP_FLAG))
                 y += h + 10f
@@ -234,18 +282,21 @@ object ReceiptRenderer {
 
         fun centered(text: String, size: Float, bold: Boolean = false) {
             val layout = staticLayout(text, paint(size, bold), Layout.Alignment.ALIGN_CENTER)
+            ensureSpace(layout.height + 16f)
             drawLayout(layout, pad)
             y += 6f
         }
 
         fun wrapped(text: String, size: Float, bold: Boolean = false) {
             val layout = staticLayout(text, paint(size, bold), Layout.Alignment.ALIGN_NORMAL)
+            ensureSpace(layout.height + 16f)
             drawLayout(layout, pad)
             y += 2f
         }
 
         /** Label on the right (RTL start), value on the left. */
         fun row(label: String, value: String, bold: Boolean = false) {
+            ensureSpace(bodySize * 3.2f)
             val labelPaint = paint(bodySize, bold)
             val valuePaint = paint(bodySize, true)
             val valueWidth = valuePaint.measureText(value)
@@ -267,6 +318,7 @@ object ReceiptRenderer {
         }
 
         fun grandRow(label: String, value: String) {
+            ensureSpace(bodySize * 3.4f)
             y += 4f
             line(thick = true)
             val size = bodySize + 8f
@@ -281,6 +333,7 @@ object ReceiptRenderer {
         }
 
         fun divider() {
+            ensureSpace(40f)
             y += 6f
             val p = Paint().apply {
                 color = Color.BLACK
@@ -294,6 +347,7 @@ object ReceiptRenderer {
         }
 
         private fun line(thick: Boolean) {
+            ensureSpace(30f)
             val p = Paint().apply {
                 color = Color.BLACK
                 strokeWidth = if (thick) 4f else 2f

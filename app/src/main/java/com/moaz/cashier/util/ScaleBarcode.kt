@@ -27,7 +27,15 @@ data class ScaleConfig(
     val codeLength: Int = 5,
     /** "weight" | "price" */
     val valueType: String = "weight",
-    val decimals: Int = 3
+    val decimals: Int = 3,
+    /**
+     * Minor units per major unit of the BASE currency (100 for 2-digit
+     * currencies, 1 for 0-digit, 1000 for 3-digit). Price-mode labels
+     * embed a major-unit amount, so this factor — not a hard-coded
+     * 100 — converts it to minor units. Callers should pass
+     * MoneyMath.minorPerMajor(baseCurrency.digits).
+     */
+    val minorPerMajor: Long = 100L
 )
 
 data class ScaleDecoded(
@@ -70,13 +78,19 @@ object ScaleBarcode {
         val valueText = code.substring(
             prefix.length + codeLength, code.length - 1
         )
+        // Absurdly long values would overflow the scaling below.
+        if (valueText.trimStart('0').length > 12) return null
         val value = valueText.toLongOrNull() ?: return null
         val decimals = config.decimals.coerceIn(0, 6)
 
         return if (config.valueType == "price") {
-            // value = major units with `decimals` digits -> minor units
-            // (100 per major), rounded half-up.
-            val minor = scaleValue(value, numerator = 100L, decimals)
+            // value = major units with `decimals` digits -> minor
+            // units of the base currency, rounded half-up.
+            val minor = scaleValue(
+                value,
+                numerator = config.minorPerMajor.coerceIn(1L, 1_000_000L),
+                decimals
+            )
             ScaleDecoded(
                 itemCode = itemCode,
                 weightGrams = 0,

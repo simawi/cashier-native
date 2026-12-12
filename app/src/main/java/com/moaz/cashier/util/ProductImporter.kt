@@ -100,12 +100,7 @@ object ProductImporter {
             val sharedStrings = entries["xl/sharedStrings.xml"]
                 ?.let { parseSharedStrings(it) }
                 ?: emptyList()
-            val sheetName = entries.keys
-                .filter {
-                    it.startsWith("xl/worksheets/") && it.endsWith(".xml")
-                }
-                .sorted()
-                .firstOrNull()
+            val sheetName = selectSheet(entries)
                 ?: return emptyList<ImportedProduct>() to
                     listOf("No worksheet found in the XLSX file")
             val rows = parseSheet(entries.getValue(sheetName), sharedStrings)
@@ -168,10 +163,30 @@ object ProductImporter {
                 messages.add("Row $rowNo: empty name, skipped")
                 return@forEachIndexed
             }
-            val price = parseMoney(cell(columns.price), digits)
+            // An empty/invalid price must never import as a 0-price
+            // product: the row is skipped with a warning instead.
+            val priceText = cell(columns.price)
+            val price = if (priceText.isBlank()) {
+                null
+            } else {
+                parseMoney(priceText, digits)
+            }
+            if (price == null) {
+                messages.add(
+                    "Row $rowNo ($name): empty/invalid price, skipped"
+                )
+                return@forEachIndexed
+            }
             val cost = parseMoney(cell(columns.cost), digits)
-            if (price == null || cost == null) {
-                messages.add("Row $rowNo ($name): invalid price/cost, skipped")
+            if (cost == null) {
+                messages.add("Row $rowNo ($name): invalid cost, skipped")
+                return@forEachIndexed
+            }
+            val quantity = parseQuantity(cell(columns.quantity))
+            if (quantity == null) {
+                messages.add(
+                    "Row $rowNo ($name): invalid quantity, skipped"
+                )
                 return@forEachIndexed
             }
             products.add(
@@ -179,7 +194,7 @@ object ProductImporter {
                     name = name,
                     priceMinor = price,
                     costMinor = cost,
-                    quantity = parseQuantity(cell(columns.quantity)),
+                    quantity = quantity,
                     barcode = cleanBarcode(cell(columns.barcode)),
                     category = cell(columns.category)
                 )
@@ -209,15 +224,23 @@ object ProductImporter {
         return MoneyMath.parse(text, digits)
     }
 
-    private fun parseQuantity(text: String): Int {
+    /**
+     * Blank quantity means 0 stock; anything unparseable, fractional
+     * or negative is invalid (null) so the row is skipped with a
+     * warning instead of silently importing wrong stock. "50.0" from
+     * Excel is a valid whole quantity.
+     */
+    private fun parseQuantity(text: String): Int? {
         if (text.isBlank()) return 0
         val normalized = normalizeDigits(text)
             .replace(",", "").replace("٬", "").trim()
-        val value = normalized.toBigDecimalOrNull() ?: return 0
+        val value = normalized.toBigDecimalOrNull() ?: return null
+        if (value.signum() < 0) return null
         return try {
-            value.setScale(0, java.math.RoundingMode.HALF_UP).intValueExact()
+            value.setScale(0, java.math.RoundingMode.UNNECESSARY)
+                .intValueExact()
         } catch (e: ArithmeticException) {
-            0
+            null
         }
     }
 
@@ -308,22 +331,107 @@ object ProductImporter {
 
     // ---- XLSX (zip + XmlPullParser, no extra dependency) ----
 
+    /** Zip-bomb guard: max uncompressed bytes read per XLSX entry. */
+    private const val MAX_ENTRY_BYTES = 20 * 1024 * 1024
+
+    /** Zip-bomb guard: max uncompressed bytes read for the whole file. */
+    private const val MAX_TOTAL_BYTES = 60 * 1024 * 1024
+
     private fun unzipEntries(bytes: ByteArray): Map<String, ByteArray> {
         val entries = mutableMapOf<String, ByteArray>()
+        var totalRead = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 val name = entry.name.replace('\\', '/')
                 if (name == "xl/sharedStrings.xml" ||
+                    name == "xl/workbook.xml" ||
+                    name == "xl/_rels/workbook.xml.rels" ||
                     (name.startsWith("xl/worksheets/") &&
                         name.endsWith(".xml"))
                 ) {
-                    entries[name] = zip.readBytes()
+                    val data = readEntryCapped(zip, name)
+                    totalRead += data.size
+                    if (totalRead > MAX_TOTAL_BYTES) {
+                        throw IllegalStateException(
+                            "XLSX file too large when uncompressed"
+                        )
+                    }
+                    entries[name] = data
                 }
                 entry = zip.nextEntry
             }
         }
         return entries
+    }
+
+    /** Reads one zip entry, refusing more than [MAX_ENTRY_BYTES]. */
+    private fun readEntryCapped(
+        zip: ZipInputStream,
+        name: String
+    ): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var readTotal = 0
+        while (true) {
+            val read = zip.read(buffer)
+            if (read < 0) break
+            readTotal += read
+            if (readTotal > MAX_ENTRY_BYTES) {
+                throw IllegalStateException(
+                    "XLSX entry $name too large when uncompressed"
+                )
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    /**
+     * Picks the worksheet to import: the workbook's first sheet (via
+     * xl/workbook.xml + its rels) when that can be resolved, else
+     * xl/worksheets/sheet1.xml, else the first worksheet by name.
+     * Alphabetical order alone is wrong when a workbook's first
+     * visible sheet is stored as e.g. sheet2.xml.
+     */
+    private fun selectSheet(entries: Map<String, ByteArray>): String? {
+        val sheets = entries.keys.filter {
+            it.startsWith("xl/worksheets/") && it.endsWith(".xml")
+        }
+        if (sheets.isEmpty()) return null
+        workbookFirstSheet(entries)?.let { if (it in entries) return it }
+        if ("xl/worksheets/sheet1.xml" in entries) {
+            return "xl/worksheets/sheet1.xml"
+        }
+        return sheets.sorted().first()
+    }
+
+    /** Resolves the first <sheet> in workbook.xml through the rels. */
+    private fun workbookFirstSheet(
+        entries: Map<String, ByteArray>
+    ): String? {
+        val workbook = entries["xl/workbook.xml"]
+            ?.toString(Charsets.UTF_8) ?: return null
+        val rels = entries["xl/_rels/workbook.xml.rels"]
+            ?.toString(Charsets.UTF_8) ?: return null
+        val sheetTag = Regex("<sheet\\b[^>]*>").find(workbook)?.value
+            ?: return null
+        val relId = Regex("""r:id\s*=\s*"([^"]+)"""")
+            .find(sheetTag)?.groupValues?.get(1) ?: return null
+        for (tag in Regex("<Relationship\\b[^>]*>").findAll(rels)) {
+            val id = Regex("""\bId\s*=\s*"([^"]+)"""")
+                .find(tag.value)?.groupValues?.get(1)
+            if (id != relId) continue
+            val target = Regex("""\bTarget\s*=\s*"([^"]+)"""")
+                .find(tag.value)?.groupValues?.get(1) ?: return null
+            val clean = target.replace('\\', '/').trimStart('/')
+            return when {
+                clean.startsWith("xl/") -> clean
+                clean.startsWith("worksheets/") -> "xl/$clean"
+                else -> "xl/$clean"
+            }
+        }
+        return null
     }
 
     /** Each si element is one shared string; rich text runs are joined. */

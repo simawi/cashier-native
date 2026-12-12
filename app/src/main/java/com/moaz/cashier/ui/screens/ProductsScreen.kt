@@ -75,6 +75,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,9 +116,11 @@ import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.util.CsvExporter
 import com.moaz.cashier.util.ImportedProduct
 import com.moaz.cashier.util.ProductImporter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -158,8 +161,11 @@ fun ProductsScreen(
                         val name = queryDisplayName(context, uri)
                         val mime = context.contentResolver.getType(uri) ?: ""
                         val bytes = context.contentResolver
-                            .openInputStream(uri)?.use { it.readBytes() }
-                            ?: throw IllegalStateException("unreadable")
+                            .openInputStream(uri)?.use { input ->
+                                com.moaz.cashier.ui.components
+                                    .readBytesCapped(input)
+                            }
+                            ?: throw IllegalStateException("too-large-or-unreadable")
                         if (name.endsWith(".xlsx", ignoreCase = true) ||
                             mime.contains("spreadsheetml")
                         ) {
@@ -179,7 +185,11 @@ fun ProductsScreen(
                     )
                 } catch (e: Exception) {
                     viewModel.showMessage(
-                        tr("تعذّرت قراءة الملف — تأكد أنه CSV أو Excel صالح")
+                        if (e.message == "too-large-or-unreadable") {
+                            tr("تعذّرت قراءة الملف أو أنه أكبر من 25 ميغابايت — اختر ملفاً صالحاً")
+                        } else {
+                            tr("تعذّرت قراءة الملف — تأكد أنه CSV أو Excel صالح")
+                        }
                     )
                 } finally {
                     importing = false
@@ -300,9 +310,9 @@ fun ProductsScreen(
                         editing = null
                         showEditor = true
                     },
-                    containerColor = MzColors.Accent,
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(18.dp)
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(MzRadius.lg)
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
@@ -509,20 +519,25 @@ fun ProductsScreen(
                             text = tr("قالب الاستيراد"),
                             icon = Icons.Filled.Description,
                             onClick = {
-                                CsvExporter.shareTextFile(
-                                    context,
-                                    "cashier-products-template.csv",
-                                    ProductImporter.templateCsv(),
-                                    "text/csv",
-                                    tr("مشاركة قالب استيراد المنتجات")
-                                )
+                                if (!CsvExporter.shareTextFile(
+                                        context,
+                                        "cashier-products-template.csv",
+                                        ProductImporter.templateCsv(),
+                                        "text/csv",
+                                        tr("مشاركة قالب استيراد المنتجات")
+                                    )
+                                ) {
+                                    viewModel.showMessage(
+                                        tr("تعذّرت مشاركة الملف — حاول مجدداً")
+                                    )
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        tr("الاستيراد من ملف CSV أو Excel — نزّل القالب، عبّيه، ثم استورده. المنتج الموجود بنفس الباركود أو الاسم يتحدّث ولا يتكرر."),
+                        tr("الاستيراد من ملف CSV أو Excel — حمّل القالب، املأه، ثم استورده. المنتج الموجود بالباركود أو الاسم نفسه يُحدّث ولا يتكرر."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -629,6 +644,7 @@ fun ProductsScreen(
 
     importPreview?.let { preview ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { if (!importing) importPreview = null },
             icon = {
                 Icon(
@@ -698,7 +714,7 @@ fun ProductsScreen(
                     }
                     if (preview.rows.isEmpty()) {
                         Text(
-                            tr("ما في منتجات صالحة في الملف — راجع القالب وحاول تاني."),
+                            tr("لا توجد منتجات صالحة في الملف — راجع القالب وحاول مجدداً."),
                             color = cashierDangerColor()
                         )
                     }
@@ -716,15 +732,20 @@ fun ProductsScreen(
                                     preview.rows
                                 )
                                 importPreview = null
+                                viewModel.syncNow(silent = true)
                                 importReport = ImportReportUi(
                                     added = report.added,
                                     updated = report.updated,
                                     skipped = report.skipped,
                                     messages = report.messages
                                 )
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 viewModel.showMessage(
-                                    tr("فشل الاستيراد — لم تتغير المنتجات")
+                                    e.message?.takeIf { it.isNotBlank() }
+                                        ?.let { tr(it) }
+                                        ?: tr("فشل الاستيراد — لم تتغير المنتجات")
                                 )
                             } finally {
                                 importing = false
@@ -750,6 +771,7 @@ fun ProductsScreen(
 
     importReport?.let { report ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { importReport = null },
             icon = {
                 Icon(
@@ -809,6 +831,7 @@ fun ProductsScreen(
 
     toDelete?.let { product ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { toDelete = null },
             icon = {
                 Box(
@@ -896,6 +919,7 @@ private fun ProductFilterChip(
     onClick: () -> Unit
 ) {
     FilterChip(
+        shape = RoundedCornerShape(MzRadius.pill),
         selected = selected,
         onClick = onClick,
         modifier = Modifier.heightIn(min = 48.dp),
@@ -1093,29 +1117,29 @@ private fun ProductEditorSheet(
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
-    var name by remember(product?.id) { mutableStateOf(product?.name ?: "") }
-    var barcode by remember(product?.id) { mutableStateOf(product?.barcode ?: "") }
-    var category by remember(product?.id) { mutableStateOf(product?.category ?: "") }
-    var cost by remember(product?.id) {
+    var name by rememberSaveable(product?.id) { mutableStateOf(product?.name ?: "") }
+    var barcode by rememberSaveable(product?.id) { mutableStateOf(product?.barcode ?: "") }
+    var category by rememberSaveable(product?.id) { mutableStateOf(product?.category ?: "") }
+    var cost by rememberSaveable(product?.id) {
         mutableStateOf(
             product?.let { MoneyMath.formatPlain(it.costMinor, currency.digits) } ?: ""
         )
     }
-    var price by remember(product?.id) {
+    var price by rememberSaveable(product?.id) {
         mutableStateOf(
             product?.let { MoneyMath.formatPlain(it.priceMinor, currency.digits) } ?: ""
         )
     }
-    var stock by remember(product?.id) {
+    var stock by rememberSaveable(product?.id) {
         mutableStateOf(product?.stock?.toString() ?: "")
     }
-    var threshold by remember(product?.id) {
+    var threshold by rememberSaveable(product?.id) {
         mutableStateOf(product?.lowStockThreshold?.toString() ?: "5")
     }
-    var soldByWeight by remember(product?.id) {
+    var soldByWeight by rememberSaveable(product?.id) {
         mutableStateOf(product?.soldByWeight ?: false)
     }
-    var scaleCode by remember(product?.id) {
+    var scaleCode by rememberSaveable(product?.id) {
         mutableStateOf(product?.scaleCode ?: "")
     }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1125,15 +1149,15 @@ private fun ProductEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 760.dp)
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1346,7 +1370,7 @@ private fun ProductEditorSheet(
 
             error?.let {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MzRadius.sm),
                     color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.fillMaxWidth()
@@ -1642,8 +1666,21 @@ private fun VariantsSection(
             onSave = { variant ->
                 if (viewModel.isManager()) {
                     scope.launch {
-                        repository.saveVariant(variant)
+                        try {
+                            // Throws on a duplicate barcode.
+                            repository.saveVariant(variant)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            viewModel.showMessage(
+                                e.message?.takeIf { it.isNotBlank() }
+                                    ?.let { tr(it) }
+                                    ?: tr("تعذّر حفظ المتغير — حاول مجدداً")
+                            )
+                            return@launch
+                        }
                         viewModel.showMessage(tr("تم حفظ المتغير"))
+                        viewModel.syncNow(silent = true)
                     }
                 }
                 showEditor = false
@@ -1652,6 +1689,7 @@ private fun VariantsSection(
     }
     toDelete?.let { variant ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { toDelete = null },
             title = { Text(tr("حذف المتغير")) },
             text = {
@@ -1668,8 +1706,20 @@ private fun VariantsSection(
                     onClick = {
                         if (viewModel.isManager()) {
                             scope.launch {
-                                repository.deleteVariant(variant)
+                                try {
+                                    repository.deleteVariant(variant)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    viewModel.showMessage(
+                                        e.message?.takeIf { it.isNotBlank() }
+                                            ?.let { tr(it) }
+                                            ?: tr("تعذّر حذف المتغير — حاول مجدداً")
+                                    )
+                                    return@launch
+                                }
                                 viewModel.showMessage(tr("تم حذف المتغير"))
+                                viewModel.syncNow(silent = true)
                             }
                         }
                         toDelete = null
@@ -1698,30 +1748,31 @@ private fun VariantEditorDialog(
     onDismiss: () -> Unit,
     onSave: (ProductVariant) -> Unit
 ) {
-    var name by remember(variant?.id) { mutableStateOf(variant?.name ?: "") }
-    var price by remember(variant?.id) {
+    var name by rememberSaveable(variant?.id) { mutableStateOf(variant?.name ?: "") }
+    var price by rememberSaveable(variant?.id) {
         mutableStateOf(
             variant?.let {
                 MoneyMath.formatPlain(it.priceMinor, currency.digits)
             } ?: ""
         )
     }
-    var cost by remember(variant?.id) {
+    var cost by rememberSaveable(variant?.id) {
         mutableStateOf(
             variant?.let {
                 MoneyMath.formatPlain(it.costMinor, currency.digits)
             } ?: ""
         )
     }
-    var stock by remember(variant?.id) {
+    var stock by rememberSaveable(variant?.id) {
         mutableStateOf(variant?.stock?.toString() ?: "")
     }
-    var barcode by remember(variant?.id) {
+    var barcode by rememberSaveable(variant?.id) {
         mutableStateOf(variant?.barcode ?: "")
     }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
+        shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -1730,7 +1781,7 @@ private fun VariantEditorDialog(
         },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.imePadding().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AppTextField(
@@ -1798,7 +1849,7 @@ private fun VariantEditorDialog(
                 )
                 error?.let {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(MzRadius.sm),
                         color = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.fillMaxWidth()
@@ -1965,8 +2016,20 @@ private fun AddonsSection(
             onSave = { addon ->
                 if (viewModel.isManager()) {
                     scope.launch {
-                        repository.saveAddon(addon)
+                        try {
+                            repository.saveAddon(addon)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            viewModel.showMessage(
+                                e.message?.takeIf { it.isNotBlank() }
+                                    ?.let { tr(it) }
+                                    ?: tr("تعذّر حفظ الإضافة — حاول مجدداً")
+                            )
+                            return@launch
+                        }
                         viewModel.showMessage(tr("تم حفظ الإضافة"))
+                        viewModel.syncNow(silent = true)
                     }
                 }
                 showEditor = false
@@ -1975,6 +2038,7 @@ private fun AddonsSection(
     }
     toDelete?.let { addon ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { toDelete = null },
             title = { Text(tr("حذف الإضافة")) },
             text = {
@@ -1986,8 +2050,20 @@ private fun AddonsSection(
                     onClick = {
                         if (viewModel.isManager()) {
                             scope.launch {
-                                repository.deleteAddon(addon)
+                                try {
+                                    repository.deleteAddon(addon)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    viewModel.showMessage(
+                                        e.message?.takeIf { it.isNotBlank() }
+                                            ?.let { tr(it) }
+                                            ?: tr("تعذّر حذف الإضافة — حاول مجدداً")
+                                    )
+                                    return@launch
+                                }
                                 viewModel.showMessage(tr("تم حذف الإضافة"))
+                                viewModel.syncNow(silent = true)
                             }
                         }
                         toDelete = null
@@ -2016,18 +2092,19 @@ private fun AddonEditorDialog(
     onDismiss: () -> Unit,
     onSave: (ProductAddon) -> Unit
 ) {
-    var name by remember(addon?.id) { mutableStateOf(addon?.name ?: "") }
-    var price by remember(addon?.id) {
+    var name by rememberSaveable(addon?.id) { mutableStateOf(addon?.name ?: "") }
+    var price by rememberSaveable(addon?.id) {
         mutableStateOf(
             addon?.let {
                 MoneyMath.formatPlain(it.priceMinor, currency.digits)
             } ?: ""
         )
     }
-    var active by remember(addon?.id) { mutableStateOf(addon?.active ?: true) }
+    var active by rememberSaveable(addon?.id) { mutableStateOf(addon?.active ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
+        shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -2076,7 +2153,7 @@ private fun AddonEditorDialog(
                 }
                 error?.let {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(MzRadius.sm),
                         color = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.fillMaxWidth()

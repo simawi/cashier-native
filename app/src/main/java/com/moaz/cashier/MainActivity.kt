@@ -7,9 +7,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
@@ -47,6 +51,7 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
@@ -80,7 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -116,6 +122,11 @@ import com.moaz.cashier.ui.screens.VerifyEmailScreen
 import com.moaz.cashier.ui.theme.CashierTheme
 import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzElevation
+import com.moaz.cashier.ui.theme.MzMotion
+import com.moaz.cashier.ui.theme.MzRadius
+import com.moaz.cashier.ui.theme.MzSpacing
+import kotlinx.coroutines.launch
 
 private data class MainTab(
     val route: String,
@@ -158,10 +169,19 @@ class MainActivity : ComponentActivity() {
                     val snackbarHostState = remember { SnackbarHostState() }
                     val uiMessage by viewModel.uiMessage.collectAsState()
 
+                    // Clear immediately and show from a separate
+                    // scope: an identical message arriving while one
+                    // is showing would otherwise be conflated by the
+                    // StateFlow and never appear. Each emission now
+                    // queues its own snackbar.
+                    val snackbarScope =
+                        androidx.compose.runtime.rememberCoroutineScope()
                     LaunchedEffect(uiMessage) {
                         uiMessage?.let { message ->
-                            snackbarHostState.showSnackbar(message)
                             viewModel.clearUiMessage()
+                            snackbarScope.launch {
+                                snackbarHostState.showSnackbar(message)
+                            }
                         }
                     }
 
@@ -314,7 +334,7 @@ class MainActivity : ComponentActivity() {
                                     title = { Text(tr("تسجيل الخروج")) },
                                     text = {
                                         Text(
-                                            tr("متأكد إنك عايز تسجّل خروج؟ حتتحتاج الإيميل وكلمة السر للدخول تاني.")
+                                            tr("هل أنت متأكد من تسجيل الخروج؟ ستحتاج إلى البريد الإلكتروني وكلمة السر لتسجيل الدخول مجدداً.")
                                         )
                                     },
                                     confirmButton = {
@@ -353,6 +373,7 @@ class MainActivity : ComponentActivity() {
                                     AppSnackbarHost(snackbarHostState)
                                 },
                                 topBar = {
+                                  Column {
                                     TopAppBar(
                                         colors = TopAppBarDefaults.topAppBarColors(
                                             containerColor =
@@ -373,11 +394,11 @@ class MainActivity : ComponentActivity() {
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(
-                                                            RoundedCornerShape(9.dp)
+                                                            RoundedCornerShape(MzRadius.sm)
                                                         )
-                                                        .background(Color.Black)
+                                                        .background(MzColors.DarkBackground)
                                                         .padding(
-                                                            horizontal = 5.dp,
+                                                            horizontal = MzSpacing.xs,
                                                             vertical = 2.dp
                                                         )
                                                 ) {
@@ -400,7 +421,7 @@ class MainActivity : ComponentActivity() {
                                                 if (logoBitmap != null) {
                                                     Spacer(
                                                         modifier =
-                                                            Modifier.width(8.dp)
+                                                            Modifier.width(MzSpacing.sm)
                                                     )
                                                     Image(
                                                         bitmap = logoBitmap
@@ -413,12 +434,12 @@ class MainActivity : ComponentActivity() {
                                                             .size(36.dp)
                                                             .clip(
                                                                 RoundedCornerShape(
-                                                                    10.dp
+                                                                    MzRadius.md
                                                                 )
                                                             )
                                                     )
                                                 }
-                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Spacer(modifier = Modifier.width(MzSpacing.md))
                                                 Column(
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -476,19 +497,30 @@ class MainActivity : ComponentActivity() {
                                                 selected = false,
                                                 onClick = { showLogoutConfirm = true }
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Spacer(modifier = Modifier.width(MzSpacing.xs))
                                         }
                                     )
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme
+                                            .outlineVariant.copy(alpha = 0.6f)
+                                    )
+                                  }
                                 },
                                 bottomBar = {
                                     // Bottom bar only on Compact; wider
                                     // windows use the navigation rail.
                                     if (isCompact) {
-                                    Surface(shadowElevation = 10.dp) {
+                                    Surface(shadowElevation = MzElevation.raised) {
+                                      Column {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme
+                                                .outlineVariant.copy(alpha = 0.6f)
+                                        )
                                         NavigationBar(
+                                            modifier = Modifier.height(86.dp),
                                             containerColor =
                                                 MaterialTheme.colorScheme.surface,
-                                            tonalElevation = 2.dp
+                                            tonalElevation = MzElevation.card
                                         ) {
                                             tabs.forEach { tab ->
                                                 val selected =
@@ -499,18 +531,37 @@ class MainActivity : ComponentActivity() {
                                                         navigateTo(tab.route)
                                                     },
                                                     icon = {
+                                                        val iconScale by animateFloatAsState(
+                                                            targetValue = if (selected) 1.18f else 1f,
+                                                            animationSpec = tween(
+                                                                MzMotion.fast,
+                                                                easing = FastOutSlowInEasing
+                                                            ),
+                                                            label = "navIconScale"
+                                                        )
                                                         Icon(
                                                             imageVector = if (selected) {
                                                                 tab.selectedIcon
                                                             } else {
                                                                 tab.unselectedIcon
                                                             },
-                                                            contentDescription = tab.label
+                                                            contentDescription = tab.label,
+                                                            modifier = Modifier.graphicsLayer {
+                                                                scaleX = iconScale
+                                                                scaleY = iconScale
+                                                            }
                                                         )
                                                     },
                                                     label = {
                                                         Text(
                                                             tab.label,
+                                                            style = MaterialTheme
+                                                                .typography.labelMedium,
+                                                            fontWeight = if (selected) {
+                                                                FontWeight.Bold
+                                                            } else {
+                                                                FontWeight.Medium
+                                                            },
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
@@ -541,6 +592,7 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         }
+                                      }
                                     }
                                     }
                                 }
@@ -564,6 +616,7 @@ class MainActivity : ComponentActivity() {
                                             containerColor =
                                                 MaterialTheme.colorScheme.surface
                                         ) {
+                                            Spacer(modifier = Modifier.height(MzSpacing.sm))
                                             tabs.forEach { tab ->
                                                 val selected =
                                                     currentRoute == tab.route
@@ -573,18 +626,37 @@ class MainActivity : ComponentActivity() {
                                                         navigateTo(tab.route)
                                                     },
                                                     icon = {
+                                                        val iconScale by animateFloatAsState(
+                                                            targetValue = if (selected) 1.18f else 1f,
+                                                            animationSpec = tween(
+                                                                MzMotion.fast,
+                                                                easing = FastOutSlowInEasing
+                                                            ),
+                                                            label = "navIconScale"
+                                                        )
                                                         Icon(
                                                             imageVector = if (selected) {
                                                                 tab.selectedIcon
                                                             } else {
                                                                 tab.unselectedIcon
                                                             },
-                                                            contentDescription = tab.label
+                                                            contentDescription = tab.label,
+                                                            modifier = Modifier.graphicsLayer {
+                                                                scaleX = iconScale
+                                                                scaleY = iconScale
+                                                            }
                                                         )
                                                     },
                                                     label = {
                                                         Text(
                                                             tab.label,
+                                                            style = MaterialTheme
+                                                                .typography.labelMedium,
+                                                            fontWeight = if (selected) {
+                                                                FontWeight.Bold
+                                                            } else {
+                                                                FontWeight.Medium
+                                                            },
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
@@ -615,6 +687,10 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         }
+                                        VerticalDivider(
+                                            color = MaterialTheme.colorScheme
+                                                .outlineVariant.copy(alpha = 0.6f)
+                                        )
                                     }
                                     Box(
                                         modifier = Modifier
@@ -629,8 +705,9 @@ class MainActivity : ComponentActivity() {
                                         val sign = if (
                                             com.moaz.cashier.ui.AppLanguage.isArabic
                                         ) -1 else 1
-                                        fadeIn(tween(220)) +
-                                            slideInHorizontally(tween(220)) {
+                                        fadeIn(tween(MzMotion.medium, easing = FastOutSlowInEasing)) +
+                                            scaleIn(tween(MzMotion.medium, easing = FastOutSlowInEasing), initialScale = 0.985f) +
+                                            slideInHorizontally(tween(MzMotion.medium, easing = FastOutSlowInEasing)) {
                                                 sign * it / 14
                                             }
                                     },
@@ -638,8 +715,9 @@ class MainActivity : ComponentActivity() {
                                         val sign = if (
                                             com.moaz.cashier.ui.AppLanguage.isArabic
                                         ) -1 else 1
-                                        fadeOut(tween(180)) +
-                                            slideOutHorizontally(tween(180)) {
+                                        fadeOut(tween(MzMotion.fast + 30, easing = FastOutSlowInEasing)) +
+                                            scaleOut(tween(MzMotion.fast + 30, easing = FastOutSlowInEasing), targetScale = 0.99f) +
+                                            slideOutHorizontally(tween(MzMotion.fast + 30, easing = FastOutSlowInEasing)) {
                                                 -sign * it / 18
                                             }
                                     },
@@ -647,8 +725,9 @@ class MainActivity : ComponentActivity() {
                                         val sign = if (
                                             com.moaz.cashier.ui.AppLanguage.isArabic
                                         ) -1 else 1
-                                        fadeIn(tween(220)) +
-                                            slideInHorizontally(tween(220)) {
+                                        fadeIn(tween(MzMotion.medium, easing = FastOutSlowInEasing)) +
+                                            scaleIn(tween(MzMotion.medium, easing = FastOutSlowInEasing), initialScale = 0.985f) +
+                                            slideInHorizontally(tween(MzMotion.medium, easing = FastOutSlowInEasing)) {
                                                 -sign * it / 14
                                             }
                                     },
@@ -656,8 +735,9 @@ class MainActivity : ComponentActivity() {
                                         val sign = if (
                                             com.moaz.cashier.ui.AppLanguage.isArabic
                                         ) -1 else 1
-                                        fadeOut(tween(180)) +
-                                            slideOutHorizontally(tween(180)) {
+                                        fadeOut(tween(MzMotion.fast + 30, easing = FastOutSlowInEasing)) +
+                                            scaleOut(tween(MzMotion.fast + 30, easing = FastOutSlowInEasing), targetScale = 0.99f) +
+                                            slideOutHorizontally(tween(MzMotion.fast + 30, easing = FastOutSlowInEasing)) {
                                                 sign * it / 18
                                             }
                                     }
@@ -785,13 +865,13 @@ private fun LoadingScreen() {
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 28.dp)
+            modifier = Modifier.padding(horizontal = MzSpacing.xxl)
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color.Black)
-                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(MzRadius.xl))
+                    .background(MzColors.DarkBackground)
+                    .padding(horizontal = MzSpacing.lg, vertical = MzSpacing.sm)
             ) {
                 Image(
                     painter = painterResource(
@@ -804,11 +884,11 @@ private fun LoadingScreen() {
                         .width(220.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.xl))
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.md))
             Text(
                 tr("جارٍ تجهيز CASHIER by MZ…"),
                 style = MaterialTheme.typography.bodyMedium,
@@ -823,10 +903,10 @@ private fun LoadingScreen() {
 private fun AppSnackbarHost(hostState: SnackbarHostState) {
     SnackbarHost(hostState = hostState) { data ->
         Snackbar(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.padding(horizontal = MzSpacing.md, vertical = MzSpacing.sm),
+            shape = RoundedCornerShape(MzRadius.lg),
             containerColor = MzColors.PrimaryDark,
-            contentColor = Color.White
+            contentColor = MzColors.CardSurface
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -835,7 +915,7 @@ private fun AppSnackbarHost(hostState: SnackbarHostState) {
                     tint = MzColors.Cyan,
                     modifier = Modifier.size(21.dp)
                 )
-                Spacer(modifier = Modifier.width(9.dp))
+                Spacer(modifier = Modifier.width(MzSpacing.sm))
                 Text(
                     data.visuals.message,
                     style = MaterialTheme.typography.bodyMedium,
@@ -877,13 +957,13 @@ private fun SyncStatusPill(
         }
     )
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(MzRadius.pill),
         color = color.copy(alpha = 0.11f),
         contentColor = color,
-        modifier = Modifier.padding(horizontal = 2.dp)
+        modifier = Modifier.padding(horizontal = MzSpacing.xs)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = MzSpacing.sm, vertical = MzSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp))
@@ -922,7 +1002,7 @@ private fun TopBarIconButton(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        modifier = Modifier.padding(horizontal = 2.dp)
+        modifier = Modifier.padding(horizontal = MzSpacing.xs)
     ) {
         IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
             Icon(icon, contentDescription = description, modifier = Modifier.size(21.dp))

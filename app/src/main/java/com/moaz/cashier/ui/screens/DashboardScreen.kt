@@ -4,7 +4,11 @@ import androidx.compose.material3.Icon
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -51,7 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +78,10 @@ import com.moaz.cashier.ui.components.StatCard
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MoneyLargeStyle
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzGradients
+import com.moaz.cashier.ui.theme.MzMotion
+import com.moaz.cashier.ui.theme.MzRadius
+import com.moaz.cashier.ui.theme.MzSpacing
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -123,7 +132,7 @@ fun DashboardScreen(
                 CircularProgressIndicator(
                     color = MaterialTheme.colorScheme.primary
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(MzSpacing.md))
                 Text(
                     tr("جارٍ تحميل لوحة التحكم…"),
                     style = MaterialTheme.typography.bodyMedium,
@@ -188,8 +197,8 @@ fun DashboardScreen(
     AdaptiveMaxWidth(maxWidth = 1200.dp) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(start = MzSpacing.screen, end = MzSpacing.screen, top = MzSpacing.md, bottom = MzSpacing.xxl),
+        verticalArrangement = Arrangement.spacedBy(MzSpacing.lg)
     ) {
         item {
             DashboardHero(
@@ -209,7 +218,7 @@ fun DashboardScreen(
                 title = tr("إجراءات سريعة"),
                 subtitle = tr("ابدأ أهم عملية في ثوانٍ")
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.sm))
             // Same actions/callbacks as before; only the column count
             // changes with width (2 Compact, 3 Medium/Expanded).
             val roleActions: List<@Composable (Modifier) -> Unit> =
@@ -230,7 +239,7 @@ fun DashboardScreen(
                                 title = tr("منتج جديد"),
                                 subtitle = tr("إضافة للمخزون"),
                                 icon = Icons.Filled.Add,
-                                color = Color(0xFF0F766E),
+                                color = MaterialTheme.colorScheme.tertiary,
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.ADD_PRODUCT) }
                             )
@@ -240,7 +249,7 @@ fun DashboardScreen(
                                 title = tr("عميل جديد"),
                                 subtitle = tr("تسجيل عميل"),
                                 icon = Icons.Filled.PersonAdd,
-                                color = Color(0xFF7C3AED),
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
                             )
@@ -250,7 +259,7 @@ fun DashboardScreen(
                                 title = tr("مصروف جديد"),
                                 subtitle = tr("تسجيل مصروف"),
                                 icon = Icons.Filled.ReceiptLong,
-                                color = Color(0xFFEA580C),
+                                color = MzColors.Warning,
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.ADD_EXPENSE) }
                             )
@@ -273,7 +282,7 @@ fun DashboardScreen(
                                 title = tr("عميل جديد"),
                                 subtitle = tr("تسجيل عميل"),
                                 icon = Icons.Filled.PersonAdd,
-                                color = Color(0xFF7C3AED),
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
                             )
@@ -283,7 +292,7 @@ fun DashboardScreen(
                                 title = tr("المنتجات"),
                                 subtitle = trf("%s منتج", products.size),
                                 icon = Icons.Filled.Inventory,
-                                color = Color(0xFF0F766E),
+                                color = MaterialTheme.colorScheme.tertiary,
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
                             )
@@ -293,7 +302,7 @@ fun DashboardScreen(
                                 title = tr("العملاء"),
                                 subtitle = trf("%s عميل", customers.size),
                                 icon = Icons.Filled.People,
-                                color = Color(0xFF2563EB),
+                                color = MzColors.Accent,
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
                             )
@@ -306,7 +315,7 @@ fun DashboardScreen(
                         title = tr("الفواتير والمرتجعات"),
                         subtitle = tr("سجل البيع والإرجاع"),
                         icon = Icons.Filled.AssignmentReturn,
-                        color = Color(0xFF2563EB),
+                        color = MzColors.Accent,
                         modifier = modifier,
                         onClick = { onAction(DashboardAction.OPEN_SALES_HISTORY) }
                     )
@@ -316,7 +325,7 @@ fun DashboardScreen(
                         title = tr("الوردية والصندوق"),
                         subtitle = tr("فتح وإغلاق وتقرير Z"),
                         icon = Icons.Filled.PointOfSale,
-                        color = Color(0xFF0F766E),
+                        color = MaterialTheme.colorScheme.tertiary,
                         modifier = modifier,
                         onClick = { onAction(DashboardAction.OPEN_SHIFT) }
                     )
@@ -330,13 +339,13 @@ fun DashboardScreen(
                         // invoices/shift row (previously a separate item).
                         Spacer(
                             modifier = Modifier.height(
-                                if (isCompactWidth && rowIndex == 2) 18.dp else 10.dp
+                                if (isCompactWidth && rowIndex == 2) MzSpacing.lg else MzSpacing.sm
                             )
                         )
                     }
                     Row(
                         modifier = Modifier.height(IntrinsicSize.Max),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(MzSpacing.sm)
                     ) {
                         rowActions.forEach { action ->
                             action(Modifier.weight(1f).fillMaxHeight())
@@ -357,13 +366,13 @@ fun DashboardScreen(
                     actionLabel = tr("التقارير"),
                     onAction = { onAction(DashboardAction.OPEN_REPORTS) }
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(MzSpacing.sm))
                 if (todayReport == null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(MzSpacing.sm)) {
                         (0 until 4).chunked(kpiColumns).forEach { rowIndexes ->
                             Row(
                                 modifier = Modifier.height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(MzSpacing.sm)
                             ) {
                                 rowIndexes.forEach {
                                     LoadingSkeleton(
@@ -399,7 +408,7 @@ fun DashboardScreen(
                                 minor = todayExpensesMinor,
                                 currency = baseCurrency,
                                 icon = Icons.Filled.ReceiptLong,
-                                color = Color(0xFFEA580C),
+                                color = MzColors.Warning,
                                 subtitle = tr("كل مصروفات اليوم"),
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.OPEN_EXPENSES) }
@@ -435,11 +444,11 @@ fun DashboardScreen(
                             )
                         }
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(MzSpacing.sm)) {
                         kpiCards.chunked(kpiColumns).forEach { rowCards ->
                             Row(
                                 modifier = Modifier.height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(MzSpacing.sm)
                             ) {
                                 rowCards.forEach { card ->
                                     card(Modifier.weight(1f).fillMaxHeight())
@@ -458,7 +467,7 @@ fun DashboardScreen(
                     // Expanded (manager): chart and recent sales side by
                     // side; the recent-sales section below is then skipped.
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(MzSpacing.md),
                         verticalAlignment = Alignment.Top
                     ) {
                         Box(modifier = Modifier.weight(1.2f)) {
@@ -501,10 +510,10 @@ fun DashboardScreen(
                     title = tr("ملخص عملك"),
                     subtitle = tr("ما تحتاجه لإكمال يومك بسرعة")
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(MzSpacing.sm))
                 Row(
                     modifier = Modifier.height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(MzSpacing.sm)
                 ) {
                     SummaryCountCard(
                         label = tr("عملياتك اليوم"),
@@ -541,7 +550,7 @@ fun DashboardScreen(
                                 color = MzColors.Warning,
                                 size = 44.dp
                             )
-                            Spacer(modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.size(MzSpacing.md))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     tr("تنبيه مخزون"),
@@ -558,7 +567,7 @@ fun DashboardScreen(
                                 color = MzColors.Warning
                             )
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(MzSpacing.md))
                         lowStock.take(3).forEach { product ->
                             Row(
                                 modifier = Modifier
@@ -567,7 +576,7 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 InitialAvatar(product.name, size = 38.dp)
-                                Spacer(modifier = Modifier.size(10.dp))
+                                Spacer(modifier = Modifier.size(MzSpacing.sm))
                                 Text(
                                     product.name,
                                     modifier = Modifier.weight(1f),
@@ -631,28 +640,34 @@ private fun DashboardHero(
     salesCount: Int,
     currency: com.moaz.cashier.money.CurrencyInfo
 ) {
+    // Animated counter: counts up to today's total on entry and
+    // tweens smoothly when a new sale lands. Float precision is
+    // guarded below so the settled value is the exact minor amount.
+    val animatedSales by animateFloatAsState(
+        targetValue = salesMinor.toFloat(),
+        animationSpec = tween(
+            durationMillis = MzMotion.slow * 2,
+            easing = FastOutSlowInEasing
+        ),
+        label = "heroSalesCounter"
+    )
+    val displayedSalesMinor =
+        if (animatedSales == salesMinor.toFloat()) {
+            salesMinor
+        } else {
+            animatedSales.toLong()
+        }
+    val heroBrush =
+        if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+            MzGradients.heroDark()
+        } else {
+            MzGradients.hero()
+        }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.extraLarge)
-            .background(
-                Brush.horizontalGradient(
-                    // Dark at the reading start in both directions.
-                    colors = if (com.moaz.cashier.ui.AppLanguage.isArabic) {
-                        listOf(
-                            MzColors.Accent,
-                            MzColors.Primary,
-                            MzColors.PrimaryDark
-                        )
-                    } else {
-                        listOf(
-                            MzColors.PrimaryDark,
-                            MzColors.Primary,
-                            MzColors.Accent
-                        )
-                    }
-                )
-            )
+            .clip(RoundedCornerShape(MzRadius.xl))
+            .background(heroBrush)
     ) {
         Box(
             modifier = Modifier
@@ -668,15 +683,27 @@ private fun DashboardHero(
                 .offset(x = (-38).dp, y = 58.dp)
                 .size(132.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.10f))
+                .background(MzColors.CardSurface.copy(alpha = 0.10f))
         )
-        Column(modifier = Modifier.padding(20.dp)) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 56.dp, y = 72.dp)
+                .size(190.dp)
+                .clip(CircleShape)
+                .border(
+                    width = 1.5.dp,
+                    color = MzColors.CardSurface.copy(alpha = 0.16f),
+                    shape = CircleShape
+                )
+        )
+        Column(modifier = Modifier.padding(MzSpacing.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = trf("%s، %s", greeting, userName),
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
+                        color = MzColors.CardSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -684,34 +711,34 @@ private fun DashboardHero(
                     Text(
                         text = "$shopName  •  $dateText",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.88f),
+                        color = MzColors.CardSurface.copy(alpha = 0.88f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 StatusPill(
                     text = "CASHIER by MZ",
-                    color = Color.White,
+                    color = MzColors.CardSurface,
                     onDarkBackground = true
                 )
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.xl))
             Text(
                 salesLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.88f)
+                color = MzColors.CardSurface.copy(alpha = 0.88f)
             )
             Spacer(modifier = Modifier.height(4.dp))
             MoneyText(
-                minor = salesMinor,
+                minor = displayedSalesMinor,
                 currency = currency,
                 style = MoneyLargeStyle.copy(fontSize = 34.sp),
-                color = Color.White
+                color = MzColors.CardSurface
             )
             Spacer(modifier = Modifier.height(8.dp))
             StatusPill(
                 text = trf("%s عملية بيع اليوم", salesCount),
-                color = Color.White,
+                color = MzColors.CardSurface,
                 icon = Icons.Filled.ShoppingCart,
                 onDarkBackground = true
             )
@@ -730,12 +757,12 @@ private fun QuickActionCard(
 ) {
     AppCard(
         modifier = modifier,
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(MzSpacing.md),
         onClick = onClick
     ) {
         Column {
             IconBadge(icon = icon, color = color, size = 46.dp, iconSize = 24.dp)
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.md))
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
@@ -766,12 +793,12 @@ private fun SummaryCountCard(
 ) {
     AppCard(
         modifier = modifier,
-        contentPadding = PaddingValues(15.dp),
+        contentPadding = PaddingValues(MzSpacing.md),
         onClick = onClick
     ) {
         Column {
             IconBadge(icon = icon, color = color, size = 40.dp, iconSize = 21.dp)
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.md))
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
@@ -803,12 +830,12 @@ private fun RecentSaleCard(
     onPrint: () -> Unit = {}
 ) {
     val (label, icon, color) = when (sale.paymentMethod) {
-        "transfer" -> Triple(tr("تحويل"), Icons.Filled.SwapHoriz, Color(0xFF2563EB))
+        "transfer" -> Triple(tr("تحويل"), Icons.Filled.SwapHoriz, MzColors.Accent)
         "credit" -> Triple(tr("دين"), Icons.Filled.CreditCard, MzColors.Warning)
         "split" -> Triple(
-            tr("مقسّم"),
+            tr("دفع مقسّم"),
             Icons.Filled.AccountBalanceWallet,
-            Color(0xFF7C3AED)
+            MaterialTheme.colorScheme.primary
         )
         else -> Triple(tr("نقداً"), Icons.Filled.Payments, MzColors.Success)
     }
@@ -820,11 +847,11 @@ private fun RecentSaleCard(
     }
     AppCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        contentPadding = PaddingValues(horizontal = MzSpacing.md, vertical = MzSpacing.sm)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(icon = icon, color = color, size = 44.dp)
-            Spacer(modifier = Modifier.size(12.dp))
+            Spacer(modifier = Modifier.size(MzSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     trf("عملية بيع #%s", sale.id),
@@ -851,7 +878,7 @@ private fun RecentSaleCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 StatusPill(text = label, color = color)
             }
-            Spacer(modifier = Modifier.size(4.dp))
+            Spacer(modifier = Modifier.size(MzSpacing.xs))
             androidx.compose.material3.IconButton(onClick = onPrint) {
                 Icon(
                     Icons.Filled.Print,
@@ -877,7 +904,7 @@ private fun SevenDayChartCard(
                 actionLabel = tr("عرض الكل"),
                 onAction = onOpenReports
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.md))
             if (dailyTotals == null) {
                 LoadingSkeleton(height = 176.dp)
             } else {
@@ -919,7 +946,7 @@ private fun EmptyRecentSalesCard() {
                 size = 48.dp,
                 iconSize = 25.dp
             )
-            Spacer(modifier = Modifier.size(12.dp))
+            Spacer(modifier = Modifier.size(MzSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     tr("جاهز لأول عملية بيع"),
@@ -944,7 +971,7 @@ private fun RecentSalesColumn(
     onOpenReports: () -> Unit,
     onPrint: (Sale) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(MzSpacing.md)) {
         RecentSalesHeader(
             recentEmpty = recentSales.isEmpty(),
             isManager = isManager,

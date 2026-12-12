@@ -1,19 +1,26 @@
 package com.moaz.cashier.sync
 
 import com.moaz.cashier.ui.tr
-import com.moaz.cashier.ui.trf
 
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.moaz.cashier.data.AppDatabase
 import com.moaz.cashier.data.CurrencyRate
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.Expense
 import com.moaz.cashier.data.Payment
 import com.moaz.cashier.data.Product
+import com.moaz.cashier.data.ProductAddon
+import com.moaz.cashier.data.ProductVariant
+import com.moaz.cashier.data.PromoCode
+import com.moaz.cashier.data.Purchase
+import com.moaz.cashier.data.PurchaseItem
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.data.Setting
+import com.moaz.cashier.data.Supplier
+import com.moaz.cashier.data.SupplierPayment
 import com.moaz.cashier.data.SettingKeys
 import com.moaz.cashier.data.SyncOps
 import kotlinx.coroutines.CancellationException
@@ -27,10 +34,20 @@ sealed class SyncResult {
     /** No signed-in owner account — sync cannot run. */
     object NotSignedIn : SyncResult()
 
-    data class Success(val pushed: Int, val pulled: Int) : SyncResult()
+    data class Success(
+        val pushed: Int,
+        val pulled: Int,
+        /** Outbox rows quarantined after repeated failures (see SyncEngine). */
+        val quarantined: Int = 0
+    ) : SyncResult()
 
     /** Some rows synced, then a failure stopped the run. Queue keeps the rest. */
-    data class Partial(val pushed: Int, val pulled: Int, val error: String) : SyncResult()
+    data class Partial(
+        val pushed: Int,
+        val pulled: Int,
+        val error: String,
+        val quarantined: Int = 0
+    ) : SyncResult()
 
     data class Failed(val error: String) : SyncResult()
 }
@@ -41,16 +58,31 @@ sealed class SyncResult {
  * Local changes are recorded in the sync_queue outbox by the repository, in
  * the same transaction as the change. This engine is the only place that
  * talks to the network:
- *  - PUSH: writes pending outbox rows to Firestore, marking each row synced;
- *    stops at the first failure and records the error on that row.
- *  - PULL: fetches each collection and applies documents locally by id
- *    (last-write-wins; deletes made on other devices are not propagated).
- *    Pulled rows are written through the DAOs directly, bypassing the
- *    repository, so they are never queued back into the outbox.
+ *  - PUSH: writes pending outbox rows to Firestore in batches of 200,
+ *    repeating until the queue is empty (capped, see MAX_PUSH_BATCHES),
+ *    marking each row synced. A network/permission failure stops the run
+ *    and records the error on that row. Rows that have already failed
+ *    [MAX_ATTEMPTS] times are quarantined: skipped so one poison row can
+ *    never block everything behind it, and counted in the result.
+ *  - PULL: only after the push loop drains, fetches each collection from
+ *    the SERVER (never the Firestore cache, so a stale cache can never
+ *    overwrite newer local rows or stamp a fake "last sync") and applies
+ *    documents locally by id (last-write-wins; deletes made on other
+ *    devices are not propagated). Entities that still have a pending
+ *    outbox row (e.g. quarantined) are skipped, so pull never clobbers a
+ *    local change that has not reached the server yet. Pulled rows are
+ *    written through the DAOs directly, bypassing the repository, so they
+ *    are never queued back into the outbox.
  *
- * Data layout: shops/{ownerUid}/{collection}/{docId}, where collection is
- * the outbox entityType (products, customers, sales, sale_items, expenses,
- * payments, currencies) and docId is the entityId as a string — except
+ * Data layout: shops/{ownerUid}/{collection}/{docId}. Collection names
+ * follow the existing convention — the plural table name: products,
+ * customers, sales, sale_items, expenses, payments, currencies,
+ * sale_returns, sale_return_items, product_variants, product_addons,
+ * promo_codes, suppliers, purchases, purchase_items, supplier_payments.
+ * Outbox entityTypes for the newer tables may be singular
+ * (product_variant, product_addon, promo_code, supplier, purchase,
+ * purchase_item, supplier_payment); [collectionFor] pluralizes them to
+ * the names above. docId is the entityId as a string — except
  * currencies, whose docId is the currency code taken from the payload.
  * Document fields are the parsed JSON payload map (numbers stay [Long]).
  * Security rules (see README) only let the signed-in owner read/write
@@ -80,81 +112,223 @@ class SyncEngine(private val db: AppDatabase) {
 
         var pushed = 0
         var pulled = 0
+        // Distinct quarantined outbox row ids seen in this run.
+        val quarantinedIds = mutableSetOf<Long>()
         try {
             val shop = FirebaseFirestore.getInstance()
                 .collection("shops").document(ownerUid)
 
-            // ---- PUSH pending outbox rows, oldest first ----
-            val pending = db.syncQueueDao().pending(limit = 200)
-            for (entry in pending) {
-                val payload = JsonUtil.parse(entry.payload) as? Map<*, *>
-                val docId = docIdFor(entry.entityType, entry.entityId, payload)
-                if (payload == null || docId == null) {
-                    val error = tr("بيانات مزامنة غير صالحة")
-                    db.syncQueueDao().recordFailure(entry.id, error)
-                    return@withContext SyncResult.Partial(pushed, pulled, error)
+            // ---- PUSH pending outbox rows, oldest first, until drained ----
+            var batches = 0
+            var queueDrained = false
+            while (batches < MAX_PUSH_BATCHES) {
+                batches++
+                val pending = db.syncQueueDao().pending(limit = PUSH_BATCH_SIZE)
+                if (pending.isEmpty()) {
+                    queueDrained = true
+                    break
                 }
-                val doc = shop.collection(entry.entityType).document(docId)
-                // withTimeoutOrNull: Firestore calls can hang while offline.
-                // A timeout returns null and is treated as a failure; the
-                // outbox row stays pending for the next attempt.
-                val failure: String? = try {
-                    val done = withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
-                        if (entry.operation == SyncOps.DELETE) {
-                            doc.delete().await()
-                        } else {
-                            @Suppress("UNCHECKED_CAST")
-                            val data = payload as Map<String, Any>
-                            doc.set(data).await()
-                        }
-                        true
+                var progressed = false
+                for (entry in pending) {
+                    // Poison-pill quarantine: a row that keeps failing is
+                    // skipped (and counted) instead of blocking the queue.
+                    if (entry.attempts >= MAX_ATTEMPTS) {
+                        quarantinedIds.add(entry.id)
+                        continue
                     }
-                    // done == null means the call timed out (offline).
-                    if (done == true) null else OFFLINE_MESSAGE
+                    val payload = JsonUtil.parse(entry.payload) as? Map<*, *>
+                    val collection = collectionFor(entry.entityType)
+                    val docId = docIdFor(collection, entry.entityId, payload)
+                    if (payload == null || docId == null) {
+                        // Malformed row: record the failure and move on;
+                        // after MAX_ATTEMPTS it is quarantined above.
+                        db.syncQueueDao().recordFailure(
+                            entry.id, tr("بيانات مزامنة غير صالحة")
+                        )
+                        if (entry.attempts + 1 >= MAX_ATTEMPTS) {
+                            quarantinedIds.add(entry.id)
+                        }
+                        progressed = true
+                        continue
+                    }
+                    val doc = shop.collection(collection).document(docId)
+                    // withTimeoutOrNull: Firestore calls can hang while
+                    // offline. A timeout returns null and is treated as a
+                    // failure; the outbox row stays pending.
+                    // Systemic failures (offline, auth, permission) must
+                    // not count toward quarantine: five offline syncs
+                    // would otherwise quarantine healthy rows one by one.
+                    var systemicFailure = false
+                    val failure: String? = try {
+                        val done = withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
+                            if (entry.operation == SyncOps.DELETE) {
+                                doc.delete().await()
+                            } else {
+                                @Suppress("UNCHECKED_CAST")
+                                val data = payload as Map<String, Any>
+                                doc.set(data).await()
+                            }
+                            true
+                        }
+                        if (done == true) {
+                            null
+                        } else {
+                            systemicFailure = true
+                            OFFLINE_MESSAGE
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        systemicFailure = isSystemic(e)
+                        friendlyError(e)
+                    }
+                    if (failure == null) {
+                        db.syncQueueDao().markSynced(
+                            entry.id, System.currentTimeMillis()
+                        )
+                        pushed++
+                        progressed = true
+                    } else {
+                        // Network/permission failures are systemic: stop at
+                        // the first one; the queue keeps the rest. The row
+                        // still counts toward quarantine on later runs.
+                        if (!systemicFailure) {
+                            db.syncQueueDao().recordFailure(entry.id, failure)
+                            if (entry.attempts + 1 >= MAX_ATTEMPTS) {
+                                quarantinedIds.add(entry.id)
+                            }
+                        }
+                        return@withContext SyncResult.Partial(
+                            pushed, pulled, failure, quarantinedIds.size
+                        )
+                    }
+                }
+                // A batch of only quarantined rows makes no progress; the
+                // queue is as drained as it can get this run.
+                if (!progressed) {
+                    queueDrained = true
+                    break
+                }
+            }
+            if (!queueDrained) {
+                // Batch cap hit with rows still pending: do not pull over
+                // unpushed local changes and do not stamp last-sync.
+                return@withContext SyncResult.Partial(
+                    pushed, pulled,
+                    tr("تبقّت عناصر كثيرة بانتظار الرفع — شغّل المزامنة مجدداً"),
+                    quarantinedIds.size
+                )
+            }
+
+            // Entities still pending (quarantined rows, or rows queued
+            // while pushing) must not be overwritten by pull.
+            val pendingKeys = pendingEntityKeys()
+
+            // ---- PULL remote documents (server only) and apply by id ----
+            for (collection in PULL_COLLECTIONS) {
+                val snapshot = try {
+                    withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
+                        shop.collection(collection).get(Source.SERVER).await()
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    friendlyError(e)
-                }
-                if (failure == null) {
-                    db.syncQueueDao().markSynced(entry.id, System.currentTimeMillis())
-                    pushed++
-                } else {
-                    // Stop at the first failure; the queue keeps the rest.
-                    db.syncQueueDao().recordFailure(entry.id, failure)
-                    return@withContext SyncResult.Partial(pushed, pulled, failure)
-                }
-            }
-
-            // ---- PULL remote documents and apply by id ----
-            for (collection in PULL_COLLECTIONS) {
-                val snapshot = withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
-                    shop.collection(collection).get().await()
-                } ?: return@withContext failureResult(pushed, pulled, OFFLINE_MESSAGE)
+                    return@withContext failureResult(
+                        pushed, pulled, friendlyError(e), quarantinedIds.size
+                    )
+                } ?: return@withContext failureResult(
+                    pushed, pulled, OFFLINE_MESSAGE, quarantinedIds.size
+                )
                 val rows = snapshot.documents.mapNotNull { it.data }
-                pulled += applyPulledRows(collection, rows)
+                pulled += applyPulledRows(collection, rows, pendingKeys)
             }
 
-            db.settingDao().upsert(
-                Setting(SettingKeys.LAST_SYNC_AT, System.currentTimeMillis().toString())
-            )
             // Housekeeping: drop synced outbox rows older than 30 days.
             db.syncQueueDao().deleteSyncedBefore(
                 System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
             )
-            SyncResult.Success(pushed, pulled)
+            if (quarantinedIds.isNotEmpty()) {
+                // Not a full success: leave LAST_SYNC_AT untouched so the
+                // manager can see the sync never fully completed.
+                return@withContext SyncResult.Partial(
+                    pushed, pulled,
+                    tr("اكتملت المزامنة مع عزل عناصر فشلت مراراً"),
+                    quarantinedIds.size
+                )
+            }
+            // Only a complete push + server pull stamps last-sync; cache
+            // reads and failures above never reach this line.
+            db.settingDao().upsert(
+                Setting(SettingKeys.LAST_SYNC_AT, System.currentTimeMillis().toString())
+            )
+            SyncResult.Success(pushed, pulled, quarantinedIds.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            failureResult(pushed, pulled, friendlyError(e))
+            failureResult(pushed, pulled, friendlyError(e), quarantinedIds.size)
         }
     }
 
-    private fun failureResult(pushed: Int, pulled: Int, error: String): SyncResult =
+    private fun failureResult(
+        pushed: Int,
+        pulled: Int,
+        error: String,
+        quarantined: Int = 0
+    ): SyncResult =
         if (pushed > 0 || pulled > 0) {
-            SyncResult.Partial(pushed, pulled, error)
+            SyncResult.Partial(pushed, pulled, error, quarantined)
         } else {
             SyncResult.Failed(error)
+        }
+
+    /**
+     * (collection, entityId) pairs that still have a pending outbox row.
+     * Currencies key on entityId 0 in the outbox, so their code is read
+     * from the payload and hashed into the key via [currencyKey].
+     */
+    private suspend fun pendingEntityKeys(): Set<Pair<String, Long>> {
+        val keys = mutableSetOf<Pair<String, Long>>()
+        for (entry in db.syncQueueDao().pending(limit = MAX_PENDING_KEYS)) {
+            val collection = collectionFor(entry.entityType)
+            if (collection == "currencies") {
+                val payload = JsonUtil.parse(entry.payload) as? Map<*, *>
+                val code = payload?.get("code") as? String
+                if (!code.isNullOrBlank()) {
+                    keys.add(collection to currencyKey(code))
+                }
+            } else {
+                keys.add(collection to entry.entityId)
+            }
+        }
+        return keys
+    }
+
+    private fun currencyKey(code: String): Long = code.hashCode().toLong()
+
+    /**
+     * Firestore collection for an outbox entityType. Existing types are
+     * already plural table names and pass through unchanged; the newer
+     * singular types are pluralized to the same convention.
+     */
+    private fun collectionFor(entityType: String): String =
+        when (entityType) {
+            "product_variant" -> "product_variants"
+            "product_addon" -> "product_addons"
+            "promo_code" -> "promo_codes"
+            "supplier" -> "suppliers"
+            "purchase" -> "purchases"
+            "purchase_item" -> "purchase_items"
+            "supplier_payment" -> "supplier_payments"
+            "product" -> "products"
+            "customer" -> "customers"
+            "sale" -> "sales"
+            "sale_item" -> "sale_items"
+            "expense" -> "expenses"
+            "payment" -> "payments"
+            "currency" -> "currencies"
+            "sale_return" -> "sale_returns"
+            "sale_return_item" -> "sale_return_items"
+            else -> entityType
         }
 
     /**
@@ -163,24 +337,48 @@ class SyncEngine(private val db: AppDatabase) {
      * (their outbox entityId is always 0). Null if a currency payload has
      * no usable code.
      */
-    private fun docIdFor(entityType: String, entityId: Long, payload: Map<*, *>?): String? =
-        if (entityType == "currencies") {
+    private fun docIdFor(collection: String, entityId: Long, payload: Map<*, *>?): String? =
+        if (collection == "currencies") {
             (payload?.get("code") as? String)?.takeIf { it.isNotBlank() }
                 ?: entityId.takeIf { it != 0L }?.toString()
         } else {
             entityId.toString()
         }
 
+    /** True for failures that say nothing about this row's validity. */
+    private fun isSystemic(e: Exception): Boolean =
+        when ((e as? FirebaseFirestoreException)?.code) {
+            FirebaseFirestoreException.Code.UNAVAILABLE,
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+            FirebaseFirestoreException.Code.UNAUTHENTICATED,
+            FirebaseFirestoreException.Code.PERMISSION_DENIED -> true
+            else -> false
+        }
+
     /** Short Arabic message for a sync failure; never leaks raw exceptions. */
     private fun friendlyError(e: Exception): String {
-        val code = (e as? FirebaseFirestoreException)?.code
-        return when (code) {
-            // Firestore not created in the console yet, rules not published,
-            // or the signed-in account does not own shops/{ownerUid}.
-            FirebaseFirestoreException.Code.PERMISSION_DENIED,
-            FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+        val firestoreError = e as? FirebaseFirestoreException
+        val code = firestoreError?.code
+        // "Firestore not created / API disabled" also surfaces as
+        // PERMISSION_DENIED, so use the server message to tell it apart
+        // from a genuine rules/ownership denial.
+        val raw = (e.message ?: "").lowercase()
+        val notEnabled = "has not been used" in raw ||
+            "is disabled" in raw ||
+            "not enabled" in raw ||
+            "does not exist" in raw ||
+            "database (default) does not exist" in raw
+        return when {
+            notEnabled ->
                 tr("المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console")
-            FirebaseFirestoreException.Code.UNAVAILABLE -> OFFLINE_MESSAGE
+            code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                tr("انتهت جلسة تسجيل الدخول — سجّل الدخول بحساب المدير ثم أعد المزامنة")
+            code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                tr("رفض Firestore الوصول — تأكد أن قواعد الأمان منشورة وأنك مسجّل بحساب المدير المالك")
+            code == FirebaseFirestoreException.Code.UNAVAILABLE ->
+                OFFLINE_MESSAGE
+            code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                OFFLINE_MESSAGE
             else -> tr("فشلت المزامنة، حاول مرة أخرى") +
                 (code?.let { " (${it.name})" } ?: "")
         }
@@ -194,10 +392,27 @@ class SyncEngine(private val db: AppDatabase) {
      */
     private suspend fun applyPulledRows(
         collection: String,
-        rows: List<Map<String, Any?>>
+        rows: List<Map<String, Any?>>,
+        pendingKeys: Set<Pair<String, Long>> = emptySet()
     ): Int {
         var applied = 0
         for (row in rows) {
+            // Never overwrite an entity that still has a pending local
+            // change (e.g. a quarantined outbox row) with the server copy.
+            if (collection == "currencies") {
+                val code = row.stringField("code")
+                if (code != null &&
+                    (collection to currencyKey(code)) in pendingKeys
+                ) {
+                    continue
+                }
+            } else {
+                val rowId = row.longField("id", 0)
+                // A document without a real local id would insert a fresh
+                // duplicate row on every pull; skip it as malformed.
+                if (rowId <= 0L) continue
+                if ((collection to rowId) in pendingKeys) continue
+            }
             try {
                 when (collection) {
                     "currencies" -> db.currencyDao().upsert(
@@ -220,7 +435,9 @@ class SyncEngine(private val db: AppDatabase) {
                             costMinor = row.longField("costMinor", 0),
                             priceMinor = row.longField("priceMinor", 0),
                             stock = row.intField("stock", 0),
-                            lowStockThreshold = row.intField("lowStockThreshold", 5)
+                            lowStockThreshold = row.intField("lowStockThreshold", 5),
+                            soldByWeight = row.boolField("soldByWeight"),
+                            scaleCode = row.stringField("scaleCode") ?: ""
                         )
                     )
                     "customers" -> db.customerDao().upsert(
@@ -246,6 +463,8 @@ class SyncEngine(private val db: AppDatabase) {
                             shiftId = row.longFieldOrNull("shiftId"),
                             currencyCode = row.stringField("currencyCode") ?: "SDG",
                             soldByName = row.stringField("soldByName") ?: "",
+                            promoCode = row.stringField("promoCode") ?: "",
+                            promoDiscountMinor = row.longField("promoDiscountMinor", 0),
                             voided = row.boolField("voided"),
                             createdAt = row.longField("createdAt", System.currentTimeMillis())
                         )
@@ -259,7 +478,11 @@ class SyncEngine(private val db: AppDatabase) {
                                 productName = row.stringField("productName") ?: "",
                                 priceMinor = row.longField("priceMinor", 0),
                                 costMinor = row.longField("costMinor", 0),
-                                quantity = row.intField("quantity", 1)
+                                quantity = row.intField("quantity", 1),
+                                variantId = row.longFieldOrNull("variantId"),
+                                variantName = row.stringField("variantName") ?: "",
+                                addonsText = row.stringField("addonsText") ?: "",
+                                weightGrams = row.intField("weightGrams", 0)
                             )
                         )
                     )
@@ -309,7 +532,87 @@ class SyncEngine(private val db: AppDatabase) {
                                 priceMinor = row.longField("priceMinor", 0),
                                 costMinor = row.longField("costMinor", 0),
                                 quantity = row.intField("quantity", 1),
-                                restocked = row.boolField("restocked")
+                                restocked = row.boolFieldOrDefault("restocked", true)
+                            )
+                        )
+                    )
+                    "product_variants" -> db.variantDao().upsert(
+                        ProductVariant(
+                            id = row.longField("id", 0),
+                            productId = row.longField("productId", 0),
+                            name = row.stringField("name") ?: continue,
+                            priceMinor = row.longField("priceMinor", 0),
+                            costMinor = row.longField("costMinor", 0),
+                            stock = row.intField("stock", 0),
+                            barcode = row.stringField("barcode") ?: ""
+                        )
+                    )
+                    "product_addons" -> db.addonDao().upsert(
+                        ProductAddon(
+                            id = row.longField("id", 0),
+                            productId = row.longField("productId", 0),
+                            name = row.stringField("name") ?: continue,
+                            priceMinor = row.longField("priceMinor", 0),
+                            active = row.boolFieldOrDefault("active", true)
+                        )
+                    )
+                    "promo_codes" -> db.promoDao().upsert(
+                        PromoCode(
+                            id = row.longField("id", 0),
+                            code = row.stringField("code") ?: continue,
+                            type = row.stringField("type") ?: "percent",
+                            value = row.longField("value", 0),
+                            minTotalMinor = row.longField("minTotalMinor", 0),
+                            expiryAt = row.longField("expiryAt", 0),
+                            usageLimit = row.intField("usageLimit", 0),
+                            usedCount = row.intField("usedCount", 0),
+                            active = row.boolFieldOrDefault("active", true)
+                        )
+                    )
+                    "suppliers" -> db.supplierDao().upsert(
+                        Supplier(
+                            id = row.longField("id", 0),
+                            name = row.stringField("name") ?: continue,
+                            phone = row.stringField("phone") ?: "",
+                            note = row.stringField("note") ?: ""
+                        )
+                    )
+                    "purchases" -> db.purchaseDao().upsertPurchase(
+                        Purchase(
+                            id = row.longField("id", 0),
+                            supplierId = row.longField("supplierId", 0),
+                            totalMinor = row.longField("totalMinor", 0),
+                            paidMinor = row.longField("paidMinor", 0),
+                            note = row.stringField("note") ?: "",
+                            createdByName = row.stringField("createdByName") ?: "",
+                            createdAt = row.longField(
+                                "createdAt", System.currentTimeMillis()
+                            )
+                        )
+                    )
+                    "purchase_items" -> db.purchaseDao().upsertItems(
+                        listOf(
+                            PurchaseItem(
+                                id = row.longField("id", 0),
+                                purchaseId = row.longField("purchaseId", 0),
+                                productId = row.longField("productId", 0),
+                                productName = row.stringField("productName") ?: "",
+                                costMinor = row.longField("costMinor", 0),
+                                quantity = row.intField("quantity", 0)
+                            )
+                        )
+                    )
+                    "supplier_payments" -> db.purchaseDao().upsertPayment(
+                        SupplierPayment(
+                            id = row.longField("id", 0),
+                            supplierId = row.longField("supplierId", 0),
+                            amountMinor = row.longField("amountMinor", 0),
+                            method = row.stringField("method") ?: "cash",
+                            note = row.stringField("note") ?: "",
+                            recordedByName =
+                                row.stringField("recordedByName") ?: "",
+                            createdAt = row.longField(
+                                "createdAt", System.currentTimeMillis()
                             )
                         )
                     )
@@ -350,20 +653,38 @@ class SyncEngine(private val db: AppDatabase) {
         longField(key, default.toLong()).toInt()
 
     private fun Map<*, *>.boolField(key: String): Boolean =
+        boolFieldOrDefault(key, false)
+
+    private fun Map<*, *>.boolFieldOrDefault(key: String, default: Boolean): Boolean =
         when (val value = this[key]) {
             is Boolean -> value
             is Long -> value != 0L
             is Int -> value != 0
-            else -> false
+            is String -> value.equals("true", ignoreCase = true) || value == "1"
+            else -> default
         }
 
     companion object {
         /** Pull order respects references (sales before their items). */
         private val PULL_COLLECTIONS = listOf(
-            "currencies", "products", "customers",
+            "currencies", "products", "product_variants", "product_addons",
+            "customers", "promo_codes", "suppliers",
             "sales", "sale_items", "expenses", "payments",
-            "sale_returns", "sale_return_items"
+            "sale_returns", "sale_return_items",
+            "purchases", "purchase_items", "supplier_payments"
         )
+
+        /** Outbox rows pushed per batch; batches repeat until drained. */
+        private const val PUSH_BATCH_SIZE = 200
+
+        /** Safety cap on push batches per run (50 x 200 = 10,000 rows). */
+        private const val MAX_PUSH_BATCHES = 50
+
+        /** Failures after which an outbox row is quarantined (skipped). */
+        private const val MAX_ATTEMPTS = 5
+
+        /** Upper bound when listing still-pending entities before pull. */
+        private const val MAX_PENDING_KEYS = 10_000
 
         /** Per-call network timeout so offline sync never hangs the UI. */
         private const val NETWORK_TIMEOUT_MS = 20_000L

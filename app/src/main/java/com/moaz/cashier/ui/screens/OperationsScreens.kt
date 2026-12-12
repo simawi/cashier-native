@@ -75,7 +75,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -114,11 +113,14 @@ import com.moaz.cashier.ui.components.SearchField
 import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.SectionHeader
 import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.util.InvoicePrinter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -135,7 +137,7 @@ import kotlinx.coroutines.launch
 private fun paymentLabel(method: String): String = when (method) {
     "transfer" -> tr("تحويل")
     "credit" -> tr("دين")
-    "split" -> tr("مقسّم")
+    "split" -> tr("دفع مقسّم")
     else -> tr("نقداً")
 }
 
@@ -148,25 +150,17 @@ private fun paymentIcon(method: String): ImageVector = when (method) {
 
 @Composable
 private fun successColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFF4ADE80)
-    } else {
-        MzColors.Success
-    }
+    readableSemanticColor(MzColors.Success)
 
 @Composable
 private fun warningColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFFFBBF24)
-    } else {
-        MzColors.Warning
-    }
+    readableSemanticColor(MzColors.Warning)
 
 @Composable
 private fun paymentColor(method: String): Color = when (method) {
-    "transfer" -> Color(0xFF3B82F6)
+    "transfer" -> MaterialTheme.colorScheme.secondary
     "credit" -> warningColor()
-    "split" -> Color(0xFF8B5CF6)
+    "split" -> MaterialTheme.colorScheme.tertiary
     else -> successColor()
 }
 
@@ -282,7 +276,19 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     var selected by remember { mutableStateOf<Sale?>(null) }
 
     val customerNames = remember(customers) { customers.associate { it.id to it.name } }
-    val filtered = remember(sales, query, customerNames) {
+    // Employees only see their own sales; managers see everything.
+    val isManagerUser = currentUser?.isManager == true
+    val ownName = currentUser?.name?.trim().orEmpty()
+    val visibleSales = remember(sales, isManagerUser, ownName) {
+        when {
+            isManagerUser -> sales
+            ownName.isBlank() -> emptyList()
+            else -> sales.filter {
+                it.soldByName.trim().equals(ownName, ignoreCase = true)
+            }
+        }
+    }
+    val filtered = remember(visibleSales, query, customerNames) {
         // Accept Arabic-Indic digits for invoice numbers (١٢٣ -> 123).
         val q = query.trim().map { ch ->
             when (ch) {
@@ -292,9 +298,9 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             }
         }.joinToString("")
         if (q.isEmpty()) {
-            sales
+            visibleSales
         } else {
-            sales.filter { sale ->
+            visibleSales.filter { sale ->
                 sale.id.toString().contains(q) ||
                     sale.soldByName.contains(q, ignoreCase = true) ||
                     (sale.customerId?.let { customerNames[it] } ?: "")
@@ -318,7 +324,7 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         BackHeader(
             title = tr("سجل المبيعات"),
-            subtitle = trf("%s فاتورة", sales.size),
+            subtitle = trf("%s فاتورة", visibleSales.size),
             onBack = onBack
         )
         Spacer(Modifier.height(12.dp))
@@ -339,7 +345,7 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         if (query.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                trf("عرض %s من %s فاتورة", filtered.size, sales.size),
+                trf("عرض %s من %s فاتورة", filtered.size, visibleSales.size),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -349,12 +355,12 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         if (filtered.isEmpty()) {
             EmptyState(
                 icon = Icons.Filled.ReceiptLong,
-                title = if (sales.isEmpty()) {
+                title = if (visibleSales.isEmpty()) {
                     tr("لا توجد فواتير بعد")
                 } else {
                     tr("لا نتائج مطابقة")
                 },
-                message = if (sales.isEmpty()) {
+                message = if (visibleSales.isEmpty()) {
                     tr("ستظهر هنا كل فواتير البيع بعد إتمام أول عملية بيع.")
                 } else {
                     tr("جرّب كلمة بحث مختلفة.")
@@ -508,15 +514,15 @@ private fun SaleDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 760.dp)
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
@@ -710,6 +716,7 @@ private fun SaleDetailSheet(
 
     if (confirmVoid) {
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { confirmVoid = false },
             icon = { Icon(Icons.Filled.Block, contentDescription = null) },
             title = { Text(tr("إلغاء الفاتورة؟")) },
@@ -813,6 +820,21 @@ private fun ReturnForm(
         }
     }
 
+    // Debt refund is only offered while this sale still has
+    // customer credit left (original credit minus earlier
+    // debt-refund returns on the same invoice).
+    val allReturns by viewModel.returns.collectAsState()
+    val priorDebtReturns = allReturns
+        .filter { it.saleId == sale.id && it.refundMethod == "debt" }
+        .sumOf { it.totalMinor }
+    val creditRemainingMinor =
+        (sale.creditMinor - priorDebtReturns).coerceAtLeast(0L)
+    LaunchedEffect(creditRemainingMinor) {
+        if (creditRemainingMinor == 0L && refundMethod == "debt") {
+            refundMethod = "cash"
+        }
+    }
+
     val totalMinor = items.sumOf { item ->
         item.priceMinor * (quantities[item.id] ?: 0)
     }.coerceAtMost(sale.totalMinor)
@@ -902,12 +924,14 @@ private fun ReturnForm(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = backToStock,
                         onClick = { restock[item.id] = true },
                         label = { Text(tr("يرجع للمخزون")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = !backToStock,
                         onClick = { restock[item.id] = false },
@@ -931,13 +955,15 @@ private fun ReturnForm(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         FilterChip(
+            shape = RoundedCornerShape(MzRadius.pill),
             modifier = Modifier.heightIn(min = 48.dp),
             selected = refundMethod == "cash",
             onClick = { refundMethod = "cash" },
             label = { Text(tr("نقداً")) }
         )
-        if (sale.customerId != null) {
+        if (sale.customerId != null && creditRemainingMinor > 0) {
             FilterChip(
+                shape = RoundedCornerShape(MzRadius.pill),
                 modifier = Modifier.heightIn(min = 48.dp),
                 selected = refundMethod == "debt",
                 onClick = { refundMethod = "debt" },
@@ -1007,6 +1033,7 @@ private fun ReturnForm(
 
     doneReturnId?.let { returnId ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = {
                 doneReturnId = null
                 onDone()
@@ -1089,8 +1116,27 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     val returns by viewModel.returns.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
 
-    val movementsFlow = remember(openShift?.id) {
-        openShift?.let { viewModel.cashMovements(it.id) } ?: flowOf(emptyList())
+    // Employees only see their own shifts; managers see everything.
+    val isManagerUser = currentUser?.isManager == true
+    val ownName = currentUser?.name?.trim().orEmpty()
+    val ownOpenShift = openShift?.takeIf { shift ->
+        isManagerUser ||
+            (ownName.isNotBlank() &&
+                shift.userName.trim().equals(ownName, ignoreCase = true))
+    }
+    val visibleRecentShifts = remember(recentShifts, isManagerUser, ownName) {
+        when {
+            isManagerUser -> recentShifts
+            ownName.isBlank() -> emptyList()
+            else -> recentShifts.filter {
+                it.userName.trim().equals(ownName, ignoreCase = true)
+            }
+        }
+    }
+
+    val movementsFlow = remember(ownOpenShift?.id) {
+        ownOpenShift?.let { viewModel.cashMovements(it.id) }
+            ?: flowOf(emptyList())
     }
     val movements by movementsFlow.collectAsState(initial = emptyList())
 
@@ -1100,8 +1146,8 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     }
 
     // Refresh the live summary whenever anything in the drawer changes.
-    LaunchedEffect(openShift?.id, sales.size, returns.size, movements.size) {
-        val shift = openShift
+    LaunchedEffect(ownOpenShift?.id, sales.size, returns.size, movements.size) {
+        val shift = ownOpenShift
         summary = if (shift == null) null else viewModel.shiftSummary(shift)
     }
 
@@ -1123,8 +1169,8 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         item {
             BackHeader(
                 title = tr("الوردية والدرج"),
-                subtitle = if (openShift != null) {
-                    trf("وردية مفتوحة — %s", openShift?.userName.orEmpty())
+                subtitle = if (ownOpenShift != null) {
+                    trf("وردية مفتوحة — %s", ownOpenShift?.userName.orEmpty())
                 } else {
                     tr("لا توجد وردية مفتوحة")
                 },
@@ -1132,14 +1178,26 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             )
         }
 
-        val shift = openShift
+        val shift = ownOpenShift
         if (shift == null) {
             item {
+                if (openShift != null) {
+                    // Another employee's shift is open; do not show
+                    // or let this employee close it.
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            tr("توجد وردية مفتوحة باسم موظف آخر"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
                 OpenShiftCard(
                     currency = currency,
                     userName = currentUser?.name.orEmpty(),
                     onOpen = { minor -> viewModel.openShift(minor) {} }
                 )
+                }
             }
         } else {
             item {
@@ -1238,13 +1296,13 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             }
         }
 
-        if (recentShifts.isNotEmpty()) {
+        if (visibleRecentShifts.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(4.dp))
                 SectionHeader(title = tr("الورديات الأخيرة"))
             }
             items(
-                recentShifts.chunked(listColumns),
+                visibleRecentShifts.chunked(listColumns),
                 key = { row -> row.first().id }
             ) { row ->
                 Row(
@@ -1279,6 +1337,7 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
 
     zReport?.let { (title, rows) ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { zReport = null },
             icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = null) },
             title = { Text(title) },
@@ -1372,7 +1431,7 @@ private fun OpenShiftCard(
                     text = if (userName.isNotBlank()) {
                         trf("باسم %s", userName)
                     } else {
-                        tr("ابدأ الوردية بتسجيل الفكة الموجودة في الدرج")
+                        tr("ابدأ الوردية بتسجيل النقد الموجود في الدرج")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1383,9 +1442,9 @@ private fun OpenShiftCard(
         AppTextField(
             value = openingText,
             onValueChange = { openingText = it },
-            label = tr("الفكة الافتتاحية في الدرج"),
+            label = tr("النقد الافتتاحي في الدرج"),
             placeholder = tr("0"),
-            supportingText = tr("اكتب صفراً لو الدرج فارغ"),
+            supportingText = tr("أدخل صفراً إذا كان الدرج فارغاً"),
             leadingIcon = Icons.Filled.Payments,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
@@ -1488,6 +1547,14 @@ private fun ShiftSummaryCard(
                     color = MaterialTheme.colorScheme.error
                 )
             }
+            if (summary.supplierCashPaymentsMinor > 0) {
+                MoneyRow(
+                    label = tr("مدفوعات نقدية للموردين"),
+                    minor = -summary.supplierCashPaymentsMinor,
+                    currency = currency,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             MoneyRow(tr("فكة افتتاحية"), shift.openingCashMinor, currency)
             if (summary.cashInMinor > 0) {
@@ -1534,12 +1601,14 @@ private fun CashMovementForm(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
+                shape = RoundedCornerShape(MzRadius.pill),
                 modifier = Modifier.heightIn(min = 48.dp),
                 selected = type == "in",
                 onClick = { type = "in" },
                 label = { Text(tr("إدخال")) }
             )
             FilterChip(
+                shape = RoundedCornerShape(MzRadius.pill),
                 modifier = Modifier.heightIn(min = 48.dp),
                 selected = type == "out",
                 onClick = { type = "out" },
@@ -1573,7 +1642,7 @@ private fun CashMovementForm(
             value = reason,
             onValueChange = { reason = it },
             label = tr("السبب"),
-            placeholder = tr("مثال: فكة إضافية من الخزنة"),
+            placeholder = tr("مثال: نقد إضافي من الخزنة"),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )
@@ -1633,7 +1702,7 @@ private fun CloseShiftCard(
             onValueChange = { countedText = it },
             label = tr("الكاش المعدود في الدرج"),
             placeholder = tr("0"),
-            supportingText = tr("اكتب صفراً لو الدرج فارغ"),
+            supportingText = tr("أدخل صفراً إذا كان الدرج فارغاً"),
             leadingIcon = Icons.Filled.MoneyOff,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
@@ -1676,6 +1745,7 @@ private fun CloseShiftCard(
 
     if (confirmClose && countedMinor != null) {
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { confirmClose = false },
             icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
             title = { Text(tr("إغلاق الوردية؟")) },
@@ -1995,7 +2065,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         if (suppliers.isEmpty()) {
                             tr("أضف مورداً ومنتجات أولاً لتفعيل استلام المشتريات.")
                         } else {
-                            tr("أضف منتجات أولاً عشان تقدر تستلم مشتريات عليها.")
+                            tr("أضف منتجات أولاً لتتمكن من استلام مشتريات عليها.")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2125,8 +2195,20 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             onSave = { supplier ->
                 if (viewModel.isManager()) {
                     scope.launch {
-                        repository.saveSupplier(supplier)
+                        try {
+                            repository.saveSupplier(supplier)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            viewModel.showMessage(
+                                e.message?.takeIf { it.isNotBlank() }
+                                    ?.let { tr(it) }
+                                    ?: tr("تعذّر حفظ المورد — حاول مجدداً")
+                            )
+                            return@launch
+                        }
                         viewModel.showMessage(tr("تم حفظ المورد"))
+                        viewModel.syncNow(silent = true)
                     }
                 }
                 showSupplierEditor = false
@@ -2137,6 +2219,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     supplierToDelete?.let { supplier ->
         val balance = balances[supplier.id] ?: 0L
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { supplierToDelete = null },
             title = { Text(tr("حذف المورد")) },
             text = {
@@ -2146,7 +2229,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         supplier.name
                     ) + if (balance > 0) {
                         " " + trf(
-                            "لسه عليه مستحق قدره %s — راجعه قبل الحذف.",
+                            "لا يزال عليه مستحق قدره %s — راجعه قبل الحذف.",
                             MoneyMath.format(balance, currency)
                         )
                     } else {
@@ -2159,8 +2242,20 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                     onClick = {
                         if (viewModel.isManager()) {
                             scope.launch {
-                                repository.deleteSupplier(supplier)
+                                try {
+                                    repository.deleteSupplier(supplier)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    viewModel.showMessage(
+                                        e.message?.takeIf { it.isNotBlank() }
+                                            ?.let { tr(it) }
+                                            ?: tr("تعذّر حذف المورد — حاول مجدداً")
+                                    )
+                                    return@launch
+                                }
                                 viewModel.showMessage(tr("تم حذف المورد"))
+                                viewModel.syncNow(silent = true)
                             }
                         }
                         supplierToDelete = null
@@ -2186,20 +2281,32 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             onSave = { amountMinor, method, note ->
                 if (viewModel.isManager()) {
                     scope.launch {
-                        repository.recordSupplierPayment(
-                            SupplierPayment(
-                                supplierId = supplier.id,
-                                amountMinor = amountMinor,
-                                method = method,
-                                note = note,
-                                recordedByName =
-                                    currentUser?.name ?: ""
+                        try {
+                            repository.recordSupplierPayment(
+                                SupplierPayment(
+                                    supplierId = supplier.id,
+                                    amountMinor = amountMinor,
+                                    method = method,
+                                    note = note,
+                                    recordedByName =
+                                        currentUser?.name ?: ""
+                                )
                             )
-                        )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            viewModel.showMessage(
+                                e.message?.takeIf { it.isNotBlank() }
+                                    ?.let { tr(it) }
+                                    ?: tr("تعذّر تسجيل دفعة المورد — حاول مجدداً")
+                            )
+                            return@launch
+                        }
                         balanceRefresh++
                         viewModel.showMessage(
                             tr("تم تسجيل دفعة المورد")
                         )
+                        viewModel.syncNow(silent = true)
                     }
                 }
                 paymentFor = null
@@ -2216,17 +2323,36 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             onConfirm = { supplierId, lines, paidMinor, note ->
                 if (viewModel.isManager()) {
                     scope.launch {
-                        repository.receivePurchase(
-                            supplierId,
-                            lines,
-                            paidMinor,
-                            note,
-                            currentUser?.name ?: ""
-                        )
+                        val purchaseId = try {
+                            // Throws when the supplier no longer exists.
+                            repository.receivePurchase(
+                                supplierId,
+                                lines,
+                                paidMinor,
+                                note,
+                                currentUser?.name ?: ""
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            viewModel.showMessage(
+                                e.message?.takeIf { it.isNotBlank() }
+                                    ?.let { tr(it) }
+                                    ?: tr("تعذّر استلام المشتريات — حاول مجدداً")
+                            )
+                            return@launch
+                        }
+                        if (purchaseId <= 0L) {
+                            viewModel.showMessage(
+                                tr("لا توجد أصناف صالحة للاستلام — راجع الكميات والمنتجات")
+                            )
+                            return@launch
+                        }
                         balanceRefresh++
                         viewModel.showMessage(
                             tr("تم استلام المشتريات وتحديث المخزون")
                         )
+                        viewModel.syncNow(silent = true)
                     }
                 }
                 showReceive = false
@@ -2436,6 +2562,7 @@ private fun SupplierEditorDialog(
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
+        shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -2446,6 +2573,7 @@ private fun SupplierEditorDialog(
             Column(
                 modifier = Modifier
                     .heightIn(max = 520.dp)
+                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2520,12 +2648,14 @@ private fun SupplierPaymentDialog(
     val amountMinor = MoneyMath.parse(amountText, currency.digits)
 
     AlertDialog(
+        shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = { Text(trf("دفعة للمورد — %s", supplier.name)) },
         text = {
             Column(
                 modifier = Modifier
                     .heightIn(max = 520.dp)
+                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2546,12 +2676,14 @@ private fun SupplierPaymentDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = method != "transfer",
                         onClick = { method = "cash" },
                         label = { Text(tr("نقداً")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = method == "transfer",
                         onClick = { method = "transfer" },
@@ -2559,6 +2691,7 @@ private fun SupplierPaymentDialog(
                     )
                     if (balanceMinor > 0) {
                         FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
                             modifier = Modifier.heightIn(min = 48.dp),
                             selected = amountMinor == balanceMinor,
                             onClick = {
@@ -2655,15 +2788,15 @@ private fun ReceivePurchaseSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 820.dp)
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -2694,6 +2827,7 @@ private fun ReceivePurchaseSheet(
             ) {
                 items(suppliers, key = { it.id }) { supplier ->
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = supplierId == supplier.id,
                         onClick = { supplierId = supplier.id },
@@ -2903,7 +3037,7 @@ private fun ReceivePurchaseSheet(
                 value = paidText,
                 onValueChange = { paidText = it },
                 label = trf("المدفوع الآن (%s)", currency.symbol),
-                supportingText = tr("اتركه فارغاً أو صفراً لو الشراء كله بالآجل"),
+                supportingText = tr("اتركه فارغاً أو صفراً إذا كان الشراء كله بالآجل"),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,

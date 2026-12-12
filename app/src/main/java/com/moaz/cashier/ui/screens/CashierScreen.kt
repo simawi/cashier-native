@@ -139,6 +139,9 @@ import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MoneyLargeStyle
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzElevation
+import com.moaz.cashier.ui.theme.MzRadius
+import com.moaz.cashier.ui.theme.MzSpacing
 import com.moaz.cashier.util.InvoiceFormatter
 import com.moaz.cashier.util.InvoicePrinter
 import java.text.SimpleDateFormat
@@ -185,12 +188,15 @@ fun CashierScreen(
     var paidText by rememberSaveable { mutableStateOf("") }
     var discountText by rememberSaveable { mutableStateOf("") }
     var selectedCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var invoiceText by remember { mutableStateOf<String?>(null) }
+    var invoiceText by rememberSaveable { mutableStateOf<String?>(null) }
     // Snapshot of the just-completed sale for printing (the dialog itself
     // only holds the invoice text; the cart is cleared on success).
     var invoicePrintSale by remember { mutableStateOf<Sale?>(null) }
     var invoicePrintItems by remember { mutableStateOf<List<SaleItem>>(emptyList()) }
-    var invoiceCustomerName by remember { mutableStateOf<String?>(null) }
+    var invoiceCustomerName by rememberSaveable { mutableStateOf<String?>(null) }
+    // Saveable sale id so the success dialog (and printing by id)
+    // survives rotation even though the Sale snapshot does not.
+    var invoiceSaleId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showCheckout by rememberSaveable { mutableStateOf(false) }
     var splitCashText by rememberSaveable { mutableStateOf("") }
@@ -344,7 +350,7 @@ fun CashierScreen(
                             ?: -1L) < 0L
                 }
         ) {
-            message = tr("راجع مبالغ التوزيع — اكتبها بالأرقام فقط")
+            message = tr("راجع مبالغ الدفع المقسّم — أدخلها بالأرقام فقط")
             return@completeSale
         }
         if (method == "credit" && selectedCustomerId == null) {
@@ -356,7 +362,7 @@ fun CashierScreen(
                 splitAllocatedMinor != totalMinor
             ) {
                 message = tr(
-                    "وزّع كامل المبلغ على نقداً وتحويل ودين قبل الإتمام"
+                    "وزّع المبلغ كاملاً على النقد والتحويل والدين قبل الإتمام"
                 )
                 return@completeSale
             }
@@ -419,6 +425,7 @@ fun CashierScreen(
         ) { saleId ->
             completingSale = false
             if (saleId > 0) {
+                invoiceSaleId = saleId
                 invoicePrintSale = Sale(
                     id = saleId,
                     customerId = customerIdSnapshot,
@@ -632,7 +639,7 @@ fun CashierScreen(
         ModalBottomSheet(
             onDismissRequest = { showCheckout = false },
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             Box(
@@ -712,6 +719,7 @@ fun CashierScreen(
 
     if (showManualBarcode) {
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showManualBarcode = false },
             title = {
                 Text(
@@ -720,7 +728,7 @@ fun CashierScreen(
                 )
             },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState())) {
                     Text(
                         tr("اكتب باركود المنتج أو باركود الميزان ثم اضغط إضافة."),
                         style = MaterialTheme.typography.bodyMedium,
@@ -804,12 +812,13 @@ fun CashierScreen(
 
     if (showHoldDialog) {
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showHoldDialog = false },
             title = {
                 Text(tr("تعليق الفاتورة"), modifier = Modifier.fillMaxWidth())
             },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState())) {
                     Text(
                         tr("اكتب اسماً يميّز هذه الفاتورة لاسترجاعها لاحقاً."),
                         style = MaterialTheme.typography.bodyMedium,
@@ -860,7 +869,7 @@ fun CashierScreen(
         ModalBottomSheet(
             onDismissRequest = { showHeldList = false },
             sheetState = heldSheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             Column(
@@ -1042,6 +1051,7 @@ fun CashierScreen(
 
     pendingResume?.let { held ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { pendingResume = null },
             title = { Text(tr("استبدال السلة الحالية؟")) },
             text = {
@@ -1077,6 +1087,7 @@ fun CashierScreen(
 
     if (showCustomerPicker) {
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showCustomerPicker = false },
             title = {
                 Text(tr("اختر العميل"), modifier = Modifier.fillMaxWidth())
@@ -1183,8 +1194,10 @@ fun CashierScreen(
 
     invoiceText?.let { text ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = {
                 invoiceText = null
+                invoiceSaleId = null
                 invoicePrintSale = null
                 invoicePrintItems = emptyList()
                 invoiceCustomerName = null
@@ -1207,7 +1220,7 @@ fun CashierScreen(
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(MzRadius.md),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1227,12 +1240,14 @@ fun CashierScreen(
                     PrimaryButton(
                         text = tr("طباعة الفاتورة"),
                         onClick = {
-                            invoicePrintSale?.let { sale ->
-                                viewModel.printInvoiceSmart(context, sale.id)
+                            val printId = invoicePrintSale?.id ?: invoiceSaleId
+                            if (printId != null) {
+                                viewModel.printInvoiceSmart(context, printId)
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = invoicePrintSale != null,
+                        enabled = invoicePrintSale != null ||
+                            invoiceSaleId != null,
                         icon = Icons.Filled.Print
                     )
                     if (viewModel.hasThermalPrinter()) {
@@ -1304,6 +1319,7 @@ fun CashierScreen(
                     text = tr("بيع جديد"),
                     onClick = {
                         invoiceText = null
+                        invoiceSaleId = null
                         invoicePrintSale = null
                         invoicePrintItems = emptyList()
                         invoiceCustomerName = null
@@ -1348,10 +1364,19 @@ private fun ProductsPane(
     onOpenShift: () -> Unit,
     onCheckout: () -> Unit
 ) {
-    Column(modifier = modifier) {
+    // Short landscape windows: collapse the title header, the
+    // history/shift buttons and the manual-barcode row so the
+    // product grid keeps a usable height.
+    BoxWithConstraints(modifier = modifier) {
+    val shortHeight = maxHeight < 520.dp
+    Column(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
+            modifier = Modifier.padding(
+                start = 16.dp, end = 16.dp,
+                top = if (shortHeight) 8.dp else 16.dp
+            )
         ) {
+            if (!shortHeight) {
             ScreenHeader(
                 title = tr("نقطة البيع"),
                 subtitle = tr("اختر المنتجات ثم أكمل الدفع"),
@@ -1371,10 +1396,10 @@ private fun ProductsPane(
                             }
                             if (heldCount > 0) {
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    // Darker amber: white count text on
-                                    // Warning amber is under 4.5:1.
-                                    color = Color(0xFF92400E),
+                                    shape = RoundedCornerShape(MzRadius.pill),
+                                    // Deep brand blue: white count text
+                                    // stays above 4.5:1 in both themes.
+                                    color = MzColors.PrimaryDark,
                                     contentColor = Color.White,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -1426,6 +1451,7 @@ private fun ProductsPane(
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SearchField(
                     value = query,
@@ -1435,12 +1461,12 @@ private fun ProductsPane(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(MzRadius.lg),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
                         .size(58.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(MzRadius.lg))
                         .clickable { onShowScanner() }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1452,6 +1478,7 @@ private fun ProductsPane(
                     }
                 }
             }
+            if (!shortHeight) {
             Spacer(modifier = Modifier.height(8.dp))
             TextButton(
                 onClick = onManualBarcode,
@@ -1464,6 +1491,7 @@ private fun ProductsPane(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(tr("إدخال باركود أو كود ميزان يدوياً"))
+            }
             }
             if (categories.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1539,6 +1567,7 @@ private fun ProductsPane(
                 onCheckout = onCheckout
             )
         }
+    }
     }
 }
 
@@ -1814,7 +1843,7 @@ private fun CheckoutContent(
         Spacer(modifier = Modifier.height(12.dp))
         if (appliedPromoCode != null) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MzRadius.sm),
                 color = MzColors.Success.copy(alpha = 0.12f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1853,8 +1882,7 @@ private fun CheckoutContent(
                         } else {
                             Text(
                                 tr(
-                                    "الكود مطبّق لكنه لا يمنح خصماً على " +
-                                        "السلة الحالية (تحقق من الحد الأدنى)"
+                                    "الكود مطبّق لكنه لا يمنح خصماً على السلة الحالية (تحقق من الحد الأدنى)"
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = readableSemanticColor(
@@ -1916,13 +1944,16 @@ private fun CheckoutContent(
         }
         Spacer(modifier = Modifier.height(14.dp))
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(MzRadius.lg),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.padding(
+                    horizontal = MzSpacing.lg,
+                    vertical = MzSpacing.md
+                ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -1949,6 +1980,7 @@ private fun CheckoutContent(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(currencies, key = { it.code }) { currency ->
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         selected = displayCurrency.code == currency.code,
                         onClick = {
                             onSelectDisplayCurrency(currency.code)
@@ -2010,7 +2042,7 @@ private fun CheckoutContent(
                 onClick = { onMethodChange("credit") }
             )
             PaymentOption(
-                label = tr("مقسّم"),
+                label = tr("دفع مقسّم"),
                 icon = Icons.Filled.CallSplit,
                 selected = method == "split",
                 modifier = Modifier.weight(1f),
@@ -2076,6 +2108,7 @@ private fun CheckoutContent(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                 FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
                     selected = false,
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
@@ -2099,6 +2132,7 @@ private fun CheckoutContent(
                 ) {
                     item {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         selected = false,
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
@@ -2106,14 +2140,14 @@ private fun CheckoutContent(
                             onSplitTransferChange("")
                             onSplitCreditChange("")
                         },
-                        label = { Text(tr("مسح التوزيع")) }
+                        label = { Text(tr("مسح الدفع المقسّم")) }
                     )
                     }
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(MzRadius.lg),
                 color = when {
                     splitRemainingMinor == 0L ->
                         MzColors.Success.copy(alpha = 0.12f)
@@ -2133,9 +2167,9 @@ private fun CheckoutContent(
                     Text(
                         when {
                             splitRemainingMinor == 0L ->
-                                tr("تم توزيع كامل المبلغ")
+                                tr("تم توزيع المبلغ كاملاً")
                             splitRemainingMinor > 0 ->
-                                tr("المتبقي للتوزيع")
+                                tr("المتبقي من الدفع المقسّم")
                             else -> tr("المبلغ الموزّع يزيد عن الإجمالي")
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -2162,7 +2196,7 @@ private fun CheckoutContent(
             label = if (method == "credit") {
                 trf("الدفعة الأولى (%s)", baseCurrency.symbol)
             } else {
-                trf("المستلم من الزبون (%s)", baseCurrency.symbol)
+                trf("المستلم من العميل (%s)", baseCurrency.symbol)
             },
             placeholder = MoneyMath.formatPlain(totalMinor, baseCurrency.digits),
             leadingIcon = Icons.Filled.Payments,
@@ -2175,6 +2209,7 @@ private fun CheckoutContent(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
             FilterChip(
+                shape = RoundedCornerShape(MzRadius.pill),
                 selected = paidMinor == totalMinor && paidText.isNotBlank(),
                 onClick = {
                     onPaidChange(
@@ -2191,6 +2226,7 @@ private fun CheckoutContent(
             if (paidText.isNotBlank()) {
                 item {
                 FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
                     selected = false,
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = { onPaidChange("") },
@@ -2204,7 +2240,7 @@ private fun CheckoutContent(
             Spacer(modifier = Modifier.height(14.dp))
             val isChange = method == "cash" && paidMinor >= totalMinor
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(MzRadius.lg),
                 color = if (isChange) {
                     MzColors.Success.copy(alpha = 0.12f)
                 } else {
@@ -2221,9 +2257,9 @@ private fun CheckoutContent(
                 ) {
                     Text(
                         when {
-                            isChange -> tr("الباقي للزبون")
+                            isChange -> tr("الباقي للعميل")
                             method == "credit" -> tr("المتبقي ديناً على العميل")
-                            else -> tr("المتبقي على الزبون")
+                            else -> tr("المتبقي على العميل")
                         },
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f)
@@ -2247,7 +2283,7 @@ private fun CheckoutContent(
         message?.let {
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MzRadius.sm),
                 color = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.fillMaxWidth()
@@ -2296,6 +2332,7 @@ private fun CategoryChip(
     onClick: () -> Unit
 ) {
     FilterChip(
+        shape = RoundedCornerShape(MzRadius.pill),
         selected = selected,
         onClick = onClick,
         modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 230.dp),
@@ -2356,15 +2393,21 @@ private fun ProductGridCard(
             .fillMaxHeight()
             .heightIn(min = 158.dp)
             .alpha(if (outOfStock) 0.72f else 1f),
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(MzRadius.lg),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                MaterialTheme.colorScheme.secondaryContainer
             } else {
                 MaterialTheme.colorScheme.surface
             }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = if (selected) {
+                MzElevation.raised
+            } else {
+                MzElevation.card
+            }
+        ),
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) {
@@ -2392,7 +2435,7 @@ private fun ProductGridCard(
                         contentColor = if (outOfStock) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
-                            Color.White
+                            MaterialTheme.colorScheme.onPrimary
                         },
                         modifier = Modifier.size(32.dp)
                     ) {
@@ -2411,7 +2454,7 @@ private fun ProductGridCard(
                         modifier = Modifier.align(Alignment.TopEnd)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(MzRadius.pill),
                             color = MzColors.Success,
                             contentColor = Color.White,
                             modifier = Modifier
@@ -2540,8 +2583,8 @@ private fun CartSummaryBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 10.dp,
-        tonalElevation = 2.dp
+        shadowElevation = MzElevation.raised,
+        tonalElevation = MzElevation.card
     ) {
         Row(
             modifier = Modifier
@@ -2552,7 +2595,7 @@ private fun CartSummaryBar(
             Box(
                 modifier = Modifier
                     .size(50.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(MzRadius.md))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center
             ) {
@@ -2563,7 +2606,7 @@ private fun CartSummaryBar(
                 )
                 if (itemCount > 0) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(MzRadius.pill),
                         color = MzColors.Success,
                         contentColor = Color.White,
                         modifier = Modifier
@@ -2598,9 +2641,7 @@ private fun CartSummaryBar(
                 MoneyText(
                     totalMinor,
                     currency,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontFeatureSettings = "tnum"
-                    )
+                    style = MoneyLargeStyle
                 )
             }
             PrimaryButton(
@@ -2624,9 +2665,9 @@ private fun PaymentOption(
     Surface(
         modifier = modifier
             .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(MzRadius.md))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(MzRadius.md),
         color = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
@@ -2723,7 +2764,7 @@ private fun VariantAddonSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
@@ -2948,6 +2989,7 @@ private fun WeightEntryDialog(
     val linePriceMinor = priceForGrams(weightGrams)
 
     AlertDialog(
+        shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -2958,7 +3000,7 @@ private fun WeightEntryDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(modifier = Modifier.imePadding().verticalScroll(rememberScrollState())) {
                 Text(
                     trf(
                         "السعر: %s / كجم",
@@ -2970,6 +3012,7 @@ private fun WeightEntryDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         selected = inKilograms,
                         onClick = {
                             if (!inKilograms) {
@@ -2986,6 +3029,7 @@ private fun WeightEntryDialog(
                         label = { Text(tr("كيلوغرام")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         selected = !inKilograms,
                         onClick = {
                             if (inKilograms) {

@@ -10,7 +10,6 @@ import com.moaz.cashier.auth.AccountDecision
 import com.moaz.cashier.auth.AccountState
 import com.moaz.cashier.data.AuditActions
 import com.moaz.cashier.data.AuditLogEntry
-import com.moaz.cashier.data.BackupData
 import com.moaz.cashier.data.CartLine
 import com.moaz.cashier.data.CashMovement
 import com.moaz.cashier.data.EmployeeStats
@@ -44,6 +43,9 @@ import com.moaz.cashier.sync.SyncResult
 import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.util.ScaleBarcode
 import com.moaz.cashier.util.ScaleConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +53,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 /**
@@ -85,6 +90,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
+          try {
             repo.ensureCurrenciesSeeded()
             // Apply the saved UI language as early as possible.
             AppLanguage.current =
@@ -95,6 +101,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 repo.removeDemoData()
                 repo.saveSetting("demo_cleanup_v150", "done")
             }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            // Startup seeding/cleanup must never crash the app.
+            showRepoError(e, tr("تعذّرت تهيئة بيانات المحل — أعد تشغيل التطبيق"))
+          }
         }
     }
 
@@ -157,13 +169,24 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveLanguage(code: String) {
         AppLanguage.current = code
-        viewModelScope.launch { repo.saveSetting(SettingKeys.LANGUAGE, code) }
+        viewModelScope.launch {
+            try {
+                repo.saveSetting(SettingKeys.LANGUAGE, code)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ اللغة — حاول مجدداً"))
+            }
+        }
     }
 
     fun saveShopLogoPath(path: String?) {
         if (!isManager()) return
         viewModelScope.launch {
-            repo.saveSetting(SettingKeys.SHOP_LOGO_PATH, path ?: "")
+            try {
+                repo.saveSetting(SettingKeys.SHOP_LOGO_PATH, path ?: "")
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ شعار المحل — حاول مجدداً"))
+                return@launch
+            }
             showMessage(
                 if (path == null) tr("تمت إزالة شعار المحل") else tr("تم حفظ شعار المحل")
             )
@@ -183,8 +206,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun saveSettings(name: String, phone: String) {
         if (!isManager()) return
         viewModelScope.launch {
-            repo.saveSetting(SettingKeys.SHOP_NAME, name.ifBlank { Defaults.SHOP_NAME })
-            repo.saveSetting(SettingKeys.PHONE, phone)
+            try {
+                repo.saveSetting(
+                    SettingKeys.SHOP_NAME, name.ifBlank { Defaults.SHOP_NAME }
+                )
+                repo.saveSetting(SettingKeys.PHONE, phone)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ الإعدادات — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم حفظ الإعدادات"))
         }
     }
@@ -192,6 +222,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun saveThemeMode(mode: ThemeMode) {
         if (!isManager()) return
         viewModelScope.launch {
+          try {
             repo.saveSetting(
                 "theme_mode",
                 when (mode) {
@@ -200,6 +231,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     ThemeMode.DARK -> "dark"
                 }
             )
+          } catch (e: Exception) {
+            showRepoError(e, tr("تعذّر حفظ المظهر — حاول مجدداً"))
+          }
         }
     }
 
@@ -236,18 +270,32 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (existing.isBase) return // base rate is always 1.0
         viewModelScope.launch {
             val sortOrder = currencies.value.indexOfFirst { it.code == code }
-            repo.saveCurrency(
-                CurrencyRate.fromInfo(existing.copy(rateMicros = rateMicros), sortOrder)
-            )
+            try {
+                repo.saveCurrency(
+                    CurrencyRate.fromInfo(
+                        existing.copy(rateMicros = rateMicros), sortOrder
+                    )
+                )
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ سعر الصرف — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم حفظ سعر الصرف"))
+            autoSync()
         }
     }
 
     fun setBaseCurrency(code: String) {
         if (!isManager()) return
         viewModelScope.launch {
-            repo.setBaseCurrency(code)
+            try {
+                repo.setBaseCurrency(code)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تغيير العملة الأساسية — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم تغيير العملة الأساسية"))
+            autoSync()
         }
     }
 
@@ -275,6 +323,21 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun isManager(): Boolean = _currentUser.value?.isManager == true
 
+    /**
+     * Clears state that belongs to the signed-in user (cart, report,
+     * sync status) so it can never leak to the next user on this device.
+     * Called on sign-out and whenever the signed-in user changes.
+     */
+    private fun clearUserScopedState() {
+        clearCartState()
+        reportJob?.cancel()
+        reportJob = null
+        reportGeneration++
+        _report.value = null
+        _reportLoading.value = false
+        _syncStatus.value = null
+    }
+
     /** Writes one audit-log row for a sensitive action (v1.6.0). */
     private fun audit(action: String, details: String) {
         val name = _currentUser.value?.name ?: return
@@ -287,6 +350,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         firebaseAuth.addAuthStateListener { resolveAccountState() }
+        // Opportunistic reload when online (verified email / disabled
+        // account picked up early); offline entry is never blocked —
+        // the gate above is decided from the persisted local session.
+        viewModelScope.launch {
+            if (firebaseAuth.currentUser() != null &&
+                firebaseAuth.reloadQuietly()
+            ) {
+                resolveAccountState()
+            }
+        }
         viewModelScope.launch {
             repo.users.collect { list ->
                 _usersList.value = list
@@ -303,10 +376,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     private fun resolveAccountState() {
         when (val gate = firebaseAuth.gateState()) {
             is FirebaseGateState.SignedOut -> {
+                if (_currentUser.value != null) clearUserScopedState()
                 _currentUser.value = null
                 _accountState.value = AccountState.SignedOut
             }
             is FirebaseGateState.NeedsVerification -> {
+                if (_currentUser.value != null) clearUserScopedState()
                 _currentUser.value = null
                 _accountState.value = AccountState.NeedsVerification(gate.email)
             }
@@ -321,6 +396,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 when (val decision = AccountAccess.decide(mapping, managerExists)) {
                     is AccountDecision.Enter -> {
                         val entering = _currentUser.value?.uid != decision.user.uid
+                        // Different user than before: nothing of the
+                        // previous user's cart/report/sync state carries.
+                        if (entering) clearUserScopedState()
                         _currentUser.value = decision.user
                         _accountState.value = AccountState.Ready(decision.user)
                         if (entering) {
@@ -329,17 +407,20 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                     AccountDecision.Disabled -> {
+                        if (_currentUser.value != null) clearUserScopedState()
                         _currentUser.value = null
                         _accountState.value =
                             AccountState.Blocked(tr("تم إيقاف حسابك، راجع المدير"))
                     }
                     AccountDecision.NotLinked -> {
+                        if (_currentUser.value != null) clearUserScopedState()
                         _currentUser.value = null
                         _accountState.value = AccountState.Blocked(
                             tr("هذا الحساب غير مرتبط بهذا المحل")
                         )
                     }
                     AccountDecision.FirstManager -> {
+                        if (_currentUser.value != null) clearUserScopedState()
                         _currentUser.value = null
                         _accountState.value =
                             AccountState.NeedsManagerSetup(gate.email)
@@ -369,15 +450,27 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 resolveAccountState()
                 return@launch
             }
-            repo.createUser(
-                User(
-                    uid = gate.uid,
-                    name = name.trim(),
-                    email = gate.email,
-                    role = Roles.MANAGER,
-                    active = true
+            try {
+                repo.createUser(
+                    User(
+                        uid = gate.uid,
+                        name = name.trim(),
+                        email = gate.email,
+                        role = Roles.MANAGER,
+                        active = true
+                    )
                 )
-            )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Already mapped (e.g. double tap) counts as success.
+                if (repo.userByUid(gate.uid) == null) {
+                    onResult(
+                        tr("تعذّر حفظ حساب المدير على هذا الجهاز — حاول مجدداً")
+                    )
+                    return@launch
+                }
+            }
             onResult(null)
         }
     }
@@ -415,15 +508,31 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             firebaseAuth.createEmployeeAccount(cleanEmail, temporaryPassword)
                 .onSuccess { created ->
-                    repo.createUser(
-                        User(
-                            uid = created.uid,
-                            name = name.trim(),
-                            email = created.email,
-                            role = Roles.EMPLOYEE,
-                            active = true
+                    try {
+                        repo.createUser(
+                            User(
+                                uid = created.uid,
+                                name = name.trim(),
+                                email = created.email,
+                                role = Roles.EMPLOYEE,
+                                active = true
+                            )
                         )
-                    )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The Firebase account exists but linking it to
+                        // this shop failed. Do not crash and do not tell
+                        // the manager to re-create it (same email would
+                        // fail as already-in-use); give a recovery path.
+                        if (repo.userByUid(created.uid) == null) {
+                            onResult(
+                                tr("أُنشئ حساب الموظف في Firebase لكن تعذّر ربطه بهذا المحل — ") +
+                                    tr("لا تنشئه مجدداً بنفس الإيميل، احتفظ بالإيميل وكلمة السر المؤقتة وراجع الدعم لربطه")
+                            )
+                            return@onSuccess
+                        }
+                    }
                     audit(
                         AuditActions.EMPLOYEE_CREATE,
                         name.trim() + " (" + created.email + ")"
@@ -450,7 +559,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             user.name + " (" + user.email + ")"
         )
         viewModelScope.launch {
-            repo.updateUser(user.copy(active = active))
+            try {
+                repo.updateUser(user.copy(active = active))
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تحديث حالة الموظف — حاول مجدداً"))
+                return@launch
+            }
             showMessage(if (active) tr("تم تفعيل الموظف") else tr("تم إيقاف الموظف"))
         }
     }
@@ -466,7 +580,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             user.name + " (" + user.email + ")"
         )
         viewModelScope.launch {
-            repo.deleteUser(user)
+            try {
+                repo.deleteUser(user)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّرت إزالة الموظف — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تمت إزالة الموظف من هذا المحل"))
         }
     }
@@ -541,7 +660,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun firebaseSignOut() {
         firebaseAuth.signOut()
         _currentUser.value = null
-        clearCartState()
+        clearUserScopedState()
         resolveAccountState()
         showMessage(tr("تم تسجيل الخروج"))
     }
@@ -556,6 +675,22 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearUiMessage() {
         _uiMessage.value = null
+    }
+
+    /**
+     * Shows a repository failure to the user. The repository throws
+     * IllegalStateException/IllegalArgumentException with a specific
+     * Arabic message (insufficient stock, invalid promo, duplicate
+     * barcode, customer with debt, invalid backup, ...); that message
+     * is shown as-is (translated when it is a known string) instead
+     * of crashing or failing silently. [fallback] (already translated
+     * by the caller via tr) is used only
+     * when the exception carries no message.
+     */
+    private fun showRepoError(e: Exception, fallback: String) {
+        if (e is CancellationException) throw e
+        val message = e.message?.takeIf { it.isNotBlank() }
+        showMessage(if (message != null) tr(message) else fallback)
     }
 
     // ---- Cart (v1.9.0: variants, addons, weight, promo codes) ----
@@ -780,8 +915,25 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         _cart.value = _cart.value.filterNot { it.product.id == productId }
     }
 
+    /** Employee manual-discount ceiling: 10% of the subtotal. */
+    private fun employeeDiscountCapMinor(): Long = cartSubtotalMinor() / 10L
+
     fun setDiscountMinor(value: Long) {
-        _discountMinor.value = value.coerceAtLeast(0L)
+        val clean = value.coerceAtLeast(0L)
+        // Employees may discount at most 10% manually; managers are
+        // uncapped. Promo-code discounts are separate and unaffected.
+        // The final check also runs in completeSale (cart may shrink
+        // after the discount was typed).
+        if (!isManager() && cartSubtotalMinor() > 0L &&
+            clean > employeeDiscountCapMinor()
+        ) {
+            _discountMinor.value = employeeDiscountCapMinor()
+            showMessage(
+                tr("خصم الموظف اليدوي بحد أقصى 10% من المجموع — راجع المدير لخصم أكبر")
+            )
+            return
+        }
+        _discountMinor.value = clean
     }
 
     fun cartSubtotalMinor(): Long = _cart.value.sumOf { it.lineTotalMinor }
@@ -902,7 +1054,66 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         onDone: (Long) -> Unit
     ) {
         val lines = _cart.value
-        if (lines.isEmpty()) return
+        if (lines.isEmpty()) {
+            onDone(-1L)
+            return
+        }
+        // Employee manual-discount cap (10% of subtotal), re-checked at
+        // sale time because the cart may have shrunk since it was typed.
+        if (!isManager() &&
+            _discountMinor.value > employeeDiscountCapMinor()
+        ) {
+            showMessage(
+                tr("خصم الموظف اليدوي بحد أقصى 10% من المجموع — راجع المدير لخصم أكبر")
+            )
+            onDone(-1L)
+            return
+        }
+        // Underpayment guard: cash/transfer must cover the total unless
+        // the remainder is explicitly assigned to credit for a customer.
+        // (Previously the shortfall silently vanished: paid < total with
+        // creditMinor = 0.)
+        val totalMinor = cartTotalMinor()
+        val paidCoverMinor = if (cashPaidMinor >= 0L) {
+            cashPaidMinor.coerceAtLeast(0L) +
+                transferPaidMinor.coerceAtLeast(0L)
+        } else {
+            paidMinor.coerceAtLeast(0L)
+        }
+        // creditMinor = -1 is the legacy "remainder is credit" signal,
+        // honoured only for an explicit credit sale; for cash/transfer
+        // it is exactly the silent underpayment rejected below.
+        val creditCoverMinor = when {
+            creditMinor >= 0L -> creditMinor
+            paymentMethod == "credit" ->
+                (totalMinor - paidCoverMinor).coerceAtLeast(0L)
+            else -> 0L
+        }
+        val underpaid = when (paymentMethod) {
+            "cash", "transfer" ->
+                paidCoverMinor < totalMinor &&
+                    !(creditCoverMinor > 0L && customerId != null &&
+                        paidCoverMinor + creditCoverMinor >= totalMinor)
+            "credit", "split" ->
+                paidCoverMinor + creditCoverMinor < totalMinor ||
+                    (creditCoverMinor > 0L && customerId == null) ||
+                    (paymentMethod == "credit" &&
+                        paidCoverMinor < totalMinor && customerId == null)
+            else -> true
+        }
+        if (paidMinor < 0L || cashPaidMinor < -1L ||
+            transferPaidMinor < 0L || creditMinor < -1L || underpaid
+        ) {
+            showMessage(
+                if (paymentMethod == "credit" || creditCoverMinor > 0L) {
+                    tr("اختر العميل أولاً ووزّع كامل المبلغ قبل إتمام البيع")
+                } else {
+                    tr("المبلغ المستلم أقل من الإجمالي — أكمل المبلغ أو اختر البيع بالدين مع عميل")
+                }
+            )
+            onDone(-1L)
+            return
+        }
         // Promo snapshot: the code is only sent (and a use consumed)
         // when it actually grants a discount on this cart.
         val promoDiscount = promoDiscountMinor()
@@ -912,21 +1123,33 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             ""
         }
         viewModelScope.launch {
-            val id = repo.completeSale(
-                lines = lines,
-                customerId = customerId,
-                paymentMethod = paymentMethod,
-                discountMinor = _discountMinor.value,
-                paidMinor = paidMinor,
-                currencyCode = baseCurrency.value.code,
-                soldByName = _currentUser.value?.name ?: "",
-                cashPaidMinor = cashPaidMinor,
-                transferPaidMinor = transferPaidMinor,
-                creditMinor = creditMinor,
-                shiftId = currentShiftId(),
-                promoCode = promoCode,
-                promoDiscountMinor = promoDiscount
-            )
+            // The repository re-validates stock and the promo inside
+            // its transaction and throws an Arabic error when either
+            // no longer holds; surface it and always call onDone so
+            // the POS saving state can never stick.
+            val id = try {
+                repo.completeSale(
+                    lines = lines,
+                    customerId = customerId,
+                    paymentMethod = paymentMethod,
+                    discountMinor = _discountMinor.value,
+                    paidMinor = paidMinor,
+                    currencyCode = baseCurrency.value.code,
+                    soldByName = _currentUser.value?.name ?: "",
+                    cashPaidMinor = cashPaidMinor,
+                    transferPaidMinor = transferPaidMinor,
+                    creditMinor = creditMinor,
+                    shiftId = currentShiftId(),
+                    promoCode = promoCode,
+                    promoDiscountMinor = promoDiscount
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر إتمام البيع — حاول مجدداً"))
+                onDone(-1L)
+                return@launch
+            }
             if (id > 0) {
                 clearCartState()
                 showMessage(tr("تم البيع بنجاح"))
@@ -954,7 +1177,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 MoneyMath.format(product.priceMinor, baseCurrency.value)
         )
         viewModelScope.launch {
-            repo.saveProduct(product)
+            try {
+                repo.saveProduct(product)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ المنتج — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم حفظ المنتج"))
             autoSync()
         }
@@ -964,8 +1192,14 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         audit(AuditActions.PRODUCT_DELETE, product.name)
         viewModelScope.launch {
-            repo.deleteProduct(product)
+            try {
+                repo.deleteProduct(product)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حذف المنتج — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم حذف المنتج"))
+            autoSync()
         }
     }
 
@@ -975,30 +1209,74 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Customers (add + record payment allowed for employees) ----
     fun saveCustomer(customer: Customer, onDone: (Long) -> Unit = {}) {
-        viewModelScope.launch { onDone(repo.saveCustomer(customer)) }
+        // Employees may add new customers but never overwrite an
+        // existing customer record; editing customers is manager-only.
+        if (!isManager() && customer.id != 0L) {
+            showMessage(tr("تعديل بيانات عميل موجود للمدير فقط"))
+            onDone(0L)
+            return
+        }
+        viewModelScope.launch {
+            val id = try {
+                repo.saveCustomer(customer)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ العميل — حاول مجدداً"))
+                onDone(0L)
+                return@launch
+            }
+            onDone(id)
+            autoSync()
+        }
     }
 
     fun deleteCustomer(customer: Customer) {
         if (!isManager()) return
         audit(AuditActions.CUSTOMER_DELETE, customer.name)
         viewModelScope.launch {
-            repo.deleteCustomer(customer)
+            try {
+                // Throws when the customer still owes money.
+                repo.deleteCustomer(customer)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حذف العميل — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم حذف العميل"))
+            autoSync()
         }
     }
 
     fun recordPayment(payment: Payment) {
-        audit(
-            AuditActions.DEBT_PAYMENT,
-            MoneyMath.format(payment.amountMinor, baseCurrency.value) +
-                " — " + payment.method
-        )
+        if (payment.amountMinor <= 0L) {
+            showMessage(tr("أدخل مبلغاً صحيحاً أكبر من صفر"))
+            return
+        }
         viewModelScope.launch {
-            repo.recordPayment(
-                payment.copy(
-                    recordedByName = _currentUser.value?.name ?: ""
+            // Never collect more than the customer actually owes.
+            val debt = repo.customerDebt(payment.customerId)
+            if (payment.amountMinor > debt) {
+                showMessage(
+                    trf(
+                        "المبلغ أكبر من الدين المتبقي (%s) — راجع المبلغ",
+                        MoneyMath.format(debt, baseCurrency.value)
+                    )
                 )
+                return@launch
+            }
+            audit(
+                AuditActions.DEBT_PAYMENT,
+                MoneyMath.format(payment.amountMinor, baseCurrency.value) +
+                    " — " + payment.method
             )
+            try {
+                repo.recordPayment(
+                    payment.copy(
+                        recordedByName = _currentUser.value?.name ?: ""
+                    )
+                )
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تسجيل الدفعة — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم تسجيل الدفعة"))
             autoSync()
         }
@@ -1012,9 +1290,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun addExpense(expense: Expense) {
         if (!isManager()) return
         viewModelScope.launch {
-            repo.addExpense(
-                expense.copy(createdByName = _currentUser.value?.name ?: "")
-            )
+            try {
+                repo.addExpense(
+                    expense.copy(
+                        createdByName = _currentUser.value?.name ?: ""
+                    )
+                )
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تسجيل المصروف — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم تسجيل المصروف"))
             autoSync()
         }
@@ -1028,8 +1313,14 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 MoneyMath.format(expense.amountMinor, baseCurrency.value)
         )
         viewModelScope.launch {
-            repo.deleteExpense(expense)
+            try {
+                repo.deleteExpense(expense)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حذف المصروف — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم حذف المصروف"))
+            autoSync()
         }
     }
 
@@ -1051,52 +1342,84 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     private val _reportPeriod = MutableStateFlow(ReportPeriod.MONTH)
     val reportPeriod: StateFlow<ReportPeriod> = _reportPeriod.asStateFlow()
 
+    private val _reportLoading = MutableStateFlow(false)
+    val reportLoading: StateFlow<Boolean> = _reportLoading.asStateFlow()
+
+    private var reportJob: Job? = null
+    private var reportGeneration = 0
+
     enum class ReportPeriod { TODAY, MONTH, LAST_14_DAYS }
 
     fun loadReport(period: ReportPeriod) {
-        if (!isManager()) return
+        if (!isManager()) {
+            _report.value = null
+            return
+        }
         _reportPeriod.value = period
-        viewModelScope.launch {
-            val cal = Calendar.getInstance()
-            val end = cal.timeInMillis
-            val start = when (period) {
-                ReportPeriod.TODAY -> {
-                    cal.set(Calendar.HOUR_OF_DAY, 0)
-                    cal.set(Calendar.MINUTE, 0)
-                    cal.set(Calendar.SECOND, 0)
-                    cal.set(Calendar.MILLISECOND, 0)
-                    cal.timeInMillis
+        // Cancel the previous load so a slow earlier period can never
+        // overwrite the period the manager picked last.
+        reportJob?.cancel()
+        val generation = ++reportGeneration
+        _reportLoading.value = true
+        reportJob = viewModelScope.launch {
+            try {
+                val cal = Calendar.getInstance()
+                val end = cal.timeInMillis
+                val start = when (period) {
+                    ReportPeriod.TODAY -> {
+                        cal.set(Calendar.HOUR_OF_DAY, 0)
+                        cal.set(Calendar.MINUTE, 0)
+                        cal.set(Calendar.SECOND, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        cal.timeInMillis
+                    }
+                    ReportPeriod.MONTH -> {
+                        cal.set(Calendar.DAY_OF_MONTH, 1)
+                        cal.set(Calendar.HOUR_OF_DAY, 0)
+                        cal.set(Calendar.MINUTE, 0)
+                        cal.set(Calendar.SECOND, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        cal.timeInMillis
+                    }
+                    ReportPeriod.LAST_14_DAYS -> end - 14L * 24 * 60 * 60 * 1000
                 }
-                ReportPeriod.MONTH -> {
-                    cal.set(Calendar.DAY_OF_MONTH, 1)
-                    cal.set(Calendar.HOUR_OF_DAY, 0)
-                    cal.set(Calendar.MINUTE, 0)
-                    cal.set(Calendar.SECOND, 0)
-                    cal.set(Calendar.MILLISECOND, 0)
-                    cal.timeInMillis
+                val salesTotal = repo.totalSalesBetween(start, end)
+                val profit = repo.totalProfitBetween(start, end)
+                val expensesTotal = repo.totalExpensesBetween(start, end)
+                val outstandingDebt = repo.totalOutstandingDebt()
+                val top = repo.topSellersBetween(start, end)
+                // Daily totals for the chart (last 14 days).
+                val day = 24L * 60 * 60 * 1000
+                val salesList = repo.salesBetween(end - 14 * day, end)
+                val daily = (0 until 14).map { i ->
+                    val dayStart = startOfDay(end - (13 - i) * day)
+                    val total = salesList
+                        .filter { it.createdAt in dayStart until dayStart + day }
+                        .sumOf { it.totalMinor }
+                    dayStart to total
                 }
-                ReportPeriod.LAST_14_DAYS -> end - 14L * 24 * 60 * 60 * 1000
+                val data = ReportData(
+                    salesTotal, profit, expensesTotal, outstandingDebt, top, daily,
+                    employeeStats = repo.employeeStatsBetween(start, end),
+                    returnsTotalMinor = repo.totalReturnsBetween(start, end)
+                )
+                // Only the latest request for the still-selected period wins.
+                if (generation == reportGeneration &&
+                    _reportPeriod.value == period
+                ) {
+                    _report.value = data
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == reportGeneration) {
+                    showRepoError(e, tr("تعذّر تحميل التقارير — حاول مجدداً"))
+                }
+            } finally {
+                if (generation == reportGeneration) {
+                    _reportLoading.value = false
+                }
             }
-            val salesTotal = repo.totalSalesBetween(start, end)
-            val profit = repo.totalProfitBetween(start, end)
-            val expensesTotal = repo.totalExpensesBetween(start, end)
-            val outstandingDebt = repo.totalOutstandingDebt()
-            val top = repo.topSellersBetween(start, end)
-            // Daily totals for the chart (last 14 days).
-            val day = 24L * 60 * 60 * 1000
-            val salesList = repo.salesBetween(end - 14 * day, end)
-            val daily = (0 until 14).map { i ->
-                val dayStart = startOfDay(end - (13 - i) * day)
-                val total = salesList
-                    .filter { it.createdAt in dayStart until dayStart + day }
-                    .sumOf { it.totalMinor }
-                dayStart to total
-            }
-            _report.value = ReportData(
-                salesTotal, profit, expensesTotal, outstandingDebt, top, daily,
-                employeeStats = repo.employeeStatsBetween(start, end),
-                returnsTotalMinor = repo.totalReturnsBetween(start, end)
-            )
         }
     }
 
@@ -1134,8 +1457,14 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         .map { it > 0L }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    // Set when sync is requested again while one is already running;
+    // the running loop re-runs once more instead of dropping the request
+    // (a change made during a sync would otherwise wait for the next
+    // trigger).
+    private var pendingSync = false
+    private var pendingSyncSilent = true
+
     fun syncNow(silent: Boolean = false) {
-        if (_syncing.value) return
         val user = _currentUser.value
         if (user == null || !user.isManager) {
             if (!silent) {
@@ -1143,40 +1472,85 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             }
             return
         }
+        if (_syncing.value) {
+            pendingSync = true
+            if (!silent) pendingSyncSilent = false
+            return
+        }
+        // Claim the flag synchronously so two calls in the same frame
+        // cannot both start a sync.
+        _syncing.value = true
         viewModelScope.launch {
-            _syncing.value = true
+            var runSilent = silent
             try {
-                when (val result = repo.syncNow(user.uid)) {
-                    is SyncResult.NotSignedIn -> {
-                        _syncStatus.value = tr("سجّل الدخول بحساب المدير لتفعيل المزامنة")
-                        if (!silent) showMessage(tr("سجّل الدخول بحساب المدير أولاً"))
-                    }
-                    is SyncResult.Success -> {
-                        _syncStatus.value =
-                            trf("تمت المزامنة: رُفع %s ونُزّل %s", result.pushed, result.pulled)
-                        if (!silent) showMessage(tr("تمت المزامنة بنجاح"))
-                    }
-                    is SyncResult.Partial -> {
-                        _syncStatus.value =
-                            trf("مزامنة جزئية: رُفع %s — %s", result.pushed, result.error)
-                        if (!silent) {
-                            showMessage(
-                                tr("تعذرت المزامنة كاملة، ستبقى البيانات محفوظة محلياً")
-                            )
+                do {
+                    pendingSync = false
+                    pendingSyncSilent = true
+                    val current = _currentUser.value
+                    if (current == null || !current.isManager) break
+                    when (val result = repo.syncNow(current.uid)) {
+                        is SyncResult.NotSignedIn -> {
+                            _syncStatus.value =
+                                tr("سجّل الدخول بحساب المدير لتفعيل المزامنة")
+                            if (!runSilent) {
+                                showMessage(tr("سجّل الدخول بحساب المدير أولاً"))
+                            }
+                        }
+                        is SyncResult.Success -> {
+                            _syncStatus.value = trf(
+                                "تمت المزامنة: رُفع %s ونُزّل %s",
+                                result.pushed, result.pulled
+                            ) + quarantinedSuffix(result.quarantined)
+                            if (!runSilent) showMessage(tr("تمت المزامنة بنجاح"))
+                        }
+                        is SyncResult.Partial -> {
+                            _syncStatus.value = trf(
+                                "مزامنة جزئية: رُفع %s — %s",
+                                result.pushed, result.error
+                            ) + quarantinedSuffix(result.quarantined)
+                            if (!runSilent) {
+                                showMessage(
+                                    tr("تعذرت المزامنة كاملة، ستبقى البيانات محفوظة محلياً")
+                                )
+                            }
+                        }
+                        is SyncResult.Failed -> {
+                            _syncStatus.value =
+                                trf("فشلت المزامنة: %s", result.error)
+                            if (!runSilent) {
+                                showMessage(
+                                    tr("فشلت المزامنة — البيانات محفوظة على الهاتف")
+                                )
+                            }
                         }
                     }
-                    is SyncResult.Failed -> {
-                        _syncStatus.value = trf("فشلت المزامنة: %s", result.error)
-                        if (!silent) {
-                            showMessage(tr("فشلت المزامنة — البيانات محفوظة على الهاتف"))
-                        }
-                    }
+                    runSilent = pendingSyncSilent
+                } while (pendingSync)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _syncStatus.value = trf(
+                    "فشلت المزامنة: %s",
+                    e.message?.takeIf { it.isNotBlank() } ?: tr("خطأ غير معروف")
+                )
+                if (!silent) {
+                    showMessage(
+                        tr("فشلت المزامنة — البيانات محفوظة على الهاتف")
+                    )
                 }
             } finally {
+                pendingSync = false
                 _syncing.value = false
             }
         }
     }
+
+    private fun quarantinedSuffix(quarantined: Int): String =
+        if (quarantined > 0) {
+            trf(" — %s عنصر معزول بعد فشل متكرر", quarantined)
+        } else {
+            ""
+        }
 
     /** Fire-and-forget sync after a change; silent and never blocking. */
     private fun autoSync() {
@@ -1188,7 +1562,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         audit(AuditActions.DEMO_DATA, tr("تحميل البيانات التجريبية"))
         viewModelScope.launch {
-            repo.loadDemoData()
+            try {
+                repo.loadDemoData()
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تحميل البيانات التجريبية — حاول مجدداً"))
+                onDone()
+                return@launch
+            }
+            clearCartState()
+            _report.value = null
             showMessage(tr("تم تحميل البيانات التجريبية"))
             onDone()
         }
@@ -1198,7 +1580,17 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun removeDemoData(onDone: () -> Unit = {}) {
         if (!isManager()) return
         viewModelScope.launch {
-            val removed = repo.removeDemoData()
+            val removed = try {
+                repo.removeDemoData()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حذف البيانات التجريبية — حاول مجدداً"))
+                onDone()
+                return@launch
+            }
+            clearCartState()
+            _report.value = null
             showMessage(
                 if (removed > 0) {
                     tr("تم حذف البيانات التجريبية")
@@ -1214,7 +1606,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         audit(AuditActions.CLEAR_DATA, tr("مسح كل بيانات المحل"))
         viewModelScope.launch {
-            repo.clearAllData()
+            try {
+                repo.clearAllData()
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر مسح البيانات — حاول مجدداً"))
+                onDone()
+                return@launch
+            }
+            clearCartState()
+            _report.value = null
+            _syncStatus.value = null
             showMessage(tr("تم مسح كل البيانات"))
             onDone()
         }
@@ -1266,6 +1667,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun savePrinterConfig(config: PrinterConfig) {
         if (!isManager()) return
         viewModelScope.launch {
+          try {
             repo.saveSetting(
                 SettingKeys.PRINTER_TYPE,
                 when (config.connection) {
@@ -1284,6 +1686,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             repo.saveSetting(SettingKeys.PRINTER_USB_NAME, config.usbName)
             repo.saveSetting(SettingKeys.PRINTER_PAPER, config.paperWidthMm.toString())
             repo.saveSetting(SettingKeys.PRINTER_AUTO, if (config.autoPrint) "1" else "0")
+          } catch (e: Exception) {
+            showRepoError(e, tr("تعذّر حفظ إعدادات الطابعة — حاول مجدداً"))
+            return@launch
+          }
             showMessage(tr("تم حفظ إعدادات الطابعة"))
         }
     }
@@ -1291,25 +1697,48 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     /** True when a thermal printer is configured (print buttons use it). */
     fun hasThermalPrinter(): Boolean = printerConfig.value.isConfigured
 
+    // Serializes thermal prints so two jobs can never interleave bytes
+    // on the same printer; rendering runs on Dispatchers.Default and
+    // ThermalPrinter.printBitmap already converts/sends on Dispatchers.IO.
+    private val printMutex = Mutex()
+
+    private val _printing = MutableStateFlow(false)
+    val printing: StateFlow<Boolean> = _printing.asStateFlow()
+
+    private suspend fun <T> withPrintLock(block: suspend () -> T): T =
+        printMutex.withLock {
+            _printing.value = true
+            try {
+                block()
+            } finally {
+                _printing.value = false
+            }
+        }
+
     /** Prints an invoice on the thermal printer; reports via message. */
     fun printInvoiceThermal(context: android.content.Context, saleId: Long) {
         viewModelScope.launch {
-            val (sale, items) = repo.getSaleWithItems(saleId)
-            if (sale == null) return@launch
-            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
-            val config = printerConfig.value
-            val bitmap = ReceiptRenderer.renderInvoice(
-                dotsWidth = config.dotsWidth,
-                shopName = shopName.value,
-                phone = shopPhone.value,
-                logoPath = shopLogoPath.value,
-                currency = baseCurrency.value,
-                sale = sale,
-                items = items,
-                customerName = customerName
-            )
-            val result = ThermalPrinter.printBitmap(context, config, bitmap)
-            showMessage(result.message)
+            withPrintLock {
+                val (sale, items) = repo.getSaleWithItems(saleId)
+                if (sale == null) return@withPrintLock
+                val customerName =
+                    sale.customerId?.let { repo.getCustomer(it)?.name }
+                val config = printerConfig.value
+                val bitmap = withContext(Dispatchers.Default) {
+                    ReceiptRenderer.renderInvoice(
+                        dotsWidth = config.dotsWidth,
+                        shopName = shopName.value,
+                        phone = shopPhone.value,
+                        logoPath = shopLogoPath.value,
+                        currency = baseCurrency.value,
+                        sale = sale,
+                        items = items,
+                        customerName = customerName
+                    )
+                }
+                val result = ThermalPrinter.printBitmap(context, config, bitmap)
+                showMessage(result.message)
+            }
         }
     }
 
@@ -1320,29 +1749,37 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         rows: List<Pair<String, String?>>
     ) {
         viewModelScope.launch {
-            val config = printerConfig.value
-            val bitmap = ReceiptRenderer.renderRows(
-                dotsWidth = config.dotsWidth,
-                shopName = shopName.value,
-                phone = shopPhone.value,
-                logoPath = shopLogoPath.value,
-                title = title,
-                rows = rows
-            )
-            val result = ThermalPrinter.printBitmap(context, config, bitmap)
-            showMessage(result.message)
+            withPrintLock {
+                val config = printerConfig.value
+                val bitmap = withContext(Dispatchers.Default) {
+                    ReceiptRenderer.renderRows(
+                        dotsWidth = config.dotsWidth,
+                        shopName = shopName.value,
+                        phone = shopPhone.value,
+                        logoPath = shopLogoPath.value,
+                        title = title,
+                        rows = rows
+                    )
+                }
+                val result = ThermalPrinter.printBitmap(context, config, bitmap)
+                showMessage(result.message)
+            }
         }
     }
 
     fun testPrintThermal(context: android.content.Context, config: PrinterConfig) {
         viewModelScope.launch {
-            val bitmap = ReceiptRenderer.renderTest(
-                dotsWidth = config.dotsWidth,
-                shopName = shopName.value,
-                paperWidthMm = config.paperWidthMm
-            )
-            val result = ThermalPrinter.printBitmap(context, config, bitmap)
-            showMessage(result.message)
+            withPrintLock {
+                val bitmap = withContext(Dispatchers.Default) {
+                    ReceiptRenderer.renderTest(
+                        dotsWidth = config.dotsWidth,
+                        shopName = shopName.value,
+                        paperWidthMm = config.paperWidthMm
+                    )
+                }
+                val result = ThermalPrinter.printBitmap(context, config, bitmap)
+                showMessage(result.message)
+            }
         }
     }
 
@@ -1414,7 +1851,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun openShift(openingCashMinor: Long, onDone: (Boolean) -> Unit = {}) {
         val user = _currentUser.value ?: run { onDone(false); return }
         viewModelScope.launch {
-            repo.openShift(user, openingCashMinor)
+            try {
+                repo.openShift(user, openingCashMinor)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر فتح الوردية — حاول مجدداً"))
+                onDone(false)
+                return@launch
+            }
             audit(
                 AuditActions.SHIFT_OPEN,
                 MoneyMath.format(openingCashMinor, baseCurrency.value)
@@ -1439,15 +1882,20 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 " — " + reason
         )
         viewModelScope.launch {
-            repo.addCashMovement(
-                CashMovement(
-                    shiftId = shift.id,
-                    type = type,
-                    amountMinor = amountMinor,
-                    reason = reason.trim(),
-                    createdByName = _currentUser.value?.name ?: ""
+            try {
+                repo.addCashMovement(
+                    CashMovement(
+                        shiftId = shift.id,
+                        type = type,
+                        amountMinor = amountMinor,
+                        reason = reason.trim(),
+                        createdByName = _currentUser.value?.name ?: ""
+                    )
                 )
-            )
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تسجيل حركة الكاش — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم تسجيل حركة الكاش"))
         }
     }
@@ -1461,7 +1909,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val shift = _openShift.value ?: run { onDone(null); return }
         viewModelScope.launch {
-            val summary = repo.closeShift(shift, countedCashMinor, note)
+            val summary = try {
+                repo.closeShift(shift, countedCashMinor, note)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر إغلاق الوردية — حاول مجدداً"))
+                onDone(null)
+                return@launch
+            }
             audit(
                 AuditActions.SHIFT_CLOSE,
                 trf(
@@ -1499,15 +1955,22 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 it.weightGrams > 0 || it.linePriceMinor != null
         } || _appliedPromo.value != null
         viewModelScope.launch {
-            val id = repo.holdCart(
-                label = label.ifBlank {
-                    trf("فاتورة معلّقة %s", heldCarts.value.size + 1)
-                },
-                lines = lines,
-                customerId = customerId,
-                discountMinor = _discountMinor.value,
-                createdByName = _currentUser.value?.name ?: ""
-            )
+            val id = try {
+                repo.holdCart(
+                    label = label.ifBlank {
+                        trf("فاتورة معلّقة %s", heldCarts.value.size + 1)
+                    },
+                    lines = lines,
+                    customerId = customerId,
+                    discountMinor = _discountMinor.value,
+                    createdByName = _currentUser.value?.name ?: ""
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تعليق الفاتورة — حاول مجدداً"))
+                return@launch
+            }
             if (id > 0) {
                 clearCartState()
                 showMessage(
@@ -1525,12 +1988,45 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Employees may only touch their own held carts; managers any. */
+    private fun canTouchHeldCart(held: HeldCart): Boolean =
+        isManager() ||
+            (held.createdByName.isNotBlank() &&
+                held.createdByName == _currentUser.value?.name)
+
     /** Resumes a held cart into the POS (replacing the current cart). */
     fun resumeHeldCart(held: HeldCart, onDone: (Long?) -> Unit = {}) {
+        if (!canTouchHeldCart(held)) {
+            showMessage(tr("هذه الفاتورة المعلّقة لموظف آخر — راجع المدير"))
+            onDone(null)
+            return
+        }
         viewModelScope.launch {
-            val lines = repo.heldCartLines(held.id)
+            val loaded = try {
+                repo.heldCartLines(held.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر استرجاع الفاتورة المعلّقة — حاول مجدداً"))
+                onDone(null)
+                return@launch
+            }
+            // A line whose product is now out of stock comes back
+            // with quantity 0; never resume (or sell) a 0-quantity
+            // line — drop it and warn the cashier by name.
+            val dropped = loaded.filter { it.quantity <= 0 }
+            val lines = loaded.filter { it.quantity > 0 }
             if (lines.isEmpty()) {
-                showMessage(tr("منتجات الفاتورة المعلّقة لم تعد موجودة"))
+                showMessage(
+                    if (dropped.isNotEmpty()) {
+                        trf(
+                            "نفد مخزون منتجات الفاتورة المعلّقة: %s — لم يتم استرجاعها",
+                            dropped.joinToString("، ") { it.product.name }
+                        )
+                    } else {
+                        tr("منتجات الفاتورة المعلّقة لم تعد موجودة")
+                    }
+                )
                 onDone(null)
                 return@launch
             }
@@ -1539,15 +2035,42 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             // Held carts carry no promo (see holdCurrentCart).
             _appliedPromo.value = null
             _promoError.value = null
-            repo.deleteHeldCart(held.id)
-            showMessage(tr("تم استرجاع الفاتورة المعلّقة"))
+            try {
+                repo.deleteHeldCart(held.id)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // The cart is already resumed; a failed delete only
+                // leaves the held copy behind, so warn, do not crash.
+                showRepoError(e, tr("تعذّر حذف الفاتورة المعلّقة بعد استرجاعها"))
+                onDone(held.customerId)
+                return@launch
+            }
+            showMessage(
+                if (dropped.isNotEmpty()) {
+                    trf(
+                        "تم استرجاع الفاتورة المعلّقة — حُذفت أصناف نفد مخزونها: %s",
+                        dropped.joinToString("، ") { it.product.name }
+                    )
+                } else {
+                    tr("تم استرجاع الفاتورة المعلّقة")
+                }
+            )
             onDone(held.customerId)
         }
     }
 
     fun deleteHeldCart(held: HeldCart) {
+        if (!canTouchHeldCart(held)) {
+            showMessage(tr("هذه الفاتورة المعلّقة لموظف آخر — راجع المدير"))
+            return
+        }
         viewModelScope.launch {
-            repo.deleteHeldCart(held.id)
+            try {
+                repo.deleteHeldCart(held.id)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حذف الفاتورة المعلّقة — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم حذف الفاتورة المعلّقة"))
         }
     }
@@ -1564,15 +2087,32 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         reason: String,
         onDone: (Long) -> Unit
     ) {
+        // Employees may only return against their own sales.
+        if (!isManager() &&
+            (sale.soldByName.isBlank() ||
+                sale.soldByName != _currentUser.value?.name)
+        ) {
+            showMessage(tr("إرجاع فاتورة موظف آخر للمدير فقط"))
+            onDone(-1L)
+            return
+        }
         viewModelScope.launch {
-            val id = repo.createReturn(
-                sale = sale,
-                lines = lines,
-                refundMethod = refundMethod,
-                reason = reason,
-                createdByName = _currentUser.value?.name ?: "",
-                shiftId = currentShiftId()
-            )
+            val id = try {
+                repo.createReturn(
+                    sale = sale,
+                    lines = lines,
+                    refundMethod = refundMethod,
+                    reason = reason,
+                    createdByName = _currentUser.value?.name ?: "",
+                    shiftId = currentShiftId()
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تسجيل المرتجع — حاول مجدداً"))
+                onDone(-1L)
+                return@launch
+            }
             if (id > 0) {
                 audit(
                     AuditActions.SALE_RETURN,
@@ -1601,7 +2141,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             )
         )
         viewModelScope.launch {
-            repo.voidSale(sale.id)
+            try {
+                // Throws when the sale already has returns recorded.
+                repo.voidSale(sale.id)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر إلغاء الفاتورة — حاول مجدداً"))
+                return@launch
+            }
             showMessage(tr("تم إلغاء الفاتورة"))
             autoSync()
         }
@@ -1622,7 +2168,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 .filter { it.isNotEmpty() },
             codeLength = map[SettingKeys.SCALE_CODE_LENGTH]?.toIntOrNull() ?: 5,
             valueType = map[SettingKeys.SCALE_VALUE_TYPE] ?: "weight",
-            decimals = map[SettingKeys.SCALE_DECIMALS]?.toIntOrNull() ?: 3
+            decimals = map[SettingKeys.SCALE_DECIMALS]?.toIntOrNull() ?: 3,
+            // Price-mode scale labels embed a major-unit amount;
+            // convert with the base currency's real minor factor
+            // (1 / 100 / 1000), never a hard-coded 100.
+            minorPerMajor = MoneyMath.minorPerMajor(baseCurrency.value.digits)
         )
     }
 
@@ -1759,20 +2309,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     // ---- Backup / export (manager only) ----
     suspend fun buildBackupJson(): String? {
         if (!isManager()) return null
-        val data = BackupData(
-            products = repo.allProductsOnce(),
-            customers = repo.allCustomersOnce(),
-            sales = repo.allSalesOnce(),
-            saleItems = repo.allSaleItemsOnce(),
-            expenses = repo.allExpensesOnce(),
-            payments = repo.allPaymentsOnce(),
-            returns = repo.allReturnsOnce(),
-            returnItems = repo.allReturnItemsOnce(),
-            shifts = repo.allShiftsOnce(),
-            cashMovements = repo.allCashMovementsOnce(),
-            currencies = repo.allCurrenciesOnce(),
-            settings = repo.allSettingsOnce().associate { it.key to it.value }
-        )
+        // backupData() covers every table, including the v1.9 ones
+        // (variants, addons, promo codes, suppliers, purchases,
+        // supplier payments, held carts, audit log).
+        val data = repo.backupData()
         audit(AuditActions.BACKUP_EXPORT, shopName.value)
         return com.moaz.cashier.util.BackupManager.export(data, shopName.value)
     }
@@ -1782,14 +2322,32 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             onDone(false)
             return
         }
-        val data = com.moaz.cashier.util.BackupManager.parse(text)
-        if (data == null) {
-            showMessage(tr("الملف ليس نسخة احتياطية صالحة من CASHIER by MZ"))
+        // parseOrThrow gives the specific Arabic reason (bad JSON,
+        // wrong format, unsupported version, missing section, ...)
+        // instead of a generic failure; nothing is deleted then.
+        val data = try {
+            com.moaz.cashier.util.BackupManager.parseOrThrow(text)
+        } catch (e: Exception) {
+            showRepoError(
+                e, tr("الملف ليس نسخة احتياطية صالحة من CASHIER by MZ")
+            )
             onDone(false)
             return
         }
         viewModelScope.launch {
-            repo.restoreBackup(data)
+            try {
+                // restoreBackup re-validates before deleting anything
+                // and throws an Arabic error on a malformed backup.
+                repo.restoreBackup(data)
+            } catch (e: Exception) {
+                showRepoError(
+                    e, tr("تعذّرت استعادة النسخة الاحتياطية — لم يتم حذف أي بيانات")
+                )
+                onDone(false)
+                return@launch
+            }
+            clearCartState()
+            _report.value = null
             audit(
                 AuditActions.BACKUP_RESTORE,
                 trf(
@@ -1803,19 +2361,24 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    suspend fun buildSalesCsv(): String =
-        com.moaz.cashier.util.CsvExporter.salesCsv(
+    suspend fun buildSalesCsv(): String {
+        if (!isManager()) return ""
+        return com.moaz.cashier.util.CsvExporter.salesCsv(
             repo.allSalesOnce(),
             repo.allCustomersOnce().associate { it.id to it.name },
             baseCurrency.value
         )
+    }
 
-    suspend fun buildProductsCsv(): String =
-        com.moaz.cashier.util.CsvExporter.productsCsv(
+    suspend fun buildProductsCsv(): String {
+        if (!isManager()) return ""
+        return com.moaz.cashier.util.CsvExporter.productsCsv(
             repo.allProductsOnce(), baseCurrency.value
         )
+    }
 
     suspend fun buildCustomersCsv(): String {
+        if (!isManager()) return ""
         val customers = repo.allCustomersOnce()
         val debts = customers.associate { it.id to repo.customerDebt(it.id) }
         return com.moaz.cashier.util.CsvExporter.customersCsv(
@@ -1823,10 +2386,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun buildEmployeeStatsCsv(): String =
-        com.moaz.cashier.util.CsvExporter.employeeStatsCsv(
+    fun buildEmployeeStatsCsv(): String {
+        if (!isManager()) return ""
+        return com.moaz.cashier.util.CsvExporter.employeeStatsCsv(
             _report.value?.employeeStats ?: emptyList(), baseCurrency.value
         )
+    }
 
     /** Printable return receipt rows for InvoicePrinter.printReceipt. */
     suspend fun returnReceiptRows(
@@ -1886,6 +2451,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             tr("تحصيل ديون تحويل") to money(summary.debtCollectedTransferMinor)
         )
         rows.add(tr("مصروفات") to money(summary.expensesMinor))
+        rows.add(
+            tr("مدفوعات نقدية للموردين") to
+                money(summary.supplierCashPaymentsMinor)
+        )
         rows.add(tr("فكة افتتاحية") to money(shift.openingCashMinor))
         rows.add(tr("إدخال كاش") to money(summary.cashInMinor))
         rows.add(tr("إخراج كاش") to money(summary.cashOutMinor))

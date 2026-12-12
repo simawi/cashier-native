@@ -35,8 +35,13 @@ object DemoData {
         Expense(title = "نظافة", category = "خدمات", amountMinor = 500_000)
     )
 
-    /** Inserts a few demo sales (with items) spread over the last 14 days. */
-    suspend fun demoSales(db: AppDatabase) {
+    /**
+     * Inserts a few demo sales (with items) spread over the last 14
+     * days. [creditCustomerId] must be the id of the demo customer
+     * actually created by the caller, so the credit demo sale links
+     * to that customer instead of a guessed id.
+     */
+    suspend fun demoSales(db: AppDatabase, creditCustomerId: Long?) {
         val day = 24L * 60 * 60 * 1000
         val now = System.currentTimeMillis()
         val saleDao = db.saleDao()
@@ -61,7 +66,11 @@ object DemoData {
             val subtotal = SaleCalculator.subtotal(
                 lines.map { (p, q) -> p.priceMinor to q }
             )
-            val customerId = if (method == "credit") 1L else null
+            val customerId = if (method == "credit") {
+                creditCustomerId
+            } else {
+                null
+            }
             val saleId = saleDao.insertSale(
                 Sale(
                     customerId = customerId,
@@ -70,6 +79,15 @@ object DemoData {
                     discountMinor = 0,
                     totalMinor = subtotal,
                     paidMinor = if (method == "credit") 0 else subtotal,
+                    // Split fields consistent with the method, exactly
+                    // like a real sale: paid = cash + transfer.
+                    cashPaidMinor = if (method == "cash") subtotal else 0,
+                    transferPaidMinor = if (method == "transfer") {
+                        subtotal
+                    } else {
+                        0
+                    },
+                    creditMinor = if (method == "credit") subtotal else 0,
                     currencyCode = "SDG",
                     createdAt = now - daysAgo * day
                 )

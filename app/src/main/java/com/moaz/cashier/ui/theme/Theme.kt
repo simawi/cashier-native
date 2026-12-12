@@ -7,7 +7,16 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import android.app.Activity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +54,80 @@ object MzColors {
     val DarkOutline = Color(0xFF2B3948)
 }
 
+/** Expressive spacing scale (4dp grid). [screen] is the page gutter. */
+object MzSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 20.dp
+    val xxl = 24.dp
+    val xxxl = 32.dp
+    val screen = 16.dp
+}
+
+/** Expressive corner scale: soft, generous rounding is part of the identity. */
+object MzRadius {
+    val xs = 10.dp
+    val sm = 14.dp
+    val md = 18.dp
+    val lg = 24.dp
+    val xl = 28.dp
+    val pill = 999.dp
+}
+
+/** Tonal elevation steps; prefer tonal surfaces over deep shadows. */
+object MzElevation {
+    val none = 0.dp
+    val card = 1.dp
+    val raised = 3.dp
+    val hero = 6.dp
+}
+
+/**
+ * Motion tokens (millis). Springs give the expressive, physical feel for
+ * press feedback and entrances; tweens suit fades and progress.
+ */
+object MzMotion {
+    val fast = 150
+    val medium = 300
+    val slow = 500
+
+    /** Playful but controlled spring for press-scale and pop-in. */
+    fun expressiveSpring(): SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    /** Calmer spring for layout/size changes. */
+    fun gentleSpring(): SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+}
+
+/**
+ * Brand gradients from the logo colors. [hero] is the signature diagonal
+ * deep-blue -> logo-blue -> cyan used on hero/dashboard surfaces.
+ */
+object MzGradients {
+    fun hero(): Brush = Brush.linearGradient(
+        colors = listOf(MzColors.Primary, MzColors.Accent, MzColors.Cyan),
+        start = Offset(0f, 0f),
+        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+    )
+
+    fun heroDark(): Brush = Brush.linearGradient(
+        colors = listOf(MzColors.PrimaryDark, MzColors.Primary, Color(0xFF075985)),
+        start = Offset(0f, 0f),
+        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
+    )
+
+    fun accent(): Brush = Brush.horizontalGradient(
+        colors = listOf(MzColors.Accent, MzColors.Cyan)
+    )
+}
+
 private val LightColors = lightColorScheme(
     primary = MzColors.Primary,
     onPrimary = Color.White,
@@ -74,7 +157,14 @@ private val LightColors = lightColorScheme(
     onErrorContainer = Color(0xFF7F1D1D),
     outline = Color(0xFFB8C6D6),
     outlineVariant = Color(0xFFDCE6F0),
-    scrim = Color(0xFF020617)
+    scrim = Color(0xFF020617),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceDim = Color(0xFFE4EDF5),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF1F6FB),
+    surfaceContainer = Color(0xFFEBF2F9),
+    surfaceContainerHigh = Color(0xFFE3EDF6),
+    surfaceContainerHighest = Color(0xFFD9E6F2)
 )
 
 private val DarkColors = darkColorScheme(
@@ -106,7 +196,14 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = Color(0xFFFECACA),
     outline = Color(0xFF526579),
     outlineVariant = MzColors.DarkOutline,
-    scrim = Color.Black
+    scrim = Color.Black,
+    surfaceBright = Color(0xFF26313F),
+    surfaceDim = Color(0xFF000000),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0E141C),
+    surfaceContainer = MzColors.DarkCard,
+    surfaceContainerHigh = MzColors.DarkRaised,
+    surfaceContainerHighest = Color(0xFF26313F)
 )
 
 /**
@@ -165,13 +262,13 @@ private val CashierTypography = Typography(
     )
 )
 
-/** Commercial, soft geometry: inputs 14dp, cards 18-22dp, sheets 28dp. */
+/** Expressive geometry: chips 12dp, inputs 16-20dp, cards 26dp, sheets 32dp. */
 private val CashierShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(32.dp)
 )
 
 /** Large money amount style (28-34sp, tabular digits). */
@@ -209,6 +306,19 @@ fun CashierTheme(
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
+    }
+    // Status/navigation bar icons must contrast with the app background:
+    // dark icons on the light theme, light icons on the black dark theme.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
     }
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,

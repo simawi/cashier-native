@@ -126,6 +126,45 @@ class MoneyTest {
     }
 
     @Test
+    fun parse_rejectsNegativeAndExponential() {
+        assertNull(MoneyMath.parse("-5", 2))
+        assertNull(MoneyMath.parse("-0.01", 2))
+        assertNull(MoneyMath.parse("+5", 2))
+        assertNull(MoneyMath.parse("1e3", 2))
+        assertNull(MoneyMath.parse("1E3", 2))
+        assertNull(MoneyMath.rateToMicros("1e3"))
+    }
+
+    @Test
+    fun formatPlain_longMinValue() {
+        // -Long.MIN_VALUE overflows; formatting must not wrap around.
+        assertEquals(
+            "-92,233,720,368,547,758.08",
+            MoneyMath.formatPlain(Long.MIN_VALUE, 2)
+        )
+        assertEquals(
+            "-9,223,372,036,854,775,808",
+            MoneyMath.formatPlain(Long.MIN_VALUE, 0)
+        )
+    }
+
+    @Test
+    fun convert_overflowClamps() {
+        val huge = CurrencyInfo(
+            code = "HUG", nameAr = "ضخم", symbol = "H",
+            digits = 2, rateMicros = Long.MAX_VALUE
+        )
+        assertEquals(
+            Long.MAX_VALUE,
+            MoneyMath.convert(Long.MAX_VALUE, huge, sdg)
+        )
+        assertEquals(
+            Long.MIN_VALUE,
+            MoneyMath.convert(Long.MIN_VALUE, huge, sdg)
+        )
+    }
+
+    @Test
     fun rebaseRates_newBaseBecomesOne() {
         val rebased = MoneyMath.rebaseRates(listOf(sdg, usd), "USD")
         val newUsd = rebased.first { it.code == "USD" }

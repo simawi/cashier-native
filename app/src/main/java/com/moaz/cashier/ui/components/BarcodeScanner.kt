@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -86,6 +88,8 @@ fun BarcodeScannerDialog(
     }
     var permissionDenied by remember { mutableStateOf(false) }
     var torchOn by remember { mutableStateOf(false) }
+    var hasFlash by remember { mutableStateOf(false) }
+    var bindError by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -94,6 +98,22 @@ fun BarcodeScannerDialog(
     }
     LaunchedEffect(Unit) {
         if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
+    }
+    // Re-check on resume: the user may grant/revoke the camera
+    // permission in system settings while the dialog is open.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                hasPermission = granted
+                if (granted) permissionDenied = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Dialog(
@@ -112,11 +132,32 @@ fun BarcodeScannerDialog(
                 hasPermission -> {
                     CameraPreview(
                         torchOn = torchOn,
+                        onFlashAvailable = { hasFlash = it },
+                        onBindError = { bindError = true },
                         onScanned = { value ->
                             onScanned(value)
                             onDismiss()
                         }
                     )
+                    if (bindError) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 28.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                        ) {
+                            Text(
+                                tr("تعذّر تشغيل الكاميرا — أغلق الماسح وحاول مجدداً، أو أدخل الباركود يدوياً."),
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    lineHeight = 28.sp
+                                ),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
 
                     // Subtle scan frame in the centre.
                     Box(
@@ -161,7 +202,7 @@ fun BarcodeScannerDialog(
                     ) {
                         Text(
                             if (permissionDenied) {
-                                tr("بدون إذن الكاميرا ما بنقدر نمسح — اكتب الباركود يدوياً أو فعّل الإذن من إعدادات الهاتف.")
+                                tr("بدون إذن الكاميرا لا يمكن المسح — أدخل الباركود يدوياً أو فعّل الإذن من إعدادات الهاتف.")
                             } else {
                                 tr("جارٍ طلب إذن الكاميرا…")
                             },
@@ -202,7 +243,7 @@ fun BarcodeScannerDialog(
                         tint = Color.White
                     )
                 }
-                if (hasPermission) {
+                if (hasPermission && hasFlash) {
                     IconButton(
                         onClick = { torchOn = !torchOn },
                         modifier = Modifier
@@ -229,17 +270,39 @@ fun BarcodeScannerDialog(
 @Composable
 private fun CameraPreview(
     torchOn: Boolean,
+    onFlashAvailable: (Boolean) -> Unit,
+    onBindError: () -> Unit,
     onScanned: (String) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val delivered = remember { AtomicBoolean(false) }
+    // Set on dispose so a late ML Kit result never fires after close.
+    val cancelled = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember { BarcodeScanning.getClient() }
     var camera by remember { mutableStateOf<Camera?>(null) }
+    // Kept so onDispose can unbind and switch the torch off even
+    // though the bind happened inside the AndroidView factory.
+    var cameraProvider by remember {
+        mutableStateOf<ProcessCameraProvider?>(null)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
+            cancelled.set(true)
+            try {
+                camera?.cameraControl?.enableTorch(false)
+            } catch (e: Exception) {
+                // Best effort: unbind below also stops the torch.
+            }
+            try {
+                cameraProvider?.unbindAll()
+            } catch (e: Exception) {
+                // Best effort only.
+            }
+            camera = null
+            cameraProvider = null
             executor.shutdown()
             scanner.close()
         }
@@ -260,8 +323,10 @@ private fun CameraPreview(
             }
             val providerFuture = ProcessCameraProvider.getInstance(ctx)
             providerFuture.addListener({
+                if (cancelled.get()) return@addListener
                 try {
                     val provider = providerFuture.get()
+                    cameraProvider = provider
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
@@ -272,21 +337,37 @@ private fun CameraPreview(
                         .build()
                     analysis.setAnalyzer(executor) { imageProxy ->
                         processImage(imageProxy, scanner) { value ->
-                            if (delivered.compareAndSet(false, true)) {
-                                previewView.post { onScanned(value) }
+                            if (!cancelled.get() &&
+                                delivered.compareAndSet(false, true)
+                            ) {
+                                previewView.post {
+                                    if (!cancelled.get()) onScanned(value)
+                                }
                             }
                         }
                     }
                     provider.unbindAll()
-                    camera = provider.bindToLifecycle(
+                    val bound = provider.bindToLifecycle(
                         lifecycleOwner,
                         CameraSelector.DEFAULT_BACK_CAMERA,
                         preview,
                         analysis
                     )
+                    camera = bound
+                    onFlashAvailable(bound.cameraInfo.hasFlashUnit())
+                    if (cancelled.get()) {
+                        // Closed while binding: release immediately.
+                        try {
+                            bound.cameraControl.enableTorch(false)
+                        } catch (e: Exception) {
+                            // Best effort only.
+                        }
+                        provider.unbindAll()
+                    }
                 } catch (e: Exception) {
-                    // No camera / bind failure: scanner stays, user
-                    // closes it and types the barcode manually.
+                    // No camera / bind failure: tell the user instead
+                    // of leaving a silent black screen.
+                    if (!cancelled.get()) onBindError()
                 }
             }, ContextCompat.getMainExecutor(ctx))
             previewView
@@ -300,18 +381,27 @@ private fun processImage(
     scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
     onValue: (String) -> Unit
 ) {
-    val mediaImage = imageProxy.image
-    if (mediaImage == null) {
-        imageProxy.close()
-        return
-    }
-    val image = InputImage.fromMediaImage(
-        mediaImage, imageProxy.imageInfo.rotationDegrees
-    )
-    scanner.process(image)
-        .addOnSuccessListener { barcodes: List<Barcode> ->
-            barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                ?.rawValue?.let(onValue)
+    try {
+        val mediaImage = imageProxy.image
+        if (mediaImage == null) {
+            imageProxy.close()
+            return
         }
-        .addOnCompleteListener { imageProxy.close() }
+        val image = InputImage.fromMediaImage(
+            mediaImage, imageProxy.imageInfo.rotationDegrees
+        )
+        scanner.process(image)
+            .addOnSuccessListener { barcodes: List<Barcode> ->
+                barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                    ?.rawValue?.let(onValue)
+            }
+            .addOnCompleteListener { imageProxy.close() }
+    } catch (e: Exception) {
+        // Never leak the frame: an unclosed proxy stalls analysis.
+        try {
+            imageProxy.close()
+        } catch (ignored: Exception) {
+            // Already closed.
+        }
+    }
 }

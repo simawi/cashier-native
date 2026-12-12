@@ -68,6 +68,53 @@ class SaleCalculatorTest {
     }
 
     @Test
+    fun proportionalAmount_reflectsDiscountAndPromo() {
+        // No discount: full list price back.
+        assertEquals(
+            50_000L,
+            SaleCalculator.proportionalAmount(50_000L, 100_000L, 100_000L)
+        )
+        // 20% total discount: refund 80% of list price.
+        assertEquals(
+            40_000L,
+            SaleCalculator.proportionalAmount(50_000L, 80_000L, 100_000L)
+        )
+        // 100% discount: nothing was paid, nothing refunded.
+        assertEquals(
+            0L,
+            SaleCalculator.proportionalAmount(50_000L, 0L, 100_000L)
+        )
+        // Half-up rounding: 1 * 1 / 2 -> 1.
+        assertEquals(
+            1L,
+            SaleCalculator.proportionalAmount(1L, 1L, 2L)
+        )
+    }
+
+    @Test
+    fun promoDiscount_percentFixedAndCaps() {
+        // 10% of 100,000 = 10,000.
+        assertEquals(
+            10_000L,
+            SaleCalculator.promoDiscount("percent", 1000L, 100_000L, 0L)
+        )
+        // Fixed 5,000 after a 97,000 manual discount caps at 3,000.
+        assertEquals(
+            3_000L,
+            SaleCalculator.promoDiscount("fixed", 5_000L, 100_000L, 97_000L)
+        )
+        // Unknown type / non-positive value grant nothing.
+        assertEquals(
+            0L,
+            SaleCalculator.promoDiscount("bogus", 5_000L, 100_000L, 0L)
+        )
+        assertEquals(
+            0L,
+            SaleCalculator.promoDiscount("percent", 0L, 100_000L, 0L)
+        )
+    }
+
+    @Test
     fun fullSaleScenario_cashWithDiscountAndChange() {
         // 2x sugar (1,200) + 3x tea (1,000), discount 100, paid 5,000 SDG.
         val subtotal = SaleCalculator.subtotal(

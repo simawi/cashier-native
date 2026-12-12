@@ -59,18 +59,60 @@ class CashierRepository(private val db: AppDatabase) {
     fun searchProducts(q: String): Flow<List<Product>> = db.productDao().search(q)
     val lowStockProducts: Flow<List<Product>> = db.productDao().getLowStock()
 
+    /**
+     * Saves a product. A non-blank barcode must be unique across
+     * products and variants, and a non-blank scale code unique across
+     * products (compared ignoring leading zeros, the way scale labels
+     * are matched); duplicates throw an Arabic error and save nothing.
+     */
     suspend fun saveProduct(product: Product): Long {
-        var id = product.id
+        val cleaned = product.copy(
+            barcode = product.barcode.trim(),
+            scaleCode = product.scaleCode.trim()
+        )
+        var id = cleaned.id
         db.withTransaction {
-            id = db.productDao().upsert(product)
-            enqueueUpsert("products", id, productPayload(product.copy(id = id)))
+            if (cleaned.barcode.isNotEmpty()) {
+                val clash = db.productDao()
+                    .getByBarcodeExcluding(cleaned.barcode, cleaned.id)
+                val variantClash = db.variantDao()
+                    .getByBarcode(cleaned.barcode)
+                if (clash != null || variantClash != null) {
+                    throw IllegalStateException(
+                        "الباركود ${cleaned.barcode} مستخدم لمنتج آخر"
+                    )
+                }
+            }
+            if (cleaned.scaleCode.isNotEmpty()) {
+                fun normalized(code: String): String =
+                    code.trim().trimStart('0').ifEmpty { "0" }
+                val clash = db.productDao().getAllOnce().any {
+                    it.id != cleaned.id && it.scaleCode.isNotBlank() &&
+                        normalized(it.scaleCode) ==
+                        normalized(cleaned.scaleCode)
+                }
+                if (clash) {
+                    throw IllegalStateException(
+                        "كود الميزان ${cleaned.scaleCode} مستخدم لمنتج آخر"
+                    )
+                }
+            }
+            id = db.productDao().upsert(cleaned)
+            enqueueUpsert("products", id, productPayload(cleaned.copy(id = id)))
         }
         return id
     }
 
+    /** Deletes a product with its variants and add-ons (all queued). */
     suspend fun deleteProduct(product: Product) {
         db.withTransaction {
+            val variants = db.variantDao().getByProductOnce(product.id)
+            val addons = db.addonDao().getByProductOnce(product.id)
+            db.variantDao().deleteByProduct(product.id)
+            db.addonDao().deleteByProduct(product.id)
             db.productDao().delete(product)
+            variants.forEach { enqueueDelete("product_variant", it.id) }
+            addons.forEach { enqueueDelete("product_addon", it.id) }
             enqueueDelete("products", product.id)
         }
     }
@@ -87,7 +129,17 @@ class CashierRepository(private val db: AppDatabase) {
         return id
     }
 
+    /**
+     * Deletes a customer. Sales/payments history is kept, but a
+     * customer who still owes money cannot be deleted — that would
+     * orphan the debt. Throws an Arabic error in that case.
+     */
     suspend fun deleteCustomer(customer: Customer) {
+        if (customerDebt(customer.id) > 0L) {
+            throw IllegalStateException(
+                "لا يمكن حذف عميل عليه دين مستحق — سدّد الدين أولاً"
+            )
+        }
         db.withTransaction {
             db.customerDao().delete(customer)
             enqueueDelete("customers", customer.id)
@@ -141,17 +193,18 @@ class CashierRepository(private val db: AppDatabase) {
     /**
      * Completes a sale in minor units: inserts the sale + items, decrements
      * stock and records sync outbox entries, all in one transaction.
-     * Returns the new sale id, or -1 on failure.
+     * Returns the new sale id, or -1 for an empty cart.
      *
      * v1.9.0: line prices come from [CartLine.unitPriceMinor] (variant /
      * add-ons / weighed amount included). [discountMinor] is the manual
-     * discount only; [promoDiscountMinor] is added on top of it and both
-     * are stored on the sale (discountMinor = manual + promo). Stock:
-     * variant lines decrement variant stock, normal lines decrement
-     * product stock, weighed lines (weightGrams > 0) decrement nothing —
-     * product stock counts units, not grams, so subtracting 1 would
-     * corrupt it. A non-blank [promoCode] increments the code's
-     * usedCount inside the same transaction.
+     * discount only; the promo is RE-VALIDATED inside the transaction
+     * (active, expiry, usage limit, minimum) and its discount recomputed
+     * from the stored code — a stale/invalid promo throws an Arabic
+     * error and no sale is recorded. Stock is likewise re-validated
+     * inside the transaction, aggregated per product/variant across
+     * lines; insufficient stock throws instead of going negative.
+     * Weighed lines (weightGrams > 0) and scale price-mode lines
+     * ([CartLine.isScalePriceLine]) decrement no unit stock.
      */
     suspend fun completeSale(
         lines: List<CartLine>,
@@ -168,105 +221,202 @@ class CashierRepository(private val db: AppDatabase) {
         promoCode: String = "",
         promoDiscountMinor: Long = 0L
     ): Long {
+        if (lines.isEmpty()) return -1L
+        if (lines.any { it.quantity <= 0 }) {
+            throw IllegalStateException("كمية غير صالحة في السلة")
+        }
         val subtotal = SaleCalculator.subtotal(
             lines.map { it.unitPriceMinor to it.quantity }
         )
-        val effectivePromoDiscount = promoDiscountMinor.coerceAtLeast(0L)
-        val effectiveDiscount = discountMinor.coerceAtLeast(0L) +
-            effectivePromoDiscount
-        val total = SaleCalculator.total(subtotal, effectiveDiscount)
-        // Split payment (v1.6.0): cash + transfer + credit must cover the
-        // total. Legacy single-method calls derive the split from
-        // paymentMethod + paidMinor so old behaviour is unchanged.
-        val cash = when {
-            cashPaidMinor >= 0 -> cashPaidMinor
-            paymentMethod == "transfer" -> 0L
-            else -> paidMinor.coerceIn(0L, total)
-        }.coerceIn(0L, total)
-        val transfer = when {
-            cashPaidMinor >= 0 -> transferPaidMinor
-            paymentMethod == "transfer" -> paidMinor.coerceIn(0L, total)
-            else -> 0L
-        }.coerceIn(0L, total - cash)
-        val credit = if (creditMinor >= 0) {
-            creditMinor.coerceIn(0L, total - cash - transfer)
-        } else {
-            (total - cash - transfer).coerceAtLeast(0L)
-        }
-        val sale = Sale(
-            customerId = customerId,
-            paymentMethod = paymentMethod,
-            subtotalMinor = subtotal,
-            discountMinor = effectiveDiscount.coerceIn(0L, subtotal),
-            promoCode = promoCode.trim(),
-            promoDiscountMinor = effectivePromoDiscount
-                .coerceIn(0L, subtotal),
-            totalMinor = total,
-            paidMinor = (cash + transfer).coerceIn(0L, total),
-            cashPaidMinor = cash,
-            transferPaidMinor = transfer,
-            creditMinor = credit,
-            shiftId = shiftId,
-            currencyCode = currencyCode,
-            soldByName = soldByName,
-            createdAt = System.currentTimeMillis()
-        )
+        val manualDiscount = discountMinor.coerceAtLeast(0L)
         var saleId = -1L
         db.withTransaction {
+            // --- Promo revalidation against the stored code ---
+            val cleanPromoCode = promoCode.trim()
+            var effectivePromoDiscount = 0L
+            var storedPromoCode = ""
+            if (cleanPromoCode.isNotEmpty()) {
+                val promo = db.promoDao().getByCode(cleanPromoCode)
+                    ?: throw IllegalStateException("كود الخصم غير موجود")
+                val now = System.currentTimeMillis()
+                when {
+                    !promo.active -> throw IllegalStateException(
+                        "كود الخصم غير مفعّل"
+                    )
+                    promo.expiryAt > 0L && promo.expiryAt < now ->
+                        throw IllegalStateException(
+                            "انتهت صلاحية كود الخصم"
+                        )
+                    promo.usageLimit > 0 &&
+                        promo.usedCount >= promo.usageLimit ->
+                        throw IllegalStateException(
+                            "تم استنفاد عدد مرات استخدام كود الخصم"
+                        )
+                    subtotal < promo.minTotalMinor ->
+                        throw IllegalStateException(
+                            "كود الخصم لا ينطبق على قيمة هذه السلة"
+                        )
+                }
+                effectivePromoDiscount = SaleCalculator.promoDiscount(
+                    promo.type, promo.value, subtotal, manualDiscount
+                )
+                if (effectivePromoDiscount > 0L) {
+                    storedPromoCode = promo.code
+                }
+            } else if (promoDiscountMinor > 0L) {
+                // A discount without a code cannot be honoured.
+                throw IllegalStateException("كود الخصم غير موجود")
+            }
+            val effectiveDiscount = manualDiscount + effectivePromoDiscount
+            val total = SaleCalculator.total(subtotal, effectiveDiscount)
+
+            // --- Stock revalidation, aggregated across lines ---
+            val variantQty = mutableMapOf<Long, Int>()
+            val productQty = mutableMapOf<Long, Int>()
+            for (line in lines) {
+                when {
+                    line.isWeightLine || line.isScalePriceLine -> Unit
+                    line.variant != null -> variantQty[line.variant!!.id] =
+                        (variantQty[line.variant!!.id] ?: 0) + line.quantity
+                    else -> productQty[line.product.id] =
+                        (productQty[line.product.id] ?: 0) + line.quantity
+                }
+            }
+            for ((variantId, needed) in variantQty) {
+                val variant = db.variantDao().getById(variantId)
+                    ?: throw IllegalStateException("نوع منتج غير موجود")
+                if (variant.stock < needed) {
+                    val owner = db.productDao().getById(variant.productId)
+                    throw IllegalStateException(
+                        "المخزون غير كافٍ: ${owner?.name ?: ""} " +
+                            "(${variant.name}) — المتاح ${variant.stock} " +
+                            "والمطلوب $needed"
+                    )
+                }
+            }
+            for ((productId, needed) in productQty) {
+                val product = db.productDao().getById(productId)
+                    ?: throw IllegalStateException("منتج غير موجود في المخزون")
+                if (product.stock < needed) {
+                    throw IllegalStateException(
+                        "المخزون غير كافٍ: ${product.name} — " +
+                            "المتاح ${product.stock} والمطلوب $needed"
+                    )
+                }
+            }
+
+            // Split payment (v1.6.0): cash + transfer + credit must
+            // cover the total. Legacy single-method calls derive the
+            // split from paymentMethod + paidMinor.
+            val cash = when {
+                cashPaidMinor >= 0 -> cashPaidMinor
+                paymentMethod == "transfer" -> 0L
+                else -> paidMinor.coerceIn(0L, total)
+            }.coerceIn(0L, total)
+            val transfer = when {
+                cashPaidMinor >= 0 -> transferPaidMinor
+                paymentMethod == "transfer" -> paidMinor.coerceIn(0L, total)
+                else -> 0L
+            }.coerceIn(0L, total - cash)
+            val credit = if (creditMinor >= 0) {
+                creditMinor.coerceIn(0L, total - cash - transfer)
+            } else {
+                (total - cash - transfer).coerceAtLeast(0L)
+            }
+            val sale = Sale(
+                customerId = customerId,
+                paymentMethod = paymentMethod,
+                subtotalMinor = subtotal,
+                discountMinor = effectiveDiscount.coerceIn(0L, subtotal),
+                promoCode = storedPromoCode,
+                promoDiscountMinor = effectivePromoDiscount
+                    .coerceIn(0L, subtotal),
+                totalMinor = total,
+                paidMinor = (cash + transfer).coerceIn(0L, total),
+                cashPaidMinor = cash,
+                transferPaidMinor = transfer,
+                creditMinor = credit,
+                shiftId = shiftId,
+                currencyCode = currencyCode,
+                soldByName = soldByName,
+                createdAt = System.currentTimeMillis()
+            )
             saleId = db.saleDao().insertSale(sale)
             val storedSale = sale.copy(id = saleId)
-            val items = lines.map {
+            val items = lines.map { line ->
                 SaleItem(
                     saleId = saleId,
-                    productId = it.product.id,
-                    productName = it.product.name,
-                    priceMinor = it.unitPriceMinor,
-                    // Weighed line: cost scales with grams (cost is per kg).
-                    costMinor = if (it.weightGrams > 0) {
-                        (it.product.costMinor * it.weightGrams + 500) / 1000
-                    } else {
-                        it.variant?.costMinor ?: it.product.costMinor
+                    productId = line.product.id,
+                    productName = line.product.name,
+                    priceMinor = line.unitPriceMinor,
+                    costMinor = when {
+                        // Weighed line: cost scales with grams
+                        // (product cost is per kg).
+                        line.isWeightLine ->
+                            (line.product.costMinor * line.weightGrams +
+                                500) / 1000
+                        // Scale price-mode: proportional cost from the
+                        // embedded price, never a full kilogram.
+                        line.isScalePriceLine ->
+                            if (line.product.priceMinor > 0L) {
+                                (line.unitPriceMinor *
+                                    line.product.costMinor +
+                                    line.product.priceMinor / 2) /
+                                    line.product.priceMinor
+                            } else {
+                                0L
+                            }
+                        else -> line.variant?.costMinor
+                            ?: line.product.costMinor
                     },
-                    quantity = it.quantity,
-                    variantId = it.variant?.id,
-                    variantName = it.variant?.name ?: "",
-                    addonsText = it.addons.joinToString(", ") { addon ->
+                    quantity = line.quantity,
+                    variantId = line.variant?.id,
+                    variantName = line.variant?.name ?: "",
+                    addonsText = line.addons.joinToString(", ") { addon ->
                         addon.name
                     },
-                    weightGrams = it.weightGrams
+                    weightGrams = if (line.isScalePriceLine) {
+                        WEIGHT_GRAMS_SCALE_PRICE
+                    } else {
+                        line.weightGrams
+                    }
                 )
             }
             db.saleDao().insertItems(items)
-            lines.forEach { line ->
-                val variant = line.variant
-                when {
-                    variant != null -> db.variantDao()
-                        .decrementStock(variant.id, line.quantity)
-                    // Weighed goods: stock counts units, not grams.
-                    line.weightGrams > 0 -> Unit
-                    else -> db.productDao()
-                        .decrementStock(line.product.id, line.quantity)
-                }
+            for ((variantId, qty) in variantQty) {
+                db.variantDao().decrementStock(variantId, qty)
             }
-            if (promoCode.isNotBlank()) {
-                db.promoDao().incrementUsed(promoCode.trim())
+            for ((productId, qty) in productQty) {
+                db.productDao().decrementStock(productId, qty)
+            }
+            if (storedPromoCode.isNotEmpty()) {
+                db.promoDao().incrementUsed(storedPromoCode)
             }
             enqueueUpsert("sales", saleId, salePayload(storedSale))
             // Items get local ids from Room; re-read them for exact payloads.
             db.saleDao().getItemsForSale(saleId).forEach { item ->
                 enqueueUpsert("sale_items", item.id, saleItemPayload(item))
             }
-            // Stock changed: queue the updated product rows too. Variant
-            // and weighed lines do not change product stock, so their
-            // product rows are unchanged (variants are not synced yet).
-            lines.filter { it.variant == null && it.weightGrams == 0 }
-                .forEach { line ->
-                    db.productDao().getById(line.product.id)?.let { updated ->
-                        enqueueUpsert(
-                            "products", updated.id, productPayload(updated)
-                        )
-                    }
+            // Queue every row whose stock/usage changed.
+            for (productId in productQty.keys) {
+                db.productDao().getById(productId)?.let { updated ->
+                    enqueueUpsert("products", updated.id, productPayload(updated))
                 }
+            }
+            for (variantId in variantQty.keys) {
+                db.variantDao().getById(variantId)?.let { updated ->
+                    enqueueUpsert(
+                        "product_variant", updated.id, variantPayload(updated)
+                    )
+                }
+            }
+            if (storedPromoCode.isNotEmpty()) {
+                db.promoDao().getByCode(storedPromoCode)?.let { updated ->
+                    enqueueUpsert(
+                        "promo_code", updated.id, promoPayload(updated)
+                    )
+                }
+            }
         }
         return saleId
     }
@@ -275,11 +425,61 @@ class CashierRepository(private val db: AppDatabase) {
         return db.saleDao().getById(saleId) to db.saleDao().getItemsForSale(saleId)
     }
 
+    /**
+     * Voids a sale: restores stock per item (variant stock for
+     * variant lines; weighed and scale price-mode lines restore
+     * nothing), gives back the promo use, and queues the changed
+     * rows. Refused (Arabic error) when a return already exists for
+     * the sale; voiding an already-voided sale is a no-op.
+     */
     suspend fun voidSale(saleId: Long) {
         db.withTransaction {
+            val sale = db.saleDao().getById(saleId)
+                ?: throw IllegalStateException("الفاتورة غير موجودة")
+            if (sale.voided) return@withTransaction
+            if (db.saleReturnDao().getBySale(saleId).isNotEmpty()) {
+                throw IllegalStateException(
+                    "لا يمكن إلغاء فاتورة لها مرتجعات مسجلة"
+                )
+            }
+            val touchedProducts = mutableSetOf<Long>()
+            val touchedVariants = mutableSetOf<Long>()
+            for (item in db.saleDao().getItemsForSale(saleId)) {
+                when {
+                    item.weightGrams != 0 -> Unit // weighed / scale price
+                    item.variantId != null -> {
+                        db.variantDao()
+                            .incrementStock(item.variantId!!, item.quantity)
+                        touchedVariants.add(item.variantId!!)
+                    }
+                    item.productId > 0 -> {
+                        db.productDao()
+                            .incrementStock(item.productId, item.quantity)
+                        touchedProducts.add(item.productId)
+                    }
+                }
+            }
             db.saleDao().voidSale(saleId)
-            db.saleDao().getById(saleId)?.let { sale ->
-                enqueueUpsert("sales", sale.id, salePayload(sale))
+            if (sale.promoCode.isNotBlank()) {
+                db.promoDao().decrementUsed(sale.promoCode.trim())
+                db.promoDao().getByCode(sale.promoCode.trim())?.let { promo ->
+                    enqueueUpsert("promo_code", promo.id, promoPayload(promo))
+                }
+            }
+            for (productId in touchedProducts) {
+                db.productDao().getById(productId)?.let { updated ->
+                    enqueueUpsert("products", updated.id, productPayload(updated))
+                }
+            }
+            for (variantId in touchedVariants) {
+                db.variantDao().getById(variantId)?.let { updated ->
+                    enqueueUpsert(
+                        "product_variant", updated.id, variantPayload(updated)
+                    )
+                }
+            }
+            db.saleDao().getById(saleId)?.let { voided ->
+                enqueueUpsert("sales", voided.id, salePayload(voided))
             }
         }
     }
@@ -318,7 +518,10 @@ class CashierRepository(private val db: AppDatabase) {
         db.saleDao().salesByEmployeeBetween(from, to).map { row ->
             row.copy(
                 profitMinor = db.saleDao()
-                    .profitByEmployeeBetween(from, to, row.soldByName)
+                    .profitByEmployeeBetween(from, to, row.soldByName) -
+                    db.saleReturnDao().returnedProfitByEmployeeBetween(
+                        from, to, row.soldByName
+                    )
             )
         }
 
@@ -394,21 +597,41 @@ class CashierRepository(private val db: AppDatabase) {
 
     // ---- Demo data / wipe ----
     suspend fun loadDemoData() {
-        // Demo rows are intentionally NOT queued for sync.
+        // Demo rows are intentionally NOT queued for sync. Loading
+        // twice would duplicate customers/expenses/sales, so an
+        // already-present demo dataset is left untouched.
         db.withTransaction {
-            DemoData.customers.forEach { db.customerDao().upsert(it) }
+            val demoPresent = db.productDao().getAllOnce().any { product ->
+                DemoData.products.any {
+                    it.name == product.name && it.barcode == product.barcode
+                }
+            } || db.customerDao().getAllOnce().any { customer ->
+                DemoData.customers.any {
+                    it.name == customer.name && it.phone == customer.phone
+                }
+            }
+            if (demoPresent) return@withTransaction
+            val customerIds = DemoData.customers.map {
+                db.customerDao().upsert(it)
+            }
             DemoData.expenses.forEach { db.expenseDao().insert(it) }
-            DemoData.demoSales(db) // also inserts all demo products
+            // Also inserts all demo products; the credit demo sale
+            // links to the demo customer actually created above.
+            DemoData.demoSales(db, customerIds.firstOrNull())
         }
     }
 
     /**
-     * Removes ONLY the known demo dataset (v1.5.0): demo products matched
-     * by exact name + barcode, demo customers by exact name + phone, demo
-     * expenses by exact title + amount, and sales whose every item is a
-     * demo product (with their items). Real shop data is untouched — a
-     * real product that merely shares a demo name but has a different
-     * barcode is kept. Returns how many demo rows were removed in total.
+     * Removes ONLY the known demo dataset: demo products matched by
+     * exact name + barcode, demo customers by exact name + phone, demo
+     * expenses by exact title + category + amount, and sales whose
+     * every item is a demo product (with their items and any returns
+     * against them). Real shop data is untouched — a real product that
+     * merely shares a demo name but has a different barcode is kept.
+     * Pending sync entries are cleaned per exact (entityType, id) and
+     * a DELETE is queued for every removed row, so a demo row that
+     * ever reached the cloud (e.g. through a stock update) is removed
+     * there too. Returns how many demo rows were removed in total.
      */
     suspend fun removeDemoData(): Int {
         var removed = 0
@@ -420,105 +643,239 @@ class CashierRepository(private val db: AppDatabase) {
                     return if (cursor.moveToFirst()) cursor.getInt(0) else 0
                 }
             }
+            fun queryIds(statement: String, args: Array<Any?>): List<Long> {
+                val ids = mutableListOf<Long>()
+                sql.query(statement, args).use { cursor ->
+                    while (cursor.moveToNext()) ids.add(cursor.getLong(0))
+                }
+                return ids
+            }
+            // (entityType, id) of every removed row, for sync cleanup.
+            val removedRows = mutableListOf<Pair<String, Long>>()
+            fun placeholders(ids: List<Long>): String =
+                ids.joinToString(",") { "?" }
+            fun argsOf(ids: List<Long>): Array<Any?> =
+                ids.map { it as Any? }.toTypedArray()
+
             // Demo product ids (exact name + barcode pairs from DemoData).
             val demoProductIds = mutableListOf<Long>()
-            for (p in DemoData.products) {
-                sql.query(
-                    "SELECT id FROM products WHERE name = ? AND barcode = ?",
-                    arrayOf<Any?>(p.name, p.barcode)
-                ).use { cursor ->
-                    while (cursor.moveToNext()) demoProductIds.add(cursor.getLong(0))
-                }
+            for (product in DemoData.products) {
+                demoProductIds.addAll(
+                    queryIds(
+                        "SELECT id FROM products WHERE name = ? AND barcode = ?",
+                        arrayOf(product.name, product.barcode)
+                    )
+                )
             }
             if (demoProductIds.isNotEmpty()) {
-                val placeholders = demoProductIds.joinToString(",") { "?" }
-                val idArgs = demoProductIds.map { it as Any? }.toTypedArray()
+                val ph = placeholders(demoProductIds)
+                val idArgs = argsOf(demoProductIds)
                 // Sales made only of demo items are demo sales.
-                val demoSaleIds = mutableListOf<Long>()
-                sql.query(
+                val demoSaleIds = queryIds(
                     "SELECT saleId FROM sale_items GROUP BY saleId " +
-                        "HAVING SUM(CASE WHEN productId IN ($placeholders) " +
+                        "HAVING SUM(CASE WHEN productId IN ($ph) " +
                         "THEN 0 ELSE 1 END) = 0",
                     idArgs
-                ).use { cursor ->
-                    while (cursor.moveToNext()) demoSaleIds.add(cursor.getLong(0))
-                }
+                )
                 if (demoSaleIds.isNotEmpty()) {
-                    val salePlaceholders = demoSaleIds.joinToString(",") { "?" }
-                    val saleArgs = demoSaleIds.map { it as Any? }.toTypedArray()
-                    removed += execCount(
-                        "DELETE FROM sale_items WHERE saleId IN ($salePlaceholders)",
+                    val salePh = placeholders(demoSaleIds)
+                    val saleArgs = argsOf(demoSaleIds)
+                    // Returns against demo sales go with them.
+                    val demoReturnIds = queryIds(
+                        "SELECT id FROM sale_returns " +
+                            "WHERE saleId IN ($salePh)",
+                        saleArgs
+                    )
+                    if (demoReturnIds.isNotEmpty()) {
+                        val retPh = placeholders(demoReturnIds)
+                        val retArgs = argsOf(demoReturnIds)
+                        val returnItemIds = queryIds(
+                            "SELECT id FROM sale_return_items " +
+                                "WHERE returnId IN ($retPh)",
+                            retArgs
+                        )
+                        removed += execCount(
+                            "DELETE FROM sale_return_items " +
+                                "WHERE returnId IN ($retPh)",
+                            retArgs
+                        )
+                        returnItemIds.forEach {
+                            removedRows.add("sale_return_items" to it)
+                        }
+                        removed += execCount(
+                            "DELETE FROM sale_returns WHERE id IN ($retPh)",
+                            retArgs
+                        )
+                        demoReturnIds.forEach {
+                            removedRows.add("sale_returns" to it)
+                        }
+                    }
+                    val saleItemIds = queryIds(
+                        "SELECT id FROM sale_items WHERE saleId IN ($salePh)",
                         saleArgs
                     )
                     removed += execCount(
-                        "DELETE FROM sales WHERE id IN ($salePlaceholders)",
+                        "DELETE FROM sale_items WHERE saleId IN ($salePh)",
                         saleArgs
                     )
+                    saleItemIds.forEach { removedRows.add("sale_items" to it) }
+                    removed += execCount(
+                        "DELETE FROM sales WHERE id IN ($salePh)",
+                        saleArgs
+                    )
+                    demoSaleIds.forEach { removedRows.add("sales" to it) }
                 }
                 // Any remaining demo items inside mixed sales.
-                removed += execCount(
-                    "DELETE FROM sale_items WHERE productId IN ($placeholders)",
+                val mixedItemIds = queryIds(
+                    "SELECT id FROM sale_items WHERE productId IN ($ph)",
                     idArgs
                 )
                 removed += execCount(
-                    "DELETE FROM products WHERE id IN ($placeholders)",
+                    "DELETE FROM sale_items WHERE productId IN ($ph)",
                     idArgs
                 )
+                mixedItemIds.forEach { removedRows.add("sale_items" to it) }
+                // Variants/add-ons/held lines of demo products.
+                val variantIds = queryIds(
+                    "SELECT id FROM product_variants WHERE productId IN ($ph)",
+                    idArgs
+                )
+                removed += execCount(
+                    "DELETE FROM product_variants WHERE productId IN ($ph)",
+                    idArgs
+                )
+                variantIds.forEach {
+                    removedRows.add("product_variant" to it)
+                }
+                val addonIds = queryIds(
+                    "SELECT id FROM product_addons WHERE productId IN ($ph)",
+                    idArgs
+                )
+                removed += execCount(
+                    "DELETE FROM product_addons WHERE productId IN ($ph)",
+                    idArgs
+                )
+                addonIds.forEach { removedRows.add("product_addon" to it) }
+                execCount(
+                    "DELETE FROM held_cart_items WHERE productId IN ($ph)",
+                    idArgs
+                )
+                removed += execCount(
+                    "DELETE FROM products WHERE id IN ($ph)",
+                    idArgs
+                )
+                demoProductIds.forEach { removedRows.add("products" to it) }
             }
-            for (c in DemoData.customers) {
-                removed += execCount(
-                    "DELETE FROM customers WHERE name = ? AND phone = ? " +
+            // Demo customers not referenced by remaining sales/payments
+            // (checked after demo sales are gone).
+            for (customer in DemoData.customers) {
+                val ids = queryIds(
+                    "SELECT id FROM customers WHERE name = ? AND phone = ? " +
                         "AND id NOT IN (SELECT customerId FROM sales " +
                         "WHERE customerId IS NOT NULL) " +
                         "AND id NOT IN (SELECT customerId FROM payments)",
-                    arrayOf(c.name, c.phone)
+                    arrayOf(customer.name, customer.phone)
                 )
+                for (id in ids) {
+                    removed += execCount(
+                        "DELETE FROM customers WHERE id = ?",
+                        arrayOf(id)
+                    )
+                    removedRows.add("customers" to id)
+                }
             }
-            for (e in DemoData.expenses) {
-                removed += execCount(
-                    "DELETE FROM expenses WHERE title = ? AND category = ? " +
-                        "AND amountMinor = ?",
-                    arrayOf(e.title, e.category, e.amountMinor)
+            for (expense in DemoData.expenses) {
+                val ids = queryIds(
+                    "SELECT id FROM expenses WHERE title = ? " +
+                        "AND category = ? AND amountMinor = ?",
+                    arrayOf(expense.title, expense.category, expense.amountMinor)
                 )
+                for (id in ids) {
+                    removed += execCount(
+                        "DELETE FROM expenses WHERE id = ?",
+                        arrayOf(id)
+                    )
+                    removedRows.add("expenses" to id)
+                }
             }
-            // Demo rows were never queued for sync; drop any stale queue
-            // entries that referenced the removed demo products/sales.
-            sql.execSQL(
-                "DELETE FROM sync_queue WHERE entityType IN " +
-                    "('products','sales','sale_items','customers','expenses') " +
-                    "AND syncedAt IS NULL AND entityId NOT IN " +
-                    "(SELECT id FROM products UNION SELECT id FROM sales " +
-                    "UNION SELECT id FROM sale_items UNION SELECT id FROM customers " +
-                    "UNION SELECT id FROM expenses)"
-            )
+            // Per-row queue cleanup (exact entityType + id, never a
+            // cross-table id union), then queue a DELETE for each
+            // removed row so the cloud copy is removed as well.
+            for ((entityType, entityId) in removedRows) {
+                db.syncQueueDao().deletePendingFor(entityType, entityId)
+            }
+            for ((entityType, entityId) in removedRows) {
+                enqueueDelete(entityType, entityId)
+            }
         }
         return removed
     }
 
+    /**
+     * Wipes all shop data (settings, currencies and user account
+     * mappings are kept). A DELETE is queued for every cloud-synced
+     * row BEFORE wiping and the pending queue is kept, so the next
+     * sync deletes the cloud copies instead of resurrecting them.
+     */
     suspend fun clearAllData() {
         db.withTransaction {
-            // Delete via raw queries through the database helper.
+            // Queue cloud deletes first, while the rows still exist.
+            db.productDao().getAllOnce().forEach {
+                enqueueDelete("products", it.id)
+            }
+            db.customerDao().getAllOnce().forEach {
+                enqueueDelete("customers", it.id)
+            }
+            db.saleDao().getAllOnce().forEach {
+                enqueueDelete("sales", it.id)
+            }
+            db.saleDao().getAllItemsOnce().forEach {
+                enqueueDelete("sale_items", it.id)
+            }
+            db.expenseDao().getAllOnce().forEach {
+                enqueueDelete("expenses", it.id)
+            }
+            db.paymentDao().getAllOnce().forEach {
+                enqueueDelete("payments", it.id)
+            }
+            db.saleReturnDao().getAllOnce().forEach {
+                enqueueDelete("sale_returns", it.id)
+            }
+            db.saleReturnDao().getAllItemsOnce().forEach {
+                enqueueDelete("sale_return_items", it.id)
+            }
+            db.variantDao().getAllOnce().forEach {
+                enqueueDelete("product_variant", it.id)
+            }
+            db.addonDao().getAllOnce().forEach {
+                enqueueDelete("product_addon", it.id)
+            }
+            db.promoDao().getAllOnce().forEach {
+                enqueueDelete("promo_code", it.id)
+            }
+            db.supplierDao().getAllOnce().forEach {
+                enqueueDelete("supplier", it.id)
+            }
+            db.purchaseDao().getAllOnce().forEach {
+                enqueueDelete("purchase", it.id)
+            }
+            db.purchaseDao().getAllItemsOnce().forEach {
+                enqueueDelete("purchase_item", it.id)
+            }
+            db.purchaseDao().getAllPaymentsOnce().forEach {
+                enqueueDelete("supplier_payment", it.id)
+            }
             val sql = db.openHelper.writableDatabase
-            sql.execSQL("DELETE FROM sale_items")
-            sql.execSQL("DELETE FROM sales")
-            sql.execSQL("DELETE FROM payments")
-            sql.execSQL("DELETE FROM expenses")
-            sql.execSQL("DELETE FROM customers")
-            sql.execSQL("DELETE FROM products")
-            sql.execSQL("DELETE FROM sale_return_items")
-            sql.execSQL("DELETE FROM sale_returns")
-            sql.execSQL("DELETE FROM cash_movements")
-            sql.execSQL("DELETE FROM shifts")
-            sql.execSQL("DELETE FROM held_cart_items")
-            sql.execSQL("DELETE FROM held_carts")
-            sql.execSQL("DELETE FROM purchase_items")
-            sql.execSQL("DELETE FROM purchases")
-            sql.execSQL("DELETE FROM supplier_payments")
-            sql.execSQL("DELETE FROM suppliers")
-            sql.execSQL("DELETE FROM promo_codes")
-            sql.execSQL("DELETE FROM product_addons")
-            sql.execSQL("DELETE FROM product_variants")
-            sql.execSQL("DELETE FROM sync_queue")
+            listOf(
+                "sale_return_items", "sale_returns", "cash_movements",
+                "shifts", "held_cart_items", "held_carts", "audit_log",
+                "sale_items", "sales", "payments", "expenses",
+                "customers", "products", "purchase_items", "purchases",
+                "supplier_payments", "suppliers", "promo_codes",
+                "product_addons", "product_variants"
+                // sync_queue is NOT cleared: the DELETE entries above
+                // (and any older pending entries) must still sync.
+            ).forEach { sql.execSQL("DELETE FROM $it") }
             // Settings, currencies and user account mappings are kept.
         }
     }
@@ -539,12 +896,21 @@ class CashierRepository(private val db: AppDatabase) {
             .coerceAtLeast(0)
 
     /**
-     * Records a return against [sale]: validates quantities against what
-     * was sold minus what was already returned, restocks items flagged
-     * restocked, and queues sync entries. [lines] = (saleItem, qty, restock).
-     * Returns the new return id, or -1 when nothing valid was selected.
-     * Refund "debt" only reduces the customer's balance (no cash moves);
-     * "cash" is money handed back from the drawer.
+     * Records a return against [sale]. Everything is validated and
+     * written inside one transaction: the sale and its items are
+     * re-read, returnable quantities are checked against what was
+     * sold minus what was already returned (duplicate lines for the
+     * same item are aggregated), and restocking goes to the variant
+     * for variant lines while weighed / scale price-mode lines
+     * restock nothing. [lines] = (saleItem, qty, restock).
+     *
+     * The refund is proportional to what was actually paid: list
+     * price scaled by total/subtotal, so discount and promo are
+     * reflected; cumulatively it can never exceed the sale total
+     * minus previous returns. Returns the new return id, or -1 when
+     * nothing valid was selected (or the sale is voided/missing).
+     * Refund "debt" only reduces the customer's balance (no cash
+     * moves); "cash" is money handed back from the drawer.
      */
     suspend fun createReturn(
         sale: Sale,
@@ -554,23 +920,46 @@ class CashierRepository(private val db: AppDatabase) {
         createdByName: String,
         shiftId: Long?
     ): Long {
-        val valid = mutableListOf<Triple<SaleItem, Int, Boolean>>()
-        for ((item, qty, restock) in lines) {
-            val allowed = returnableQty(item)
-            val take = qty.coerceIn(0, allowed)
-            if (take > 0) valid.add(Triple(item, take, restock))
-        }
-        if (valid.isEmpty()) return -1L
-        // A return can never refund more than the sale total.
-        val total = valid.sumOf { (item, qty, _) ->
-            SaleCalculator.lineTotal(item.priceMinor, qty)
-        }.coerceAtMost(sale.totalMinor)
         var returnId = -1L
         db.withTransaction {
+            val freshSale = db.saleDao().getById(sale.id)
+                ?: return@withTransaction
+            if (freshSale.voided) return@withTransaction
+            // Validate inside the transaction, aggregating duplicates.
+            val valid = mutableListOf<Triple<SaleItem, Int, Boolean>>()
+            val takenByItem = mutableMapOf<Long, Int>()
+            for ((lineItem, qty, restock) in lines) {
+                if (qty <= 0) continue
+                val item = db.saleDao().getItemById(lineItem.id)
+                    ?: continue
+                if (item.saleId != freshSale.id) continue
+                val alreadyReturned =
+                    db.saleReturnDao().returnedQtyForItem(item.id)
+                val alreadyTaken = takenByItem[item.id] ?: 0
+                val allowed = (item.quantity - alreadyReturned -
+                    alreadyTaken).coerceAtLeast(0)
+                val take = qty.coerceAtMost(allowed)
+                if (take > 0) {
+                    valid.add(Triple(item, take, restock))
+                    takenByItem[item.id] = alreadyTaken + take
+                }
+            }
+            if (valid.isEmpty()) return@withTransaction
+            val gross = valid.sumOf { (item, qty, _) ->
+                SaleCalculator.lineTotal(item.priceMinor, qty)
+            }
+            val proportional = SaleCalculator.proportionalAmount(
+                gross, freshSale.totalMinor, freshSale.subtotalMinor
+            )
+            val previousReturns = db.saleReturnDao()
+                .getBySale(freshSale.id).sumOf { it.totalMinor }
+            val total = proportional.coerceAtMost(
+                (freshSale.totalMinor - previousReturns).coerceAtLeast(0L)
+            )
             returnId = db.saleReturnDao().insert(
                 SaleReturn(
-                    saleId = sale.id,
-                    customerId = sale.customerId,
+                    saleId = freshSale.id,
+                    customerId = freshSale.customerId,
                     totalMinor = total,
                     refundMethod = refundMethod,
                     reason = reason.trim(),
@@ -591,15 +980,36 @@ class CashierRepository(private val db: AppDatabase) {
                 )
             }
             db.saleReturnDao().insertItems(items)
+            val touchedProducts = mutableSetOf<Long>()
+            val touchedVariants = mutableSetOf<Long>()
             valid.forEach { (item, qty, restock) ->
-                if (restock && item.productId > 0) {
-                    db.productDao().incrementStock(item.productId, qty)
-                    db.productDao().getById(item.productId)?.let { updated ->
-                        enqueueUpsert("products", updated.id, productPayload(updated))
+                if (!restock) return@forEach
+                when {
+                    // Weighed / scale price-mode: no unit stock.
+                    item.weightGrams != 0 -> Unit
+                    item.variantId != null -> {
+                        db.variantDao().incrementStock(item.variantId!!, qty)
+                        touchedVariants.add(item.variantId!!)
+                    }
+                    item.productId > 0 -> {
+                        db.productDao().incrementStock(item.productId, qty)
+                        touchedProducts.add(item.productId)
                     }
                 }
             }
-            db.saleReturnDao().getBySale(sale.id)
+            for (productId in touchedProducts) {
+                db.productDao().getById(productId)?.let { updated ->
+                    enqueueUpsert("products", updated.id, productPayload(updated))
+                }
+            }
+            for (variantId in touchedVariants) {
+                db.variantDao().getById(variantId)?.let { updated ->
+                    enqueueUpsert(
+                        "product_variant", updated.id, variantPayload(updated)
+                    )
+                }
+            }
+            db.saleReturnDao().getBySale(freshSale.id)
                 .firstOrNull { it.id == returnId }?.let { stored ->
                     enqueueUpsert("sale_returns", stored.id, returnPayload(stored))
                 }
@@ -643,24 +1053,45 @@ class CashierRepository(private val db: AppDatabase) {
         val expensesMinor: Long,
         val cashInMinor: Long,
         val cashOutMinor: Long,
+        /** Cash paid to suppliers during the shift (cash out). */
+        val supplierCashPaymentsMinor: Long = 0L,
         val expectedCashMinor: Long
     )
 
+    /**
+     * Drawer math scoped to this shift: sales stamped with the shift
+     * (or, for legacy rows without a shift, sold by the shift user in
+     * the window); cash returns of this shift/user; debt payments,
+     * expenses and supplier cash payments recorded by the shift user
+     * inside the window; cash movements of this shift recorded by
+     * its user. Other users' activity never enters the drawer math.
+     */
     suspend fun shiftSummary(shift: Shift): ShiftSummary {
         val from = shift.openedAt
         val to = shift.closedAt ?: System.currentTimeMillis()
-        val sales = db.saleDao().getBetween(from, to)
-            .filter { it.shiftId == shift.id || it.soldByName == shift.userName }
+        val sales = db.saleDao().getBetween(from, to).filter {
+            it.shiftId == shift.id ||
+                (it.shiftId == null && it.soldByName == shift.userName)
+        }
         val cashReturns = db.saleReturnDao()
-            .totalBetweenByMethod(from, to, "cash")
-        val debtCash = db.paymentDao().totalBetweenByMethod(from, to, "cash")
-        val debtTransfer = db.paymentDao().totalBetweenByMethod(from, to, "transfer")
-        val expenses = db.expenseDao().totalBetween(from, to)
-        val cashIn = db.cashMovementDao().totalByShiftAndType(shift.id, "in")
-        val cashOut = db.cashMovementDao().totalByShiftAndType(shift.id, "out")
+            .cashTotalForShift(shift.id, shift.userName, from, to)
+        val debtCash = db.paymentDao()
+            .totalBetweenByMethodAndUser(from, to, "cash", shift.userName)
+        val debtTransfer = db.paymentDao()
+            .totalBetweenByMethodAndUser(from, to, "transfer", shift.userName)
+        val expenses = db.expenseDao()
+            .totalBetweenByUser(from, to, shift.userName)
+        val supplierCash = db.purchaseDao()
+            .totalSupplierPaymentsBetweenByMethodAndUser(
+                from, to, "cash", shift.userName
+            )
+        val cashIn = db.cashMovementDao()
+            .totalByShiftTypeAndUser(shift.id, "in", shift.userName)
+        val cashOut = db.cashMovementDao()
+            .totalByShiftTypeAndUser(shift.id, "out", shift.userName)
         val cashSales = sales.sumOf { it.cashPaidMinor }
         val expected = shift.openingCashMinor + cashSales + debtCash +
-            cashIn - cashReturns - expenses - cashOut
+            cashIn - cashReturns - expenses - cashOut - supplierCash
         return ShiftSummary(
             shift = shift,
             cashSalesMinor = cashSales,
@@ -673,6 +1104,7 @@ class CashierRepository(private val db: AppDatabase) {
             expensesMinor = expenses,
             cashInMinor = cashIn,
             cashOutMinor = cashOut,
+            supplierCashPaymentsMinor = supplierCash,
             expectedCashMinor = expected
         )
     }
@@ -731,11 +1163,19 @@ class CashierRepository(private val db: AppDatabase) {
         return id
     }
 
-    /** Loads a held cart back into cart lines (fresh product rows/prices). */
+    /**
+     * Loads a held cart back into cart lines (fresh product
+     * rows/prices). Quantity is capped at current stock; a product
+     * that is out of stock comes back with quantity 0 (never a
+     * phantom 1 the shop does not have).
+     */
     suspend fun heldCartLines(heldCartId: Long): List<CartLine> =
         db.heldCartDao().getItems(heldCartId).mapNotNull { item ->
             db.productDao().getById(item.productId)?.let { product ->
-                CartLine(product, item.quantity.coerceIn(1, maxOf(product.stock, 1)))
+                CartLine(
+                    product,
+                    item.quantity.coerceIn(0, product.stock.coerceAtLeast(0))
+                )
             }
         }
 
@@ -759,10 +1199,9 @@ class CashierRepository(private val db: AppDatabase) {
         db.productDao().getByBarcode(barcode.trim())
 
     // ---- Variants / add-ons / promos / suppliers (v1.9.0) ----
-    // Note: these tables are not queued for cloud sync yet and are not
-    // part of the backup file format; they live on this device only
-    // until sync/backup are extended. Sales, products and sale items
-    // (including variant/weight snapshots) keep syncing as before.
+    // These tables queue sync entries like the rest (entityTypes:
+    // product_variant, product_addon, promo_code, supplier, purchase,
+    // purchase_item, supplier_payment) and are part of backup v2.
 
     fun observeVariants(): Flow<List<ProductVariant>> =
         db.variantDao().getAll()
@@ -788,29 +1227,122 @@ class CashierRepository(private val db: AppDatabase) {
     fun supplierPayments(supplierId: Long): Flow<List<SupplierPayment>> =
         db.purchaseDao().paymentsBySupplier(supplierId)
 
-    suspend fun saveVariant(v: ProductVariant): Long =
-        db.variantDao().upsert(v)
+    /**
+     * Saves a variant; a non-blank barcode must be unique across
+     * variants and products (Arabic error otherwise).
+     */
+    suspend fun saveVariant(v: ProductVariant): Long {
+        val cleaned = v.copy(barcode = v.barcode.trim())
+        var id = cleaned.id
+        db.withTransaction {
+            if (cleaned.barcode.isNotEmpty()) {
+                val clash = db.variantDao()
+                    .getByBarcodeExcluding(cleaned.barcode, cleaned.id)
+                val productClash = db.productDao()
+                    .getByBarcode(cleaned.barcode)
+                if (clash != null || productClash != null) {
+                    throw IllegalStateException(
+                        "الباركود ${cleaned.barcode} مستخدم لمنتج آخر"
+                    )
+                }
+            }
+            id = db.variantDao().upsert(cleaned)
+            enqueueUpsert(
+                "product_variant", id, variantPayload(cleaned.copy(id = id))
+            )
+        }
+        return id
+    }
 
-    suspend fun deleteVariant(v: ProductVariant) =
-        db.variantDao().delete(v)
+    suspend fun deleteVariant(v: ProductVariant) {
+        db.withTransaction {
+            db.variantDao().delete(v)
+            enqueueDelete("product_variant", v.id)
+        }
+    }
 
-    suspend fun saveAddon(a: ProductAddon): Long = db.addonDao().upsert(a)
+    suspend fun saveAddon(a: ProductAddon): Long {
+        var id = a.id
+        db.withTransaction {
+            id = db.addonDao().upsert(a)
+            enqueueUpsert("product_addon", id, addonPayload(a.copy(id = id)))
+        }
+        return id
+    }
 
-    suspend fun deleteAddon(a: ProductAddon) = db.addonDao().delete(a)
+    suspend fun deleteAddon(a: ProductAddon) {
+        db.withTransaction {
+            db.addonDao().delete(a)
+            enqueueDelete("product_addon", a.id)
+        }
+    }
 
-    suspend fun savePromo(p: PromoCode): Long =
-        db.promoDao().upsert(p.copy(code = p.code.trim()))
+    /**
+     * Saves a promo code; the code must be unique ignoring case
+     * (Arabic error otherwise).
+     */
+    suspend fun savePromo(p: PromoCode): Long {
+        val cleaned = p.copy(code = p.code.trim())
+        if (cleaned.code.isEmpty()) {
+            throw IllegalStateException("اكتب كود الخصم أولاً")
+        }
+        var id = cleaned.id
+        db.withTransaction {
+            val clash = db.promoDao().getByCode(cleaned.code)
+            if (clash != null && clash.id != cleaned.id) {
+                throw IllegalStateException(
+                    "كود الخصم ${cleaned.code} مستخدم مسبقاً"
+                )
+            }
+            id = db.promoDao().upsert(cleaned)
+            enqueueUpsert("promo_code", id, promoPayload(cleaned.copy(id = id)))
+        }
+        return id
+    }
 
-    suspend fun deletePromo(p: PromoCode) = db.promoDao().delete(p)
+    suspend fun deletePromo(p: PromoCode) {
+        db.withTransaction {
+            db.promoDao().delete(p)
+            enqueueDelete("promo_code", p.id)
+        }
+    }
 
     /** Case-insensitive lookup; validation (active/expiry/limit) is UI-side. */
     suspend fun promoByCode(code: String): PromoCode? =
         db.promoDao().getByCode(code.trim())
 
-    suspend fun saveSupplier(s: Supplier): Long =
-        db.supplierDao().upsert(s)
+    suspend fun saveSupplier(s: Supplier): Long {
+        var id = s.id
+        db.withTransaction {
+            id = db.supplierDao().upsert(s)
+            enqueueUpsert("supplier", id, supplierPayload(s.copy(id = id)))
+        }
+        return id
+    }
 
-    suspend fun deleteSupplier(s: Supplier) = db.supplierDao().delete(s)
+    /**
+     * Deletes a supplier together with its purchases, purchase items
+     * and supplier payments (all queued as cloud deletes), so no
+     * orphan balance/history is left behind. Product stock received
+     * earlier is not reversed.
+     */
+    suspend fun deleteSupplier(s: Supplier) {
+        db.withTransaction {
+            val purchases = db.purchaseDao().getBySupplierOnce(s.id)
+            val purchaseItems = purchases.flatMap {
+                db.purchaseDao().getItems(it.id)
+            }
+            val payments = db.purchaseDao().paymentsBySupplierOnce(s.id)
+            db.purchaseDao().deleteItemsBySupplier(s.id)
+            db.purchaseDao().deletePurchasesBySupplier(s.id)
+            db.purchaseDao().deletePaymentsBySupplier(s.id)
+            db.supplierDao().delete(s)
+            purchaseItems.forEach { enqueueDelete("purchase_item", it.id) }
+            purchases.forEach { enqueueDelete("purchase", it.id) }
+            payments.forEach { enqueueDelete("supplier_payment", it.id) }
+            enqueueDelete("supplier", s.id)
+        }
+    }
 
     /**
      * Amount still owed to the supplier, minor units:
@@ -822,10 +1354,18 @@ class CashierRepository(private val db: AppDatabase) {
             db.purchaseDao().totalPaidOnPurchases(supplierId) -
             db.purchaseDao().totalPayments(supplierId)
 
-    suspend fun recordSupplierPayment(p: SupplierPayment): Long =
-        db.purchaseDao().insertPayment(
-            p.copy(amountMinor = p.amountMinor.coerceAtLeast(0L))
-        )
+    suspend fun recordSupplierPayment(p: SupplierPayment): Long {
+        val cleaned = p.copy(amountMinor = p.amountMinor.coerceAtLeast(0L))
+        var id = cleaned.id
+        db.withTransaction {
+            id = db.purchaseDao().insertPayment(cleaned)
+            enqueueUpsert(
+                "supplier_payment", id,
+                supplierPaymentPayload(cleaned.copy(id = id))
+            )
+        }
+        return id
+    }
 
     suspend fun purchaseItems(purchaseId: Long): List<PurchaseItem> =
         db.purchaseDao().getItems(purchaseId)
@@ -863,6 +1403,9 @@ class CashierRepository(private val db: AppDatabase) {
         }
         var purchaseId = -1L
         db.withTransaction {
+            if (db.supplierDao().getById(supplierId) == null) {
+                throw IllegalStateException("المورد غير موجود")
+            }
             purchaseId = db.purchaseDao().insertPurchase(
                 Purchase(
                     supplierId = supplierId,
@@ -891,6 +1434,15 @@ class CashierRepository(private val db: AppDatabase) {
                 db.productDao().getById(product.id)?.let { updated ->
                     enqueueUpsert("products", updated.id, productPayload(updated))
                 }
+            }
+            db.purchaseDao().getBySupplierOnce(supplierId)
+                .firstOrNull { it.id == purchaseId }?.let { stored ->
+                    enqueueUpsert("purchase", stored.id, purchasePayload(stored))
+                }
+            db.purchaseDao().getItems(purchaseId).forEach { item ->
+                enqueueUpsert(
+                    "purchase_item", item.id, purchaseItemPayload(item)
+                )
             }
         }
         return purchaseId
@@ -988,21 +1540,120 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun allAuditOnce() = db.auditLogDao().getAllOnce()
     suspend fun allCurrenciesOnce() = db.currencyDao().getAllOnce()
     suspend fun allSettingsOnce() = db.settingDao().getAllOnce()
+    suspend fun allVariantsOnce() = db.variantDao().getAllOnce()
+    suspend fun allAddonsOnce() = db.addonDao().getAllOnce()
+    suspend fun allPromoCodesOnce() = db.promoDao().getAllOnce()
+    suspend fun allSuppliersOnce() = db.supplierDao().getAllOnce()
+    suspend fun allPurchasesOnce() = db.purchaseDao().getAllOnce()
+    suspend fun allPurchaseItemsOnce() = db.purchaseDao().getAllItemsOnce()
+    suspend fun allSupplierPaymentsOnce() =
+        db.purchaseDao().getAllPaymentsOnce()
+    suspend fun allHeldCartsOnce() = db.heldCartDao().getAllOnce()
+    suspend fun allHeldCartItemsOnce() = db.heldCartDao().getAllItemsOnce()
 
-    /** Replaces shop data from a backup inside one transaction. */
+    /** Complete snapshot of every shop table, for backup export. */
+    suspend fun backupData(): BackupData = BackupData(
+        products = allProductsOnce(),
+        customers = allCustomersOnce(),
+        sales = allSalesOnce(),
+        saleItems = allSaleItemsOnce(),
+        expenses = allExpensesOnce(),
+        payments = allPaymentsOnce(),
+        returns = allReturnsOnce(),
+        returnItems = allReturnItemsOnce(),
+        shifts = allShiftsOnce(),
+        cashMovements = allCashMovementsOnce(),
+        currencies = allCurrenciesOnce(),
+        settings = allSettingsOnce().associate { it.key to it.value },
+        variants = allVariantsOnce(),
+        addons = allAddonsOnce(),
+        promoCodes = allPromoCodesOnce(),
+        suppliers = allSuppliersOnce(),
+        purchases = allPurchasesOnce(),
+        purchaseItems = allPurchaseItemsOnce(),
+        supplierPayments = allSupplierPaymentsOnce(),
+        heldCarts = allHeldCartsOnce(),
+        heldCartItems = allHeldCartItemsOnce(),
+        auditLog = allAuditOnce()
+    )
+
+    /**
+     * Replaces ALL shop data from a backup inside one transaction.
+     * The backup is fully validated first ([BackupValidator]); a
+     * malformed backup throws an Arabic error and deletes nothing.
+     * Settings and currencies are replaced, not merged. Sync: a
+     * DELETE is queued for every pre-restore cloud row that is not
+     * in the backup, and an UPSERT for every restored row, so the
+     * cloud copy ends up matching the restore. The pending queue is
+     * kept (older entries sync first, these entries last).
+     */
     suspend fun restoreBackup(data: BackupData) {
+        BackupValidator.validate(data)
         db.withTransaction {
+            // Pre-restore cloud rows, for DELETE queueing.
+            val before = mapOf(
+                "products" to db.productDao().getAllOnce().map { it.id },
+                "customers" to db.customerDao().getAllOnce().map { it.id },
+                "sales" to db.saleDao().getAllOnce().map { it.id },
+                "sale_items" to db.saleDao().getAllItemsOnce().map { it.id },
+                "expenses" to db.expenseDao().getAllOnce().map { it.id },
+                "payments" to db.paymentDao().getAllOnce().map { it.id },
+                "sale_returns" to db.saleReturnDao().getAllOnce()
+                    .map { it.id },
+                "sale_return_items" to db.saleReturnDao().getAllItemsOnce()
+                    .map { it.id },
+                "product_variant" to db.variantDao().getAllOnce()
+                    .map { it.id },
+                "product_addon" to db.addonDao().getAllOnce().map { it.id },
+                "promo_code" to db.promoDao().getAllOnce().map { it.id },
+                "supplier" to db.supplierDao().getAllOnce().map { it.id },
+                "purchase" to db.purchaseDao().getAllOnce().map { it.id },
+                "purchase_item" to db.purchaseDao().getAllItemsOnce()
+                    .map { it.id },
+                "supplier_payment" to db.purchaseDao().getAllPaymentsOnce()
+                    .map { it.id }
+            )
+            val beforeCurrencyCodes =
+                db.currencyDao().getAllOnce().map { it.code }
+            val restoredIds = mapOf(
+                "products" to data.products.map { it.id }.toSet(),
+                "customers" to data.customers.map { it.id }.toSet(),
+                "sales" to data.sales.map { it.id }.toSet(),
+                "sale_items" to data.saleItems.map { it.id }.toSet(),
+                "expenses" to data.expenses.map { it.id }.toSet(),
+                "payments" to data.payments.map { it.id }.toSet(),
+                "sale_returns" to data.returns.map { it.id }.toSet(),
+                "sale_return_items" to data.returnItems.map { it.id }.toSet(),
+                "product_variant" to data.variants.map { it.id }.toSet(),
+                "product_addon" to data.addons.map { it.id }.toSet(),
+                "promo_code" to data.promoCodes.map { it.id }.toSet(),
+                "supplier" to data.suppliers.map { it.id }.toSet(),
+                "purchase" to data.purchases.map { it.id }.toSet(),
+                "purchase_item" to data.purchaseItems.map { it.id }.toSet(),
+                "supplier_payment" to data.supplierPayments
+                    .map { it.id }.toSet()
+            )
+
+            // Clear every data table (user accounts are kept).
             val sql = db.openHelper.writableDatabase
             listOf(
                 "sale_return_items", "sale_returns", "cash_movements",
-                "shifts", "held_cart_items", "held_carts", "sale_items",
-                "sales", "payments", "expenses", "customers", "products",
-                "sync_queue"
+                "shifts", "held_cart_items", "held_carts", "audit_log",
+                "sale_items", "sales", "payments", "expenses",
+                "customers", "purchase_items", "purchases",
+                "supplier_payments", "suppliers", "promo_codes",
+                "product_addons", "product_variants", "products"
             ).forEach { sql.execSQL("DELETE FROM $it") }
+            // Settings/currencies are replaced, not merged.
+            db.settingDao().deleteAll()
+            db.currencyDao().deleteAll()
+
             data.products.forEach { db.productDao().upsert(it) }
             data.customers.forEach { db.customerDao().upsert(it) }
             data.sales.forEach { db.saleDao().upsertSale(it) }
-            if (data.saleItems.isNotEmpty()) db.saleDao().upsertItems(data.saleItems)
+            if (data.saleItems.isNotEmpty()) {
+                db.saleDao().upsertItems(data.saleItems)
+            }
             data.expenses.forEach { db.expenseDao().upsert(it) }
             data.payments.forEach { db.paymentDao().upsert(it) }
             data.returns.forEach { db.saleReturnDao().upsert(it) }
@@ -1011,11 +1662,44 @@ class CashierRepository(private val db: AppDatabase) {
             }
             data.shifts.forEach { db.shiftDao().upsert(it) }
             data.cashMovements.forEach { db.cashMovementDao().upsert(it) }
+            data.variants.forEach { db.variantDao().upsert(it) }
+            data.addons.forEach { db.addonDao().upsert(it) }
+            data.promoCodes.forEach { db.promoDao().upsert(it) }
+            data.suppliers.forEach { db.supplierDao().upsert(it) }
+            data.purchases.forEach { db.purchaseDao().upsertPurchase(it) }
+            if (data.purchaseItems.isNotEmpty()) {
+                db.purchaseDao().upsertItems(data.purchaseItems)
+            }
+            data.supplierPayments.forEach {
+                db.purchaseDao().upsertPayment(it)
+            }
+            data.heldCarts.forEach { db.heldCartDao().upsert(it) }
+            if (data.heldCartItems.isNotEmpty()) {
+                db.heldCartDao().upsertItems(data.heldCartItems)
+            }
+            data.auditLog.forEach { db.auditLogDao().upsert(it) }
             data.currencies.forEach { db.currencyDao().upsert(it) }
             data.settings.forEach { (key, value) ->
                 db.settingDao().upsert(Setting(key, value))
             }
-            // Queue everything for sync so the cloud copy matches the restore.
+
+            // Cloud deletes for pre-restore rows not in the backup.
+            for ((entityType, ids) in before) {
+                val keep = restoredIds[entityType] ?: emptySet()
+                ids.filter { it !in keep }.forEach { entityId ->
+                    enqueueDelete(entityType, entityId)
+                }
+            }
+            val restoredCurrencyCodes = data.currencies.map { it.code }.toSet()
+            beforeCurrencyCodes
+                .filter { it !in restoredCurrencyCodes }
+                .forEach { code ->
+                    enqueue(
+                        "currencies", 0L, SyncOps.DELETE,
+                        JsonUtil.obj(listOf("id" to 0L, "code" to code))
+                    )
+                }
+            // Queue everything restored for sync.
             data.products.forEach {
                 enqueueUpsert("products", it.id, productPayload(it))
             }
@@ -1037,6 +1721,32 @@ class CashierRepository(private val db: AppDatabase) {
             }
             data.returnItems.forEach {
                 enqueueUpsert("sale_return_items", it.id, returnItemPayload(it))
+            }
+            data.variants.forEach {
+                enqueueUpsert("product_variant", it.id, variantPayload(it))
+            }
+            data.addons.forEach {
+                enqueueUpsert("product_addon", it.id, addonPayload(it))
+            }
+            data.promoCodes.forEach {
+                enqueueUpsert("promo_code", it.id, promoPayload(it))
+            }
+            data.suppliers.forEach {
+                enqueueUpsert("supplier", it.id, supplierPayload(it))
+            }
+            data.purchases.forEach {
+                enqueueUpsert("purchase", it.id, purchasePayload(it))
+            }
+            data.purchaseItems.forEach {
+                enqueueUpsert("purchase_item", it.id, purchaseItemPayload(it))
+            }
+            data.supplierPayments.forEach {
+                enqueueUpsert(
+                    "supplier_payment", it.id, supplierPaymentPayload(it)
+                )
+            }
+            data.currencies.forEach {
+                enqueueUpsert("currencies", 0L, currencyPayload(it))
             }
         }
     }
@@ -1120,6 +1830,64 @@ class CashierRepository(private val db: AppDatabase) {
         )
     )
 
+    private fun variantPayload(v: ProductVariant): String = JsonUtil.obj(
+        listOf(
+            "id" to v.id, "productId" to v.productId, "name" to v.name,
+            "priceMinor" to v.priceMinor, "costMinor" to v.costMinor,
+            "stock" to v.stock, "barcode" to v.barcode
+        )
+    )
+
+    private fun addonPayload(a: ProductAddon): String = JsonUtil.obj(
+        listOf(
+            "id" to a.id, "productId" to a.productId, "name" to a.name,
+            "priceMinor" to a.priceMinor, "active" to a.active
+        )
+    )
+
+    private fun promoPayload(p: PromoCode): String = JsonUtil.obj(
+        listOf(
+            "id" to p.id, "code" to p.code, "type" to p.type,
+            "value" to p.value, "minTotalMinor" to p.minTotalMinor,
+            "expiryAt" to p.expiryAt, "usageLimit" to p.usageLimit,
+            "usedCount" to p.usedCount, "active" to p.active
+        )
+    )
+
+    private fun supplierPayload(s: Supplier): String = JsonUtil.obj(
+        listOf(
+            "id" to s.id, "name" to s.name, "phone" to s.phone,
+            "note" to s.note
+        )
+    )
+
+    private fun purchasePayload(p: Purchase): String = JsonUtil.obj(
+        listOf(
+            "id" to p.id, "supplierId" to p.supplierId,
+            "totalMinor" to p.totalMinor, "paidMinor" to p.paidMinor,
+            "note" to p.note, "createdByName" to p.createdByName,
+            "createdAt" to p.createdAt
+        )
+    )
+
+    private fun purchaseItemPayload(i: PurchaseItem): String = JsonUtil.obj(
+        listOf(
+            "id" to i.id, "purchaseId" to i.purchaseId,
+            "productId" to i.productId, "productName" to i.productName,
+            "costMinor" to i.costMinor, "quantity" to i.quantity
+        )
+    )
+
+    private fun supplierPaymentPayload(p: SupplierPayment): String =
+        JsonUtil.obj(
+            listOf(
+                "id" to p.id, "supplierId" to p.supplierId,
+                "amountMinor" to p.amountMinor, "method" to p.method,
+                "note" to p.note, "recordedByName" to p.recordedByName,
+                "createdAt" to p.createdAt
+            )
+        )
+
     private fun currencyPayload(c: CurrencyRate): String = JsonUtil.obj(
         listOf(
             "code" to c.code, "nameAr" to c.nameAr, "symbol" to c.symbol,
@@ -1130,7 +1898,10 @@ class CashierRepository(private val db: AppDatabase) {
 }
 
 
-/** Full shop-data snapshot for backup export/restore (v1.6.0). */
+/**
+ * Full shop-data snapshot for backup export/restore. The v1.9 tables
+ * default to empty so older callers/backups (format v1) still work.
+ */
 data class BackupData(
     val products: List<Product>,
     val customers: List<Customer>,
@@ -1143,5 +1914,204 @@ data class BackupData(
     val shifts: List<Shift>,
     val cashMovements: List<CashMovement>,
     val currencies: List<CurrencyRate>,
-    val settings: Map<String, String>
+    val settings: Map<String, String>,
+    val variants: List<ProductVariant> = emptyList(),
+    val addons: List<ProductAddon> = emptyList(),
+    val promoCodes: List<PromoCode> = emptyList(),
+    val suppliers: List<Supplier> = emptyList(),
+    val purchases: List<Purchase> = emptyList(),
+    val purchaseItems: List<PurchaseItem> = emptyList(),
+    val supplierPayments: List<SupplierPayment> = emptyList(),
+    val heldCarts: List<HeldCart> = emptyList(),
+    val heldCartItems: List<HeldCartItem> = emptyList(),
+    val auditLog: List<AuditLogEntry> = emptyList()
 )
+
+/**
+ * Structural validation of a parsed backup, run BEFORE any restore
+ * deletes data. Throws an Arabic [IllegalArgumentException] on the
+ * first problem: duplicate/non-positive ids, negative money,
+ * non-positive quantities, blank required names/codes, broken
+ * references, or an unusable currency table. Pure logic (no
+ * Android/Room calls) so it is unit-testable.
+ */
+object BackupValidator {
+
+    fun validate(data: BackupData) {
+        fun fail(reason: String): Nothing = throw IllegalArgumentException(
+            "ملف النسخة الاحتياطية غير صالح: $reason — لم يتم حذف أي بيانات"
+        )
+        fun checkIds(label: String, ids: List<Long>) {
+            if (ids.any { it <= 0L }) fail("معرّف غير صالح في $label")
+            if (ids.size != ids.toSet().size) {
+                fail("معرّفات مكررة في $label")
+            }
+        }
+        fun checkMoney(label: String, values: List<Long>) {
+            if (values.any { it < 0L }) fail("مبلغ سالب في $label")
+        }
+
+        checkIds("المنتجات", data.products.map { it.id })
+        checkIds("العملاء", data.customers.map { it.id })
+        checkIds("الفواتير", data.sales.map { it.id })
+        checkIds("بنود الفواتير", data.saleItems.map { it.id })
+        checkIds("المصروفات", data.expenses.map { it.id })
+        checkIds("المدفوعات", data.payments.map { it.id })
+        checkIds("المرتجعات", data.returns.map { it.id })
+        checkIds("بنود المرتجعات", data.returnItems.map { it.id })
+        checkIds("الورديات", data.shifts.map { it.id })
+        checkIds("حركات الكاش", data.cashMovements.map { it.id })
+        checkIds("أنواع المنتجات", data.variants.map { it.id })
+        checkIds("الإضافات", data.addons.map { it.id })
+        checkIds("أكواد الخصم", data.promoCodes.map { it.id })
+        checkIds("الموردين", data.suppliers.map { it.id })
+        checkIds("المشتريات", data.purchases.map { it.id })
+        checkIds("بنود المشتريات", data.purchaseItems.map { it.id })
+        checkIds("مدفوعات الموردين", data.supplierPayments.map { it.id })
+        checkIds("الفواتير المعلقة", data.heldCarts.map { it.id })
+        checkIds("بنود الفواتير المعلقة", data.heldCartItems.map { it.id })
+        checkIds("سجل التدقيق", data.auditLog.map { it.id })
+
+        checkMoney(
+            "المنتجات",
+            data.products.flatMap { listOf(it.costMinor, it.priceMinor) }
+        )
+        checkMoney(
+            "الفواتير",
+            data.sales.flatMap {
+                listOf(
+                    it.subtotalMinor, it.discountMinor, it.totalMinor,
+                    it.paidMinor, it.cashPaidMinor, it.transferPaidMinor,
+                    it.creditMinor, it.promoDiscountMinor
+                )
+            }
+        )
+        checkMoney(
+            "بنود الفواتير",
+            data.saleItems.flatMap { listOf(it.priceMinor, it.costMinor) }
+        )
+        checkMoney("المصروفات", data.expenses.map { it.amountMinor })
+        checkMoney("المدفوعات", data.payments.map { it.amountMinor })
+        checkMoney("المرتجعات", data.returns.map { it.totalMinor })
+        checkMoney(
+            "بنود المرتجعات",
+            data.returnItems.flatMap { listOf(it.priceMinor, it.costMinor) }
+        )
+        checkMoney(
+            "الورديات",
+            data.shifts.flatMap {
+                listOfNotNull(
+                    it.openingCashMinor, it.countedCashMinor,
+                    it.expectedCashMinor
+                )
+            }
+        )
+        checkMoney("حركات الكاش", data.cashMovements.map { it.amountMinor })
+        checkMoney(
+            "أنواع المنتجات",
+            data.variants.flatMap { listOf(it.priceMinor, it.costMinor) }
+        )
+        checkMoney("الإضافات", data.addons.map { it.priceMinor })
+        checkMoney(
+            "أكواد الخصم",
+            data.promoCodes.flatMap { listOf(it.value, it.minTotalMinor) }
+        )
+        checkMoney(
+            "المشتريات",
+            data.purchases.flatMap { listOf(it.totalMinor, it.paidMinor) }
+        )
+        checkMoney("بنود المشتريات", data.purchaseItems.map { it.costMinor })
+        checkMoney(
+            "مدفوعات الموردين", data.supplierPayments.map { it.amountMinor }
+        )
+        checkMoney("الفواتير المعلقة", data.heldCarts.map { it.discountMinor })
+
+        if (data.saleItems.any { it.quantity <= 0 || it.weightGrams < -1 }) {
+            fail("كمية غير صالحة في بنود الفواتير")
+        }
+        if (data.returnItems.any { it.quantity <= 0 }) {
+            fail("كمية غير صالحة في بنود المرتجعات")
+        }
+        if (data.purchaseItems.any { it.quantity <= 0 }) {
+            fail("كمية غير صالحة في بنود المشتريات")
+        }
+        if (data.heldCartItems.any { it.quantity < 0 }) {
+            fail("كمية غير صالحة في الفواتير المعلقة")
+        }
+        if (data.promoCodes.any {
+                it.usageLimit < 0 || it.usedCount < 0 || it.expiryAt < 0L
+            }
+        ) {
+            fail("قيم غير صالحة في أكواد الخصم")
+        }
+        if (data.products.any { it.name.isBlank() } ||
+            data.customers.any { it.name.isBlank() } ||
+            data.suppliers.any { it.name.isBlank() } ||
+            data.variants.any { it.name.isBlank() } ||
+            data.addons.any { it.name.isBlank() } ||
+            data.promoCodes.any { it.code.isBlank() }
+        ) {
+            fail("اسم أو كود فارغ في النسخة الاحتياطية")
+        }
+        if (data.settings.keys.any { it.isBlank() }) {
+            fail("مفتاح إعدادات فارغ")
+        }
+
+        // Currencies must be usable as a complete replacement table.
+        if (data.currencies.isEmpty()) fail("جدول العملات فارغ")
+        val currencyCodes = data.currencies.map { it.code }
+        if (currencyCodes.any { it.isBlank() } ||
+            currencyCodes.size != currencyCodes.toSet().size
+        ) {
+            fail("رموز عملات فارغة أو مكررة")
+        }
+        if (data.currencies.count { it.isBase } != 1) {
+            fail("يجب أن توجد عملة أساسية واحدة بالضبط")
+        }
+        if (data.currencies.any {
+                it.digits !in 0..6 || it.rateMicros <= 0L
+            }
+        ) {
+            fail("قيم عملة غير صالحة")
+        }
+
+        // References that must resolve inside the backup. (Sale items
+        // may reference deleted products/customers: their snapshots
+        // are kept, so those are intentionally not checked.)
+        val saleIds = data.sales.map { it.id }.toSet()
+        val returnIds = data.returns.map { it.id }.toSet()
+        val productIds = data.products.map { it.id }.toSet()
+        val supplierIds = data.suppliers.map { it.id }.toSet()
+        val purchaseIds = data.purchases.map { it.id }.toSet()
+        val shiftIds = data.shifts.map { it.id }.toSet()
+        val heldCartIds = data.heldCarts.map { it.id }.toSet()
+        if (data.saleItems.any { it.saleId !in saleIds }) {
+            fail("بند فاتورة يشير إلى فاتورة غير موجودة")
+        }
+        if (data.returns.any { it.saleId !in saleIds }) {
+            fail("مرتجع يشير إلى فاتورة غير موجودة")
+        }
+        if (data.returnItems.any { it.returnId !in returnIds }) {
+            fail("بند مرتجع يشير إلى مرتجع غير موجود")
+        }
+        if (data.variants.any { it.productId !in productIds } ||
+            data.addons.any { it.productId !in productIds }
+        ) {
+            fail("نوع أو إضافة يشير إلى منتج غير موجود")
+        }
+        if (data.purchases.any { it.supplierId !in supplierIds } ||
+            data.supplierPayments.any { it.supplierId !in supplierIds }
+        ) {
+            fail("مشتريات أو دفعة تشير إلى مورد غير موجود")
+        }
+        if (data.purchaseItems.any { it.purchaseId !in purchaseIds }) {
+            fail("بند مشتريات يشير إلى عملية شراء غير موجودة")
+        }
+        if (data.cashMovements.any { it.shiftId !in shiftIds }) {
+            fail("حركة كاش تشير إلى وردية غير موجودة")
+        }
+        if (data.heldCartItems.any { it.heldCartId !in heldCartIds }) {
+            fail("بند فاتورة معلقة يشير إلى فاتورة غير موجودة")
+        }
+    }
+}

@@ -56,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,26 +79,21 @@ import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.SectionHeader
 import com.moaz.cashier.ui.components.StatCard
 import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzRadius
+import com.moaz.cashier.ui.theme.MzSpacing
 import com.moaz.cashier.util.CsvExporter
 import kotlinx.coroutines.launch
 
 /** Dark-safe semantic colors: the fixed logo palette is too dark on black. */
 @Composable
 private fun successColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFF4ADE80)
-    } else {
-        MzColors.Success
-    }
+    readableSemanticColor(MzColors.Success)
 
 @Composable
 private fun warningColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFFFBBF24)
-    } else {
-        MzColors.Warning
-    }
+    readableSemanticColor(MzColors.Warning)
 
 /** Reports — manager only, with KPI cards, chart and ranked top sellers. */
 @Composable
@@ -175,7 +169,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
             )
             Spacer(modifier = Modifier.height(14.dp))
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(MzRadius.lg),
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
@@ -230,6 +224,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(currencies, key = { it.code }) { currency ->
                         FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
                             modifier = Modifier.heightIn(min = 48.dp),
                             selected = displayCurrency.code == currency.code,
                             onClick = { displayCode = currency.code },
@@ -313,7 +308,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             minor = convert(data.expensesTotalMinor),
                             currency = displayCurrency,
                             icon = Icons.Filled.ReceiptLong,
-                            color = Color(0xFFF97316),
+                            color = readableSemanticColor(MzColors.Warning),
                             subtitle = periodLabel,
                             modifier = modifier
                         )
@@ -337,7 +332,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             minor = convert(data.returnsTotalMinor),
                             currency = displayCurrency,
                             icon = Icons.Filled.Undo,
-                            color = Color(0xFFF59E0B),
+                            color = warningColor(),
                             subtitle = periodLabel,
                             modifier = modifier
                         )
@@ -559,7 +554,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 val exportButtons: @Composable (Modifier) -> Unit = { buttonModifier ->
                     OutlinedButton(
                         onClick = {
-                            CsvExporter.shareTextFile(context, "cashier-employees.csv", viewModel.buildEmployeeStatsCsv(), "text/csv", tr("تصدير تقرير الموظفين"))
+                            if (!CsvExporter.shareTextFile(context, "cashier-employees.csv", viewModel.buildEmployeeStatsCsv(), "text/csv", tr("تصدير تقرير الموظفين"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً"))
                         },
                         modifier = buttonModifier.height(52.dp)
                     ) {
@@ -574,7 +569,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))
+                                if (!CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً"))
                             }
                         },
                         modifier = buttonModifier.height(52.dp)
@@ -638,16 +633,25 @@ private fun ReportsChartCard(
                 title = tr("مبيعات آخر 14 يوماً"),
                 subtitle = tr("اليوم مميّز باللون السماوي")
             )
-            Spacer(modifier = Modifier.height(14.dp))
-            SalesBarChart(
-                daily = dailyTotals,
-                currency = currency,
+            Spacer(modifier = Modifier.height(MzSpacing.md))
+            Surface(
+                shape = RoundedCornerShape(MzRadius.lg),
+                color = MaterialTheme.colorScheme.surfaceVariant
+                    .copy(alpha = 0.35f),
                 modifier = Modifier.fillMaxWidth()
-            )
+            ) {
+                SalesBarChart(
+                    daily = dailyTotals,
+                    currency = currency,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(MzSpacing.md)
+                )
+            }
             if (bestDayMinor != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MzRadius.sm),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor =
                         MaterialTheme.colorScheme.onSecondaryContainer,
@@ -735,7 +739,7 @@ private fun PeriodOption(
     Surface(
         onClick = onClick,
         modifier = modifier.height(52.dp),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(MzRadius.sm),
         color = if (selected) {
             MzColors.Primary
         } else {
@@ -772,9 +776,9 @@ private fun TopSellerCard(
     currency: CurrencyInfo
 ) {
     val rankColor = when (rank) {
-        1 -> Color(0xFFD97706)
-        2 -> Color(0xFF94A3B8)
-        3 -> Color(0xFFB45309)
+        1 -> readableSemanticColor(MzColors.Warning)
+        2 -> MaterialTheme.colorScheme.onSurfaceVariant
+        3 -> readableSemanticColor(MzColors.Danger)
         else -> MaterialTheme.colorScheme.secondary
     }
     AppCard(
@@ -787,7 +791,9 @@ private fun TopSellerCard(
                 Surface(
                     shape = CircleShape,
                     color = rankColor,
-                    contentColor = Color.White,
+                    // Surface-colored digit stays readable on the
+                    // lightened dark-theme rank colors too.
+                    contentColor = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(23.dp)

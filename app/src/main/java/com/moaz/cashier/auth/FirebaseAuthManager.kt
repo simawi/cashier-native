@@ -1,7 +1,6 @@
 package com.moaz.cashier.auth
 
 import com.moaz.cashier.ui.tr
-import com.moaz.cashier.ui.trf
 
 import android.content.Context
 import com.google.firebase.FirebaseApp
@@ -11,6 +10,7 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Where the account (Firebase) gate currently stands. Decided purely from
@@ -82,7 +82,20 @@ class FirebaseAuthManager(
             val result = auth.createUserWithEmailAndPassword(email, password).await()
             val user = result.user
                 ?: throw IllegalStateException(tr("لم يتم إنشاء الحساب"))
-            user.sendEmailVerification().await()
+            try {
+                user.sendEmailVerification().await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The account WAS created (and is signed in, unverified);
+                // only the verification email failed. Say so accurately:
+                // the verify screen offers resend, and re-registering
+                // with the same email would fail as already-in-use.
+                throw IllegalStateException(
+                    tr("أُنشئ الحساب، لكن تعذّر إرسال رابط التأكيد — ") +
+                        tr("اطلب رابطاً جديداً من شاشة تأكيد الإيميل")
+                )
+            }
             user
         }
 
@@ -160,6 +173,28 @@ class FirebaseAuthManager(
         auth.currentUser?.isEmailVerified == true
     }
 
+    /**
+     * Opportunistic startup reload: refreshes the persisted session from
+     * Firebase when online (catching a verified email, a disabled or
+     * deleted account) without ever blocking offline entry. Returns true
+     * if the reload completed, false when offline/timed out/no session —
+     * in which case the caller keeps using the local gate decision.
+     * Never signs the user out on failure.
+     */
+    suspend fun reloadQuietly(): Boolean {
+        val user = auth.currentUser ?: return false
+        return try {
+            withTimeoutOrNull(RELOAD_TIMEOUT_MS) {
+                user.reload().await()
+                true
+            } ?: false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     suspend fun sendPasswordReset(email: String): Result<Unit> = authCall {
         auth.sendPasswordResetEmail(email).await()
         Unit
@@ -186,6 +221,8 @@ class FirebaseAuthManager(
                 tr("لا يوجد حساب بهذا الإيميل — أنشئ حساباً جديداً")
             "ERROR_USER_DISABLED" ->
                 tr("هذا الحساب معطّل — تواصل مع الدعم")
+            "ERROR_USER_TOKEN_EXPIRED", "ERROR_INVALID_USER_TOKEN" ->
+                tr("انتهت جلسة تسجيل الدخول — سجّل الدخول مجدداً")
             "ERROR_TOO_MANY_REQUESTS" ->
                 tr("محاولات كثيرة — انتظر قليلاً ثم حاول مجدداً")
             "ERROR_OPERATION_NOT_ALLOWED" ->
@@ -210,5 +247,8 @@ class FirebaseAuthManager(
 
     private companion object {
         const val SECONDARY_APP_NAME = "cashier-employee-creator"
+
+        /** Cap for the opportunistic startup reload so it never hangs. */
+        const val RELOAD_TIMEOUT_MS = 10_000L
     }
 }

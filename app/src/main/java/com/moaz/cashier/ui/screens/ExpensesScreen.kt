@@ -65,7 +65,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -92,6 +91,7 @@ import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzRadius
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -223,9 +223,9 @@ fun ExpensesScreen(
             if (filtered.isNotEmpty()) {
             ExtendedFloatingActionButton(
                 onClick = { showAdd = true },
-                containerColor = MzColors.Accent,
-                contentColor = Color.White,
-                shape = RoundedCornerShape(18.dp)
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(MzRadius.lg)
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -413,6 +413,7 @@ fun ExpensesScreen(
 
     toDelete?.let { expense ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { toDelete = null },
             icon = {
                 Box(
@@ -461,6 +462,7 @@ private fun ExpenseCategoryChip(
     onClick: () -> Unit
 ) {
     FilterChip(
+        shape = RoundedCornerShape(MzRadius.pill),
         selected = selected,
         onClick = onClick,
         modifier = Modifier.heightIn(min = 48.dp),
@@ -614,15 +616,15 @@ private fun AddExpenseSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 700.dp)
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -691,6 +693,7 @@ private fun AddExpenseSheet(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(categories, key = { it }) { existing ->
                         FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
                             selected = category == existing,
                             onClick = { category = existing },
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -715,7 +718,7 @@ private fun AddExpenseSheet(
 
             error?.let {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MzRadius.sm),
                     color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.fillMaxWidth()

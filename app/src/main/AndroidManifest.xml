@@ -16,9 +16,6 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation"
-        tools:targetApi="31" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -29,7 +26,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="Cashier"
+        android:label="CASHIER by MZ"
         android:supportsRtl="true"
         android:theme="@style/Theme.Cashier"
         tools:targetApi="34">
@@ -37,7 +34,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="Cashier"
+            android:label="CASHIER by MZ"
             android:theme="@style/Theme.Cashier">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

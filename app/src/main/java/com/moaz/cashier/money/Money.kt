@@ -70,11 +70,19 @@ object MoneyMath {
             .replace(" ", "")
             .replace("٫", ".")
         if (normalized.isEmpty()) return null
+        // Amounts are never negative or exponential: "-5" and "1e3" are
+        // rejected instead of being silently accepted as money input.
+        if (normalized.startsWith("-") || normalized.startsWith("+") ||
+            normalized.any { it == 'e' || it == 'E' }
+        ) {
+            return null
+        }
         val value = try {
             BigDecimal(normalized)
         } catch (e: NumberFormatException) {
             return null
         }
+        if (value.signum() < 0) return null
         return try {
             value.setScale(digits.coerceIn(0, 6), RoundingMode.HALF_UP)
                 .movePointRight(digits.coerceIn(0, 6))
@@ -96,11 +104,12 @@ object MoneyMath {
     fun formatPlain(minor: Long, digits: Int): String {
         val safeDigits = digits.coerceIn(0, 6)
         val negative = minor < 0
-        val abs = if (negative) -minor else minor
-        val perMajor = minorPerMajor(safeDigits)
-        val major = abs / perMajor
-        val fraction = abs % perMajor
-        val grouped = groupThousands(major)
+        // BigDecimal abs: -Long.MIN_VALUE overflows a Long.
+        val abs = BigDecimal(minor).abs()
+        val perMajor = BigDecimal(minorPerMajor(safeDigits))
+        val major = abs.divideToIntegralValue(perMajor)
+        val fraction = abs.remainder(perMajor).toLong()
+        val grouped = groupThousands(major.toPlainString())
         val body = if (safeDigits == 0 || fraction == 0L) {
             grouped
         } else {
@@ -128,7 +137,16 @@ object MoneyMath {
             .multiply(BigDecimal(minorPerMajor(to.digits)))
         val denominator = BigDecimal(minorPerMajor(from.digits))
             .multiply(BigDecimal(to.rateMicros))
-        return numerator.divide(denominator, 0, RoundingMode.HALF_UP).toLong()
+        return clampToLong(
+            numerator.divide(denominator, 0, RoundingMode.HALF_UP)
+        )
+    }
+
+    /** Exact Long value, clamped to the Long range on overflow. */
+    private fun clampToLong(value: BigDecimal): Long = try {
+        value.longValueExact()
+    } catch (e: ArithmeticException) {
+        if (value.signum() < 0) Long.MIN_VALUE else Long.MAX_VALUE
     }
 
     /** Parses an exchange-rate text ("11000", "2933.33") into rateMicros. */
@@ -139,6 +157,7 @@ object MoneyMath {
             .replace(" ", "")
             .replace("٫", ".")
         if (normalized.isEmpty()) return null
+        if (normalized.any { it == 'e' || it == 'E' }) return null
         val value = try {
             BigDecimal(normalized)
         } catch (e: NumberFormatException) {
@@ -175,11 +194,13 @@ object MoneyMath {
         val newBase = currencies.firstOrNull { it.code == newBaseCode } ?: return currencies
         if (newBase.rateMicros <= 0L) return currencies
         return currencies.map { currency ->
-            val newRate = BigDecimal(currency.rateMicros)
-                .multiply(BigDecimal(RATE_SCALE))
-                .divide(BigDecimal(newBase.rateMicros), 0, RoundingMode.HALF_UP)
-                .toLong()
-                .coerceAtLeast(1L)
+            val newRate = clampToLong(
+                BigDecimal(currency.rateMicros)
+                    .multiply(BigDecimal(RATE_SCALE))
+                    .divide(
+                        BigDecimal(newBase.rateMicros), 0, RoundingMode.HALF_UP
+                    )
+            ).coerceAtLeast(1L)
             currency.copy(
                 rateMicros = if (currency.code == newBaseCode) RATE_SCALE else newRate,
                 isBase = currency.code == newBaseCode
@@ -187,8 +208,7 @@ object MoneyMath {
         }
     }
 
-    private fun groupThousands(value: Long): String {
-        val text = value.toString()
+    private fun groupThousands(text: String): String {
         if (text.length <= 3) return text
         val sb = StringBuilder()
         var count = 0

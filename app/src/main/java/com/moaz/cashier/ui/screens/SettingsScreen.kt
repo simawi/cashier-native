@@ -7,8 +7,10 @@ import com.moaz.cashier.ui.trf
 import android.util.Patterns
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -77,12 +79,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -100,7 +102,7 @@ import com.moaz.cashier.data.User
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.AppCard
@@ -109,7 +111,10 @@ import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzRadius
+import com.moaz.cashier.ui.theme.MzSpacing
 import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.util.CsvExporter
 import java.text.SimpleDateFormat
@@ -119,19 +124,11 @@ import java.util.Locale
 /** Dark-safe semantic colors: the fixed logo palette is too dark on black. */
 @Composable
 private fun successColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFF4ADE80)
-    } else {
-        MzColors.Success
-    }
+    readableSemanticColor(MzColors.Success)
 
 @Composable
 private fun warningColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFFFBBF24)
-    } else {
-        MzColors.Warning
-    }
+    readableSemanticColor(MzColors.Warning)
 
 /** Settings — manager only (spec 4.7). */
 @OptIn(ExperimentalLayoutApi::class)
@@ -182,15 +179,30 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     ) { uri ->
         if (uri != null) {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                var tooLarge = false
                 val text = try {
-                    context.contentResolver.openInputStream(uri)
-                        ?.bufferedReader()?.use { it.readText() }
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = com.moaz.cashier.ui.components
+                            .readBytesCapped(input)
+                        if (bytes == null) tooLarge = true
+                        bytes?.toString(Charsets.UTF_8)
+                    }
                 } catch (e: Exception) {
                     null
                 }
                 kotlinx.coroutines.withContext(
                     kotlinx.coroutines.Dispatchers.Main
-                ) { pendingRestoreText = text }
+                ) {
+                    when {
+                        text != null -> pendingRestoreText = text
+                        tooLarge -> viewModel.showMessage(
+                            tr("الملف كبير جداً — الحد الأقصى 25 ميغابايت")
+                        )
+                        else -> viewModel.showMessage(
+                            tr("تعذّرت قراءة ملف النسخة الاحتياطية — اختر ملفاً صالحاً وحاول مجدداً")
+                        )
+                    }
+                }
             }
         }
     }
@@ -198,7 +210,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     var name by remember(shopName) { mutableStateOf(shopName) }
     var phoneValue by remember(phone) { mutableStateOf(phone) }
 
-    var showAddEmployee by remember { mutableStateOf(false) }
+    var showAddEmployee by rememberSaveable { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var removeEmployeeFor by remember { mutableStateOf<User?>(null) }
     var showClearStep1 by remember { mutableStateOf(false) }
@@ -207,9 +219,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
     // Adaptive layout (v1.7.0): each section below is a composable lambda
     // with its controls/callbacks unchanged, so Expanded can arrange the
-    // same sections in two columns while Compact/Medium keep one centered
+    // same sections in two columns (Expanded only) while Compact/Medium keep one centered
     // column (max 720.dp).
-    val useTwoColumns = !rememberIsCompact()
+    val useTwoColumns = rememberIsExpanded()
 
     val settingsHeader: @Composable () -> Unit = {
             ScreenHeader(
@@ -347,7 +359,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Appearance & language ----
     val settingsAppearance: @Composable () -> Unit = {
-            SettingsSection(title = tr("المظهر واللغة"), subtitle = tr("الوضع المناسب لعينك ولغة التطبيق"), icon = Icons.Filled.DarkMode, color = Color(0xFF8B5CF6)) {
+            SettingsSection(title = tr("المظهر واللغة"), subtitle = tr("الوضع المناسب لعينك ولغة التطبيق"), icon = Icons.Filled.DarkMode, color = MaterialTheme.colorScheme.primary) {
                 Text(
                     tr("المظهر"),
                     fontWeight = FontWeight.Bold,
@@ -359,18 +371,21 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = themeMode == ThemeMode.SYSTEM,
                         onClick = { viewModel.saveThemeMode(ThemeMode.SYSTEM) },
                         label = { Text(tr("حسب النظام")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = themeMode == ThemeMode.LIGHT,
                         onClick = { viewModel.saveThemeMode(ThemeMode.LIGHT) },
                         label = { Text(tr("فاتح")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = themeMode == ThemeMode.DARK,
                         onClick = { viewModel.saveThemeMode(ThemeMode.DARK) },
@@ -389,6 +404,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = language !=
                             com.moaz.cashier.ui.AppLanguage.ENGLISH,
@@ -400,6 +416,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text(tr("العربية")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = language ==
                             com.moaz.cashier.ui.AppLanguage.ENGLISH,
@@ -416,7 +433,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Currencies & rates ----
     val settingsCurrencies: @Composable () -> Unit = {
-            SettingsSection(title = tr("العملات وأسعار الصرف"), subtitle = tr("العملة الأساسية وأسعار التحويل للعرض"), icon = Icons.Filled.CurrencyExchange, color = Color(0xFF14B8A6)) {
+            SettingsSection(title = tr("العملات وأسعار الصرف"), subtitle = tr("العملة الأساسية وأسعار التحويل للعرض"), icon = Icons.Filled.CurrencyExchange, color = MaterialTheme.colorScheme.tertiary) {
                 Text(
                     trf("العملة الأساسية: %s (%s). ", baseCurrency.displayName(), baseCurrency.symbol) +
                         tr("كل المبالغ محفوظة بها، وباقي العملات للعرض والتحويل. ") +
@@ -510,7 +527,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Employees & permissions ----
     val settingsEmployees: @Composable () -> Unit = {
-            SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل ينشئها المدير من داخل التطبيق"), icon = Icons.Filled.People, color = Color(0xFF3B82F6)) {
+            SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل ينشئها المدير من داخل التطبيق"), icon = Icons.Filled.People, color = MaterialTheme.colorScheme.secondary) {
                 Text(
                     trf("%s حساب", users.size),
                     style = MaterialTheme.typography.bodySmall,
@@ -596,8 +613,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Text(tr("إنشاء حساب موظف"))
                 }
                 Text(
-                    tr("الموظف يقدر يبيع ويشوف المنتجات والعملاء ويسجّل دفعات، ") +
-                        tr("وما يقدر يفتح التقارير والمصروفات والإعدادات ولا يعدّل الأسعار. ") +
+                    tr("يستطيع الموظف البيع وعرض المنتجات والعملاء وتسجيل الدفعات، ") +
+                        tr("ولا يستطيع فتح التقارير والمصروفات والإعدادات ولا تعديل الأسعار. ") +
                         tr("نسيان كلمة السر يُستعاد برابط يصل إيميله."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -609,7 +626,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val settingsSync: @Composable () -> Unit = {
             SettingsSection(title = tr("المزامنة السحابية"), subtitle = tr("نسخة احتياطية تلقائية مرتبطة بحساب المدير — البيع يعمل دائماً دون إنترنت"), icon = Icons.Filled.CloudSync, color = MzColors.Cyan) {
                 Surface(
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(MzRadius.md),
                     color = when {
                         syncing -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
                         pendingSync > 0 -> warningColor().copy(alpha = 0.12f)
@@ -656,9 +673,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    tr("بيانات المحل تُحفظ سحابياً تحت حساب المدير، فلو ضاع الهاتف ") +
-                        tr("أو تغيّر تقدر تسترجعها بتسجيل الدخول بنفس الإيميل. ") +
-                        tr("ما في أي رابط أو مفتاح تدخله — حسابك هو الإعداد كله."),
+                    tr("تُحفظ بيانات المحل سحابياً تحت حساب المدير، فإذا فُقد الهاتف ") +
+                        tr("أو استُبدل أمكن استرجاعها بتسجيل الدخول بالبريد الإلكتروني نفسه. ") +
+                        tr("لا يوجد أي رابط أو مفتاح تُدخله — حسابك هو الإعداد كله."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -695,13 +712,29 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Backup & export (v1.6.0) ----
     val settingsBackup: @Composable () -> Unit = {
-            SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = Color(0xFF06B6D4)) {
+            SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = MzColors.Cyan) {
                 PrimaryButton(
                     text = tr("تصدير نسخة احتياطية"),
                     onClick = {
                         scope.launch {
-                            viewModel.buildBackupJson()?.let { json ->
+                            val json = try {
+                                viewModel.buildBackupJson()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                viewModel.showMessage(
+                                    e.message?.takeIf { it.isNotBlank() }
+                                        ?.let { tr(it) }
+                                        ?: tr("تعذّر إنشاء النسخة الاحتياطية — حاول مجدداً")
+                                )
+                                return@launch
+                            }
+                            val shared = json != null &&
                                 CsvExporter.shareTextFile(context, "cashier-backup.json", json, "application/json", tr("مشاركة النسخة الاحتياطية"))
+                            if (!shared) {
+                                viewModel.showMessage(
+                                    tr("تعذّرت مشاركة الملف — حاول مجدداً")
+                                )
                             }
                         }
                     },
@@ -726,7 +759,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Text(tr("تصدير لملفات Excel / CSV"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { scope.launch { CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV")) } },
+                    onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
@@ -735,7 +768,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { scope.launch { CsvExporter.shareTextFile(context, "cashier-products.csv", viewModel.buildProductsCsv(), "text/csv", tr("تصدير المنتجات")) } },
+                    onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-products.csv", viewModel.buildProductsCsv(), "text/csv", tr("تصدير المنتجات"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
@@ -744,7 +777,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { scope.launch { CsvExporter.shareTextFile(context, "cashier-customers.csv", viewModel.buildCustomersCsv(), "text/csv", tr("تصدير العملاء والديون")) } },
+                    onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-customers.csv", viewModel.buildCustomersCsv(), "text/csv", tr("تصدير العملاء والديون"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
@@ -775,7 +808,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Text(tr("حذف البيانات التجريبية فقط"), maxLines = 1)
                 }
                 Text(
-                    tr("حذف البيانات التجريبية يشيل منتجات ومبيعات العرض فقط، ") +
+                    tr("حذف البيانات التجريبية يزيل منتجات ومبيعات العرض فقط، ") +
                         tr("وبيانات محلك الحقيقية تبقى كما هي."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -818,7 +851,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Audit log (v1.6.0) ----
     val settingsAudit: @Composable () -> Unit = {
-            SettingsSection(title = tr("سجل التدقيق"), subtitle = tr("من عمل شنو ومتى — العمليات الحساسة في المحل"), icon = Icons.Filled.History, color = Color(0xFF94A3B8)) {
+            SettingsSection(title = tr("سجل التدقيق"), subtitle = tr("من عمل شنو ومتى — العمليات الحساسة في المحل"), icon = Icons.Filled.History, color = MaterialTheme.colorScheme.onSurfaceVariant) {
                 if (auditLog.isEmpty()) {
                     Text(
                         tr("لا توجد عمليات مسجلة بعد."),
@@ -936,6 +969,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.NONE,
@@ -948,6 +982,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text(tr("بدون")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.BLUETOOTH,
@@ -972,6 +1007,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text(tr("بلوتوث")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.WIFI,
@@ -984,6 +1020,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text("WiFi") }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.connection ==
                             com.moaz.cashier.printer.PrinterConnection.USB,
@@ -1010,7 +1047,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         if (btDevices.isEmpty()) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                tr("ما في أجهزة مقترنة — اقرن الطابعة من إعدادات الهاتف ثم حدّث القائمة"),
+                                tr("لا توجد أجهزة مقترنة — اقرن الطابعة من إعدادات الهاتف ثم حدّث القائمة"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = warningColor()
                             )
@@ -1124,14 +1161,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     }
                     com.moaz.cashier.printer.PrinterConnection.USB -> {
                         Text(
-                            tr("وصّل الطابعة بكيبل USB (OTG) ثم اخترها"),
+                            tr("صِل الطابعة بكابل USB (OTG) ثم اخترها"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (usbDevices.isEmpty()) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                tr("ما في طابعة USB موصلة هسي"),
+                                tr("لا توجد طابعة USB موصلة حالياً"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = warningColor()
                             )
@@ -1182,7 +1219,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     }
                     com.moaz.cashier.printer.PrinterConnection.NONE -> {
                         Text(
-                            tr("الطباعة حتكون عبر نظام أندرويد (اختيار الطابعة من نافذة النظام)"),
+                            tr("ستكون الطباعة عبر نظام أندرويد (اختيار الطابعة من نافذة النظام)"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1200,12 +1237,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.paperWidthMm == 58,
                         onClick = { draft = draft.copy(paperWidthMm = 58) },
                         label = { Text("58mm") }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = draft.paperWidthMm == 80,
                         onClick = { draft = draft.copy(paperWidthMm = 80) },
@@ -1227,7 +1266,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            tr("لو الطابعة ما ردت، البيع بيكمل عادي وتظهر رسالة تنبيه"),
+                            tr("إذا لم تستجب الطابعة، يكتمل البيع كالمعتاد وتظهر رسالة تنبيه"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1241,8 +1280,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
-                    shape = androidx.compose.foundation.shape
-                        .RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MzRadius.sm),
                     color = (if (savedConfig.isConfigured) {
                         successColor()
                     } else {
@@ -1269,7 +1307,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         Spacer(modifier = Modifier.size(8.dp))
                         Text(
                             if (savedConfig.isConfigured) {
-                                tr("طابعة مضبوطة") + ": " +
+                                tr("طابعة مُعدّة") + ": " +
                                     when (savedConfig.connection) {
                                         com.moaz.cashier.printer
                                             .PrinterConnection.BLUETOOTH ->
@@ -1284,7 +1322,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                             .PrinterConnection.NONE -> ""
                                     }
                             } else {
-                                tr("ما في طابعة حرارية مضبوطة")
+                                tr("لا توجد طابعة حرارية مُعدّة")
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -1375,10 +1413,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 color = warningColor()
             ) {
                 Text(
-                    tr("الميزان بيطبع باركود فيه كود الصنف والوزن أو السعر. ") +
-                        tr("فعّل الخيار ده واضبط الأرقام زي ما هي في ميزانك، ") +
-                        tr("وعلّم كل صنف موزون من «يباع بالوزن» في تعديل المنتج، ") +
-                        tr("وبعدها مسح الباركود في الكاشير بيضيف الصنف بوزنه تلقائياً."),
+                    tr("يطبع الميزان باركوداً فيه كود الصنف والوزن أو السعر. ") +
+                        tr("فعّل هذا الخيار واضبط الأرقام كما هي في ميزانك، ") +
+                        tr("وعيّن كل صنف موزون من «يباع بالوزن» في تعديل المنتج، ") +
+                        tr("وبعدها يضيف مسح الباركود في الكاشير الصنف بوزنه تلقائياً."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1472,12 +1510,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
                             modifier = Modifier.heightIn(min = 48.dp),
                             selected = valueType != "price",
                             onClick = { valueType = "weight" },
                             label = { Text(tr("الوزن")) }
                         )
                         FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
                             modifier = Modifier.heightIn(min = 48.dp),
                             selected = valueType == "price",
                             onClick = { valueType = "price" },
@@ -1529,6 +1569,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             else -> {
                                 scaleError = null
                                 scope.launch {
+                                  try {
                                     repository.saveSetting(
                                         SettingKeys.SCALE_ENABLED,
                                         if (enabled) "1" else "0"
@@ -1557,6 +1598,15 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     viewModel.showMessage(
                                         tr("تم حفظ إعدادات الميزان")
                                     )
+                                  } catch (e: CancellationException) {
+                                    throw e
+                                  } catch (e: Exception) {
+                                    viewModel.showMessage(
+                                        e.message?.takeIf { it.isNotBlank() }
+                                            ?.let { tr(it) }
+                                            ?: tr("تعذّر حفظ إعدادات الميزان — حاول مجدداً")
+                                    )
+                                  }
                                 }
                             }
                         }
@@ -1577,7 +1627,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 title = tr("أكواد العروض"),
                 subtitle = tr("أكواد خصم بنسبة أو مبلغ، بحد أدنى وانتهاء وعدد استخدامات"),
                 icon = Icons.Filled.LocalOffer,
-                color = Color(0xFFEC4899)
+                color = MzColors.Accent
             ) {
                 if (promos.isEmpty()) {
                     Text(
@@ -1730,10 +1780,24 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     onSave = { promo ->
                         if (viewModel.isManager()) {
                             scope.launch {
-                                repository.savePromo(promo)
+                                try {
+                                    // Throws on blank/duplicate code;
+                                    // also the active-toggle path.
+                                    repository.savePromo(promo)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    viewModel.showMessage(
+                                        e.message?.takeIf { it.isNotBlank() }
+                                            ?.let { tr(it) }
+                                            ?: tr("تعذّر حفظ كود العرض — حاول مجدداً")
+                                    )
+                                    return@launch
+                                }
                                 viewModel.showMessage(
                                     tr("تم حفظ كود العرض")
                                 )
+                                viewModel.syncNow(silent = true)
                             }
                         }
                         showPromoEditor = false
@@ -1742,12 +1806,13 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
             promoToDelete?.let { promo ->
                 AlertDialog(
+                    shape = RoundedCornerShape(MzRadius.xl),
                     onDismissRequest = { promoToDelete = null },
                     title = { Text(tr("حذف كود العرض")) },
                     text = {
                         Text(
                             trf(
-                                "هل تريد حذف الكود \"%s\" نهائياً؟ لن يقدر الكاشير يستخدمه بعد كده.",
+                                "هل تريد حذف الكود \"%s\" نهائياً؟ لن يستطيع الكاشير استخدامه بعد ذلك.",
                                 promo.code
                             )
                         )
@@ -1757,10 +1822,23 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             onClick = {
                                 if (viewModel.isManager()) {
                                     scope.launch {
-                                        repository.deletePromo(promo)
+                                        try {
+                                            repository.deletePromo(promo)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            viewModel.showMessage(
+                                                e.message
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?.let { tr(it) }
+                                                    ?: tr("تعذّر حذف كود العرض — حاول مجدداً")
+                                            )
+                                            return@launch
+                                        }
                                         viewModel.showMessage(
                                             tr("تم حذف كود العرض")
                                         )
+                                        viewModel.syncNow(silent = true)
                                     }
                                 }
                                 promoToDelete = null
@@ -1891,13 +1969,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     // ---- Restore backup confirm ----
     pendingRestoreText?.let { text ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { pendingRestoreText = null },
             title = { Text(tr("استعادة نسخة احتياطية")) },
             text = {
                 Text(
-                    tr("تحذير: الاستعادة حتستبدل بيانات المحل الحالية ") +
+                    tr("تحذير: ستستبدل الاستعادة بيانات المحل الحالية ") +
                         tr("(المنتجات والمبيعات والعملاء والمصروفات) ببيانات النسخة المختارة، ") +
-                        tr("وما بتتراجع. متأكد؟")
+                        tr("ولا يمكن التراجع عنها. هل أنت متأكد؟")
                 )
             },
             confirmButton = {
@@ -1917,6 +1996,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     // ---- Sign-out confirm ----
     if (showSignOutConfirm) {
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showSignOutConfirm = false },
             title = { Text(tr("تسجيل الخروج من الحساب")) },
             text = {
@@ -1942,19 +2022,21 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
     // ---- Create employee account dialog ----
     if (showAddEmployee) {
-        var empName by remember { mutableStateOf("") }
-        var empEmail by remember { mutableStateOf("") }
+        var empName by rememberSaveable { mutableStateOf("") }
+        var empEmail by rememberSaveable { mutableStateOf("") }
         var empPassword by remember { mutableStateOf("") }
         var passwordVisible by remember { mutableStateOf(false) }
         var creating by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { if (!creating) showAddEmployee = false },
             title = { Text(tr("إنشاء حساب موظف")) },
             text = {
                 Column(
                     modifier = Modifier
                         .heightIn(max = 520.dp)
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
                 ) {
                     OutlinedTextField(
@@ -2022,9 +2104,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        tr("حيصل الموظف رابط تأكيد على إيميله؛ لازم يدوسه أولاً، ") +
-                            tr("وبعدها يسجّل الدخول بكلمة السر المؤقتة دي، ") +
-                            tr("ويقدر يغيّرها في أي وقت من «نسيت كلمة السر». ") +
+                        tr("سيصل الموظف رابط تأكيد على بريده الإلكتروني؛ يجب أن يضغطه أولاً، ") +
+                            tr("ثم يسجّل الدخول بكلمة السر المؤقتة هذه، ") +
+                            tr("ويستطيع تغييرها في أي وقت من «نسيت كلمة السر». ") +
                             tr("إنشاء الحساب يحتاج إنترنت."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2076,13 +2158,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     // ---- Remove employee confirm ----
     removeEmployeeFor?.let { user ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { removeEmployeeFor = null },
             title = { Text(trf("إزالة الموظف — %s", user.name)) },
             text = {
                 Text(
-                    trf("سيتم فصل حساب %s عن هذا المحل ولن يقدر ", user.email) +
+                    trf("سيتم فصل حساب %s عن هذا المحل ولن يستطيع ", user.email) +
                         tr("يدخل التطبيق على هذا الجهاز. حسابه بالإيميل نفسه ") +
-                        tr("لن يُحذف. متأكد؟")
+                        tr("لن يُحذف. هل أنت متأكد؟")
                 )
             },
             confirmButton = {
@@ -2103,13 +2186,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     pendingBaseCode?.let { code ->
         val target = currencies.firstOrNull { it.code == code }
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { pendingBaseCode = null },
             title = { Text(tr("تغيير العملة الأساسية")) },
             text = {
                 Text(
-                    trf("حتصبح %s هي العملة الأساسية، ", target?.displayName() ?: code) +
-                        tr("وحتتعدل أسعار الصرف تلقائياً. المبالغ المحفوظة قبل كده ") +
-                        tr("ما حتتحول — الأفضل تغيير العملة الأساسية قبل إدخال أي بيانات. متأكد؟")
+                    trf("ستصبح %s هي العملة الأساسية، ", target?.displayName() ?: code) +
+                        tr("وستتعدل أسعار الصرف تلقائياً. المبالغ المحفوظة سابقاً ") +
+                        tr("لن تتحول — يُفضّل تغيير العملة الأساسية قبل إدخال أي بيانات. هل أنت متأكد؟")
                 )
             },
             confirmButton = {
@@ -2127,6 +2211,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     // ---- Clear all: double confirm + typed word (spec 4.7) ----
     if (showClearStep1) {
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showClearStep1 = false },
             title = { Text(tr("مسح كل البيانات")) },
             text = {
@@ -2150,10 +2235,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         var confirmWord by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showClearStep2 = false },
             title = { Text(tr("تأكيد المسح النهائي")) },
             text = {
-                Column {
+                Column(modifier = Modifier.imePadding()) {
                     Text(tr("اكتب كلمة «حذف» لتأكيد مسح كل البيانات نهائياً."))
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
@@ -2225,12 +2311,12 @@ private fun SettingsSection(
 ) {
     AppCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(MzSpacing.lg)
     ) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(icon = icon, color = color, size = 46.dp, iconSize = 24.dp)
-                Spacer(modifier = Modifier.size(12.dp))
+                IconBadge(icon = icon, color = color, size = 48.dp, iconSize = 24.dp)
+                Spacer(modifier = Modifier.size(MzSpacing.md))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         title,
@@ -2244,7 +2330,7 @@ private fun SettingsSection(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.md))
             content()
         }
     }
@@ -2288,7 +2374,7 @@ private fun ShopLogoPicker(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(MzRadius.md),
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.size(64.dp)
         ) {
@@ -2368,8 +2454,17 @@ private fun AboutSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(2.dp))
+        val versionName = remember(context) {
+            try {
+                context.packageManager
+                    .getPackageInfo(context.packageName, 0)
+                    .versionName ?: ""
+            } catch (e: Exception) {
+                ""
+            }
+        }
         Text(
-            tr("الإصدار 1.9.0 — تطوير MZ"),
+            trf("الإصدار %s — تطوير MZ", versionName),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -2420,11 +2515,11 @@ private fun PromoEditorDialog(
     onDismiss: () -> Unit,
     onSave: (PromoCode) -> Unit
 ) {
-    var code by remember(promo?.id) { mutableStateOf(promo?.code ?: "") }
-    var type by remember(promo?.id) {
+    var code by rememberSaveable(promo?.id) { mutableStateOf(promo?.code ?: "") }
+    var type by rememberSaveable(promo?.id) {
         mutableStateOf(promo?.type ?: "percent")
     }
-    var valueText by remember(promo?.id) {
+    var valueText by rememberSaveable(promo?.id) {
         mutableStateOf(
             promo?.let {
                 if (it.type == "percent") {
@@ -2435,32 +2530,33 @@ private fun PromoEditorDialog(
             } ?: ""
         )
     }
-    var minTotalText by remember(promo?.id) {
+    var minTotalText by rememberSaveable(promo?.id) {
         mutableStateOf(
             promo?.takeIf { it.minTotalMinor > 0 }?.let {
                 MoneyMath.formatPlain(it.minTotalMinor, currency.digits)
             } ?: ""
         )
     }
-    var hasExpiry by remember(promo?.id) {
+    var hasExpiry by rememberSaveable(promo?.id) {
         mutableStateOf((promo?.expiryAt ?: 0L) > 0L)
     }
-    var expiryText by remember(promo?.id) {
+    var expiryText by rememberSaveable(promo?.id) {
         mutableStateOf(
             promo?.expiryAt?.takeIf { it > 0L }?.let {
                 SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it))
             } ?: ""
         )
     }
-    var usageLimitText by remember(promo?.id) {
+    var usageLimitText by rememberSaveable(promo?.id) {
         mutableStateOf(
             promo?.takeIf { it.usageLimit > 0 }?.usageLimit?.toString() ?: ""
         )
     }
-    var active by remember(promo?.id) { mutableStateOf(promo?.active ?: true) }
+    var active by rememberSaveable(promo?.id) { mutableStateOf(promo?.active ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
+        shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -2472,6 +2568,7 @@ private fun PromoEditorDialog(
             Column(
                 modifier = Modifier
                     .heightIn(max = 520.dp)
+                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2493,12 +2590,14 @@ private fun PromoEditorDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = type != "fixed",
                         onClick = { type = "percent" },
                         label = { Text(tr("نسبة مئوية")) }
                     )
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = type == "fixed",
                         onClick = { type = "fixed" },
@@ -2527,7 +2626,7 @@ private fun PromoEditorDialog(
                         "الحد الأدنى للإجمالي (%s) — اختياري",
                         currency.symbol
                     ),
-                    supportingText = tr("الكود ما بيشتغل لو إجمالي الفاتورة أقل من كده"),
+                    supportingText = tr("لا يعمل الكود إذا كان إجمالي الفاتورة أقل من ذلك"),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Next
@@ -2593,7 +2692,7 @@ private fun PromoEditorDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(tr("مفعّل"), fontWeight = FontWeight.SemiBold)
                         Text(
-                            tr("الكاشير يقدر يستخدم الكود عند الدفع"),
+                            tr("يستطيع الكاشير استخدام الكود عند الدفع"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

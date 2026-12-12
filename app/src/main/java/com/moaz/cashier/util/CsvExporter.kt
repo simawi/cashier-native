@@ -22,14 +22,31 @@ object CsvExporter {
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
 
-    private fun esc(value: String): String =
-        "\"" + value.replace("\"", "\"\"") + "\""
+    /**
+     * Quotes one cell. Formula-injection guard: a text cell whose
+     * first non-space character is =, +, - or @ is prefixed with an
+     * apostrophe so Excel/Sheets never execute it as a formula.
+     * Plain numbers (including negative amounts) are left untouched.
+     */
+    private fun esc(value: String): String {
+        val trimmed = value.trimStart(' ', '\t')
+        val isPlainNumber = value.matches(Regex("-?\\d+(\\.\\d+)?"))
+        val guarded = if (!isPlainNumber && trimmed.isNotEmpty() &&
+            trimmed[0] in "=+-@"
+        ) {
+            "'" + value
+        } else {
+            value
+        }
+        return "\"" + guarded.replace("\"", "\"\"") + "\""
+    }
 
     private fun row(vararg cells: String): String =
         cells.joinToString(",") { esc(it) }
 
+    /** Plain spreadsheet number: no thousands separators. */
     private fun amount(minor: Long, currency: CurrencyInfo): String =
-        MoneyMath.formatPlain(minor, currency.digits)
+        MoneyMath.formatPlain(minor, currency.digits).replace(",", "")
 
     fun salesCsv(
         sales: List<Sale>,
@@ -62,7 +79,7 @@ object CsvExporter {
                 )
             )
         }
-        return sb.toString()
+        return "\uFEFF" + sb.toString()
     }
 
     fun productsCsv(products: List<Product>, currency: CurrencyInfo): String {
@@ -84,7 +101,7 @@ object CsvExporter {
                 )
             )
         }
-        return sb.toString()
+        return "\uFEFF" + sb.toString()
     }
 
     fun customersCsv(
@@ -102,7 +119,7 @@ object CsvExporter {
                 )
             )
         }
-        return sb.toString()
+        return "\uFEFF" + sb.toString()
     }
 
     fun employeeStatsCsv(
@@ -122,7 +139,7 @@ object CsvExporter {
                 )
             )
         }
-        return sb.toString()
+        return "\uFEFF" + sb.toString()
     }
 
     /**

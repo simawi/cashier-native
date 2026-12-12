@@ -51,6 +51,12 @@ interface ProductDao {
 
     @Query("UPDATE products SET costMinor = :costMinor WHERE id = :id")
     suspend fun updateCost(id: Long, costMinor: Long)
+
+    @Query(
+        "SELECT * FROM products WHERE barcode = :barcode " +
+            "AND barcode != '' AND id != :excludeId LIMIT 1"
+    )
+    suspend fun getByBarcodeExcluding(barcode: String, excludeId: Long): Product?
 }
 
 @Dao
@@ -112,19 +118,54 @@ interface SaleDao {
     )
     suspend fun totalSalesBetween(from: Long, to: Long): Long
 
+    @Query("SELECT * FROM sale_items WHERE id = :id")
+    suspend fun getItemById(id: Long): SaleItem?
+
+    /**
+     * Profit = what was actually charged (totalMinor, i.e. after
+     * manual discount and promo) minus the cost of the goods sold.
+     * Returns are deducted separately (returnedProfitBetween).
+     */
     @Query(
-        "SELECT COALESCE(SUM((priceMinor - costMinor) * quantity), 0) FROM sale_items " +
-            "INNER JOIN sales ON sale_items.saleId = sales.id " +
-            "WHERE sales.createdAt BETWEEN :from AND :to AND sales.voided = 0"
+        "SELECT COALESCE(SUM(sales.totalMinor - COALESCE(" +
+            "(SELECT SUM(sale_items.costMinor * sale_items.quantity) " +
+            "FROM sale_items WHERE sale_items.saleId = sales.id), 0)), 0) " +
+            "FROM sales WHERE sales.createdAt BETWEEN :from AND :to " +
+            "AND sales.voided = 0"
     )
     suspend fun totalProfitBetween(from: Long, to: Long): Long
 
+    /**
+     * Top sellers net of returns in the window: returned quantities
+     * are subtracted, and returned amounts at the proportional
+     * (post-discount/promo) price actually refunded.
+     */
     @Query(
-        "SELECT productName, SUM(quantity) AS totalQty, " +
-            "SUM(priceMinor * quantity) AS totalAmountMinor FROM sale_items " +
-            "INNER JOIN sales ON sale_items.saleId = sales.id " +
-            "WHERE sales.createdAt BETWEEN :from AND :to AND sales.voided = 0 " +
-            "GROUP BY productName ORDER BY totalQty DESC LIMIT 10"
+        "SELECT productName, SUM(qty) AS totalQty, " +
+            "SUM(amountMinor) AS totalAmountMinor FROM (" +
+            "SELECT sale_items.productName AS productName, " +
+            "sale_items.quantity AS qty, " +
+            "sale_items.priceMinor * sale_items.quantity AS amountMinor " +
+            "FROM sale_items INNER JOIN sales " +
+            "ON sale_items.saleId = sales.id " +
+            "WHERE sales.createdAt BETWEEN :from AND :to " +
+            "AND sales.voided = 0 " +
+            "UNION ALL " +
+            "SELECT sale_return_items.productName, " +
+            "-sale_return_items.quantity, " +
+            "-(CASE WHEN sales.subtotalMinor > 0 THEN " +
+            "sale_return_items.priceMinor * sale_return_items.quantity " +
+            "* sales.totalMinor / sales.subtotalMinor " +
+            "ELSE sale_return_items.priceMinor " +
+            "* sale_return_items.quantity END) " +
+            "FROM sale_return_items " +
+            "INNER JOIN sale_returns " +
+            "ON sale_return_items.returnId = sale_returns.id " +
+            "INNER JOIN sales ON sale_returns.saleId = sales.id " +
+            "WHERE sale_returns.createdAt BETWEEN :from AND :to " +
+            "AND sales.voided = 0" +
+            ") GROUP BY productName HAVING SUM(qty) > 0 " +
+            "ORDER BY totalQty DESC LIMIT 10"
     )
     suspend fun topSellersBetween(from: Long, to: Long): List<TopSeller>
 
@@ -150,12 +191,13 @@ interface SaleDao {
     )
     suspend fun salesByEmployeeBetween(from: Long, to: Long): List<EmployeeStats>
 
+    /** Employee profit: totalMinor (post discount/promo) - goods cost. */
     @Query(
-        "SELECT COALESCE(SUM((sale_items.priceMinor - sale_items.costMinor) " +
-            "* sale_items.quantity), 0) FROM sale_items " +
-            "INNER JOIN sales ON sale_items.saleId = sales.id " +
-            "WHERE sales.createdAt BETWEEN :from AND :to AND sales.voided = 0 " +
-            "AND sales.soldByName = :name"
+        "SELECT COALESCE(SUM(sales.totalMinor - COALESCE(" +
+            "(SELECT SUM(sale_items.costMinor * sale_items.quantity) " +
+            "FROM sale_items WHERE sale_items.saleId = sales.id), 0)), 0) " +
+            "FROM sales WHERE sales.createdAt BETWEEN :from AND :to " +
+            "AND sales.voided = 0 AND sales.soldByName = :name"
     )
     suspend fun profitByEmployeeBetween(from: Long, to: Long, name: String): Long
 
@@ -194,6 +236,14 @@ interface ExpenseDao {
             "WHERE createdAt BETWEEN :from AND :to"
     )
     suspend fun totalBetweenOnce(from: Long, to: Long): Long
+
+    /** Shift window + recording user only (drawer reconciliation). */
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM expenses " +
+            "WHERE createdAt BETWEEN :from AND :to " +
+            "AND createdByName = :name"
+    )
+    suspend fun totalBetweenByUser(from: Long, to: Long, name: String): Long
 }
 
 @Dao
@@ -228,6 +278,16 @@ interface PaymentDao {
             "WHERE createdAt BETWEEN :from AND :to AND method = :method"
     )
     suspend fun totalBetweenByMethod(from: Long, to: Long, method: String): Long
+
+    /** Shift window + recording user + method (drawer reconciliation). */
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM payments " +
+            "WHERE createdAt BETWEEN :from AND :to AND method = :method " +
+            "AND recordedByName = :name"
+    )
+    suspend fun totalBetweenByMethodAndUser(
+        from: Long, to: Long, method: String, name: String
+    ): Long
 }
 
 @Dao
@@ -243,6 +303,9 @@ interface SettingDao {
 
     @Query("SELECT * FROM settings")
     suspend fun getAllOnce(): List<Setting>
+
+    @Query("DELETE FROM settings")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -261,6 +324,9 @@ interface CurrencyDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(currencies: List<CurrencyRate>)
+
+    @Query("DELETE FROM currencies")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -305,6 +371,13 @@ interface SyncQueueDao {
 
     @Query("DELETE FROM sync_queue WHERE syncedAt IS NOT NULL AND syncedAt < :before")
     suspend fun deleteSyncedBefore(before: Long)
+
+    /** Drops pending entries for exactly one row (demo cleanup). */
+    @Query(
+        "DELETE FROM sync_queue WHERE entityType = :entityType " +
+            "AND entityId = :entityId AND syncedAt IS NULL"
+    )
+    suspend fun deletePendingFor(entityType: String, entityId: Long)
 }
 
 
@@ -349,13 +422,56 @@ interface SaleReturnDao {
     )
     suspend fun totalBetweenByMethod(from: Long, to: Long, method: String): Long
 
+    /**
+     * Cash returns belonging to one shift: stamped with its shiftId,
+     * or (legacy rows without a shift) recorded by the shift user
+     * inside the shift window. Other users' returns are excluded.
+     */
     @Query(
-        "SELECT COALESCE(SUM((priceMinor - costMinor) * quantity), 0) " +
-            "FROM sale_return_items INNER JOIN sale_returns " +
-            "ON sale_return_items.returnId = sale_returns.id " +
-            "WHERE sale_returns.createdAt BETWEEN :from AND :to"
+        "SELECT COALESCE(SUM(totalMinor), 0) FROM sale_returns " +
+            "WHERE refundMethod = 'cash' AND (shiftId = :shiftId OR " +
+            "(shiftId IS NULL AND createdByName = :name " +
+            "AND createdAt BETWEEN :from AND :to))"
+    )
+    suspend fun cashTotalForShift(
+        shiftId: Long, name: String, from: Long, to: Long
+    ): Long
+
+    /**
+     * Profit to deduct for returns in the window: refund actually
+     * paid (already proportional to discount/promo) minus the cost
+     * of goods that went back into stock. Damaged (non-restocked)
+     * goods keep their cost sunk, so they deduct the full refund.
+     * Returns of voided sales are ignored (the sale is already out).
+     */
+    @Query(
+        "SELECT COALESCE(SUM(sale_returns.totalMinor - COALESCE(" +
+            "(SELECT SUM(sale_return_items.costMinor " +
+            "* sale_return_items.quantity) FROM sale_return_items " +
+            "WHERE sale_return_items.returnId = sale_returns.id " +
+            "AND sale_return_items.restocked = 1), 0)), 0) " +
+            "FROM sale_returns INNER JOIN sales " +
+            "ON sale_returns.saleId = sales.id " +
+            "WHERE sale_returns.createdAt BETWEEN :from AND :to " +
+            "AND sales.voided = 0"
     )
     suspend fun returnedProfitBetween(from: Long, to: Long): Long
+
+    /** Same deduction, attributed to the employee who sold the goods. */
+    @Query(
+        "SELECT COALESCE(SUM(sale_returns.totalMinor - COALESCE(" +
+            "(SELECT SUM(sale_return_items.costMinor " +
+            "* sale_return_items.quantity) FROM sale_return_items " +
+            "WHERE sale_return_items.returnId = sale_returns.id " +
+            "AND sale_return_items.restocked = 1), 0)), 0) " +
+            "FROM sale_returns INNER JOIN sales " +
+            "ON sale_returns.saleId = sales.id " +
+            "WHERE sale_returns.createdAt BETWEEN :from AND :to " +
+            "AND sales.voided = 0 AND sales.soldByName = :name"
+    )
+    suspend fun returnedProfitByEmployeeBetween(
+        from: Long, to: Long, name: String
+    ): Long
 
     @Query("SELECT * FROM sale_returns ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<SaleReturn>
@@ -411,6 +527,16 @@ interface CashMovementDao {
     )
     suspend fun totalByShiftAndType(shiftId: Long, type: String): Long
 
+    /** Shift movements recorded by the shift user only. */
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM cash_movements " +
+            "WHERE shiftId = :shiftId AND type = :type " +
+            "AND createdByName = :name"
+    )
+    suspend fun totalByShiftTypeAndUser(
+        shiftId: Long, type: String, name: String
+    ): Long
+
     @Query("SELECT * FROM cash_movements ORDER BY createdAt ASC")
     suspend fun getAllOnce(): List<CashMovement>
 }
@@ -434,6 +560,18 @@ interface HeldCartDao {
 
     @Query("DELETE FROM held_carts WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(cart: HeldCart): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItems(items: List<HeldCartItem>)
+
+    @Query("SELECT * FROM held_carts ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<HeldCart>
+
+    @Query("SELECT * FROM held_cart_items")
+    suspend fun getAllItemsOnce(): List<HeldCartItem>
 }
 
 @Dao
@@ -488,6 +626,14 @@ interface VariantDao {
 
     @Query("SELECT * FROM product_variants ORDER BY productId ASC, name ASC")
     suspend fun getAllOnce(): List<ProductVariant>
+
+    @Query(
+        "SELECT * FROM product_variants WHERE barcode = :barcode " +
+            "AND barcode != '' AND id != :excludeId LIMIT 1"
+    )
+    suspend fun getByBarcodeExcluding(
+        barcode: String, excludeId: Long
+    ): ProductVariant?
 }
 
 @Dao
@@ -512,6 +658,9 @@ interface AddonDao {
 
     @Query("SELECT * FROM product_addons ORDER BY productId ASC, name ASC")
     suspend fun getAllOnce(): List<ProductAddon>
+
+    @Query("SELECT * FROM product_addons WHERE id = :id")
+    suspend fun getById(id: Long): ProductAddon?
 }
 
 @Dao
@@ -536,6 +685,16 @@ interface PromoDao {
 
     @Query("SELECT * FROM promo_codes ORDER BY code ASC")
     suspend fun getAllOnce(): List<PromoCode>
+
+    @Query("SELECT * FROM promo_codes WHERE id = :id")
+    suspend fun getById(id: Long): PromoCode?
+
+    /** Gives back one use (voided sale), never below zero. */
+    @Query(
+        "UPDATE promo_codes SET usedCount = MAX(usedCount - 1, 0) " +
+            "WHERE code = :code COLLATE NOCASE"
+    )
+    suspend fun decrementUsed(code: String)
 }
 
 @Dao
@@ -620,4 +779,40 @@ interface PurchaseDao {
 
     @Query("SELECT * FROM supplier_payments ORDER BY createdAt DESC")
     suspend fun getAllPaymentsOnce(): List<SupplierPayment>
+
+    @Query(
+        "SELECT * FROM purchases WHERE supplierId = :supplierId " +
+            "ORDER BY createdAt DESC"
+    )
+    suspend fun getBySupplierOnce(supplierId: Long): List<Purchase>
+
+    @Query(
+        "SELECT * FROM supplier_payments WHERE supplierId = :supplierId " +
+            "ORDER BY createdAt DESC"
+    )
+    suspend fun paymentsBySupplierOnce(
+        supplierId: Long
+    ): List<SupplierPayment>
+
+    @Query(
+        "DELETE FROM purchase_items WHERE purchaseId IN " +
+            "(SELECT id FROM purchases WHERE supplierId = :supplierId)"
+    )
+    suspend fun deleteItemsBySupplier(supplierId: Long)
+
+    @Query("DELETE FROM purchases WHERE supplierId = :supplierId")
+    suspend fun deletePurchasesBySupplier(supplierId: Long)
+
+    @Query("DELETE FROM supplier_payments WHERE supplierId = :supplierId")
+    suspend fun deletePaymentsBySupplier(supplierId: Long)
+
+    /** Supplier payments in a shift window by user+method (cash out). */
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM supplier_payments " +
+            "WHERE createdAt BETWEEN :from AND :to AND method = :method " +
+            "AND recordedByName = :name"
+    )
+    suspend fun totalSupplierPaymentsBetweenByMethodAndUser(
+        from: Long, to: Long, method: String, name: String
+    ): Long
 }

@@ -19,6 +19,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.moaz.cashier.ui.tr
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -27,6 +28,8 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
@@ -174,19 +177,27 @@ object ThermalPrinter {
         if (!config.isConfigured) {
             return PrintResult(
                 false,
-                tr("ما في طابعة حرارية مضبوطة — اضبطها من الإعدادات ← الطابعات")
+                tr("لا توجد طابعة حرارية مُعدّة — أعدّها من الإعدادات ← الطابعات")
             )
         }
-        val bytes = EscPos.bitmapToEscPos(bitmap)
-        return when (config.connection) {
+        return try {
+            val bytes = EscPos.bitmapToEscPos(bitmap)
+            when (config.connection) {
             PrinterConnection.BLUETOOTH ->
                 printBluetooth(context, config, bytes)
             PrinterConnection.WIFI -> printWifi(config, bytes)
             PrinterConnection.USB -> printUsb(context, config, bytes)
-            PrinterConnection.NONE -> PrintResult(
-                false,
-                tr("ما في طابعة حرارية مضبوطة — اضبطها من الإعدادات ← الطابعات")
-            )
+                PrinterConnection.NONE -> PrintResult(
+                    false,
+                    tr("لا توجد طابعة حرارية مُعدّة — أعدّها من الإعدادات ← الطابعات")
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            // Includes OutOfMemoryError from rendering huge bitmaps:
+            // printing must never crash the sale flow.
+            PrintResult(false, tr("حدثت مشكلة أثناء الطباعة — حاول مجدداً"))
         }
     }
 
@@ -203,18 +214,18 @@ object ThermalPrinter {
         }
         val adapter = bluetoothAdapter(context)
             ?: return@withContext PrintResult(
-                false, tr("الجهاز دا ما فيهو بلوتوث")
+                false, tr("هذا الجهاز لا يدعم البلوتوث")
             )
         if (!adapter.isEnabled) {
             return@withContext PrintResult(
-                false, tr("البلوتوث مقفول — شغّله وحاول تاني")
+                false, tr("البلوتوث متوقف — شغّله وحاول مجدداً")
             )
         }
         val device = try {
             adapter.getRemoteDevice(config.bluetoothAddress)
         } catch (e: Exception) {
             return@withContext PrintResult(
-                false, tr("عنوان الطابعة غير صحيح — اختر الطابعة من جديد")
+                false, tr("عنوان الطابعة غير صحيح — اختر الطابعة مجدداً")
             )
         }
         var socket: android.bluetooth.BluetoothSocket? = null
@@ -226,21 +237,32 @@ object ThermalPrinter {
             }
             socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
             // Watchdog: close the socket if connect hangs (printer off /
-            // out of range) so the UI never waits forever.
+            // out of range) or the write stalls, so the UI never waits
+            // forever. Overall deadline covers connect + write.
+            val finished = AtomicBoolean(false)
             val watchdog = Thread {
                 try {
                     Thread.sleep(9000)
-                    if (socket?.isConnected != true) socket?.close()
+                    if (socket?.isConnected != true) {
+                        socket?.close()
+                    } else {
+                        Thread.sleep(21000)
+                        if (!finished.get()) socket?.close()
+                    }
                 } catch (e: Exception) {
                     // Best effort.
                 }
             }
             watchdog.isDaemon = true
             watchdog.start()
-            socket.connect()
-            val out: OutputStream = socket.outputStream
-            writeChunked(out, bytes)
-            out.flush()
+            try {
+                socket.connect()
+                val out: OutputStream = socket.outputStream
+                writeChunked(out, bytes)
+                out.flush()
+            } finally {
+                finished.set(true)
+            }
             // Give the printer a moment to drain its buffer before close.
             Thread.sleep(350)
             PrintResult(true, tr("تمت الطباعة"))
@@ -252,7 +274,7 @@ object ThermalPrinter {
         } catch (e: Exception) {
             PrintResult(
                 false,
-                tr("ما قدرنا نصل للطابعة — تأكد إنها شغالة وقريبة ومقترنة بالهاتف")
+                tr("تعذّر الاتصال بالطابعة — تأكد أنها تعمل وقريبة ومقترنة بالهاتف")
             )
         } finally {
             try {
@@ -270,21 +292,36 @@ object ThermalPrinter {
         val ip = config.wifiIp.trim()
         val port = if (config.wifiPort in 1..65535) config.wifiPort else 9100
         var socket: Socket? = null
+        val finished = AtomicBoolean(false)
         try {
             socket = Socket()
+            // Overall write deadline watchdog: a stalled printer
+            // must not block printing forever.
+            val watchdog = Thread {
+                try {
+                    Thread.sleep(30000)
+                    if (!finished.get()) socket?.close()
+                } catch (e: Exception) {
+                    // Best effort.
+                }
+            }
+            watchdog.isDaemon = true
+            watchdog.start()
             socket.connect(InetSocketAddress(ip, port), 5000)
             socket.soTimeout = 5000
             val out = socket.getOutputStream()
             writeChunked(out, bytes)
             out.flush()
+            finished.set(true)
             Thread.sleep(250)
             PrintResult(true, tr("تمت الطباعة"))
         } catch (e: Exception) {
             PrintResult(
                 false,
-                tr("ما قدرنا نصل لطابعة الشبكة — تأكد من عنوان IP وإنها شغالة وفي نفس الشبكة")
+                tr("تعذّر الاتصال بطابعة الشبكة — تأكد من عنوان IP وأنها تعمل وعلى الشبكة نفسها")
             )
         } finally {
+            finished.set(true)
             try {
                 socket?.close()
             } catch (e: Exception) {
@@ -300,13 +337,13 @@ object ThermalPrinter {
     ): PrintResult {
         val manager = context.getSystemService(Context.USB_SERVICE)
             as? UsbManager
-            ?: return PrintResult(false, tr("الجهاز دا ما بيدعم USB"))
+            ?: return PrintResult(false, tr("هذا الجهاز لا يدعم USB"))
         val device = manager.deviceList.values.firstOrNull {
             it.vendorId == config.usbVendorId &&
                 it.productId == config.usbProductId
         } ?: return PrintResult(
             false,
-            tr("الطابعة ما موصلة — وصّلها بكيبل USB وحاول تاني")
+            tr("الطابعة غير موصلة — صِلها بكابل USB وحاول مجدداً")
         )
         if (!manager.hasPermission(device)) {
             val granted = requestUsbPermission(context, manager, device)
@@ -320,12 +357,12 @@ object ThermalPrinter {
         return withContext(Dispatchers.IO) {
             val found = findBulkOutEndpoint(device)
                 ?: return@withContext PrintResult(
-                    false, tr("الجهاز الموصول ما طابعة صالحة")
+                    false, tr("الجهاز الموصول ليس طابعة صالحة")
                 )
             val (iface, endpoint) = found
             val connection = manager.openDevice(device)
                 ?: return@withContext PrintResult(
-                    false, tr("ما قدرنا نفتح الطابعة — افصلها ووصّلها من جديد")
+                    false, tr("تعذّر فتح الطابعة — افصلها وأعد توصيلها")
                 )
             try {
                 if (!connection.claimInterface(iface, true)) {
@@ -336,15 +373,31 @@ object ThermalPrinter {
                 }
                 var offset = 0
                 val chunkSize = 4096
+                var zeroRetries = 0
                 while (offset < bytes.size) {
                     val length = minOf(chunkSize, bytes.size - offset)
                     val sent = connection.bulkTransfer(
                         endpoint, bytes, offset, length, 5000
                     )
+                    if (sent == 0) {
+                        // Zero progress is a failure, not success:
+                        // retry a few times, then give up instead of
+                        // looping forever.
+                        zeroRetries++
+                        if (zeroRetries > 3) {
+                            return@withContext PrintResult(
+                                false,
+                                tr("انقطع الاتصال بالطابعة أثناء الطباعة — تأكد من الكابل والورق")
+                            )
+                        }
+                        Thread.sleep(150)
+                        continue
+                    }
+                    zeroRetries = 0
                     if (sent < 0) {
                         return@withContext PrintResult(
                             false,
-                            tr("انقطع الاتصال بالطابعة أثناء الطباعة — تأكد من الكيبل والورق")
+                            tr("انقطع الاتصال بالطابعة أثناء الطباعة — تأكد من الكابل والورق")
                         )
                     }
                     offset += sent
@@ -353,7 +406,7 @@ object ThermalPrinter {
             } catch (e: Exception) {
                 PrintResult(
                     false,
-                    tr("حصلت مشكلة في طباعة USB — تأكد من الكيبل والورق وحاول تاني")
+                    tr("حدثت مشكلة في طباعة USB — تأكد من الكابل والورق وحاول مجدداً")
                 )
             } finally {
                 try {
@@ -427,7 +480,13 @@ object ThermalPrinter {
     private fun writeChunked(out: OutputStream, bytes: ByteArray) {
         var offset = 0
         val chunkSize = 4096
+        // Overall write deadline (the socket watchdog unblocks a
+        // write that is stuck inside the stream itself).
+        val deadline = System.currentTimeMillis() + 25000
         while (offset < bytes.size) {
+            if (System.currentTimeMillis() > deadline) {
+                throw IOException("printer write deadline exceeded")
+            }
             val length = minOf(chunkSize, bytes.size - offset)
             out.write(bytes, offset, length)
             out.flush()

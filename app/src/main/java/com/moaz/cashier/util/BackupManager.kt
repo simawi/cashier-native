@@ -1,29 +1,48 @@
 package com.moaz.cashier.util
 
+import com.moaz.cashier.data.AuditLogEntry
 import com.moaz.cashier.data.BackupData
+import com.moaz.cashier.data.BackupValidator
 import com.moaz.cashier.data.CashMovement
 import com.moaz.cashier.data.CurrencyRate
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.Expense
+import com.moaz.cashier.data.HeldCart
+import com.moaz.cashier.data.HeldCartItem
 import com.moaz.cashier.data.Payment
 import com.moaz.cashier.data.Product
+import com.moaz.cashier.data.ProductAddon
+import com.moaz.cashier.data.ProductVariant
+import com.moaz.cashier.data.PromoCode
+import com.moaz.cashier.data.Purchase
+import com.moaz.cashier.data.PurchaseItem
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.data.SaleReturn
 import com.moaz.cashier.data.SaleReturnItem
 import com.moaz.cashier.data.Shift
+import com.moaz.cashier.data.Supplier
+import com.moaz.cashier.data.SupplierPayment
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Full shop backup as one JSON file (v1.6.0). Money stays in minor units.
+ * Full shop backup as one JSON file. Money stays in minor units.
  * User account mappings are NOT included (they are device-local Firebase
  * links); restoring never touches who can sign in.
+ *
+ * Format v2 adds the v1.9 tables (variants, add-ons, promo codes,
+ * suppliers, purchases, supplier payments), held carts and the audit
+ * log, plus the soldByWeight/scaleCode, promo and variant/weight sale
+ * fields. Version 1 files still parse (those tables restore empty).
+ * Parsing is strict: a malformed file throws an Arabic
+ * [IllegalArgumentException] from [parseOrThrow] before anything is
+ * deleted; [parse] keeps the old null-on-invalid contract.
  */
 object BackupManager {
 
     const val FORMAT = "cashier-by-mz-backup"
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
 
     fun export(data: BackupData, shopName: String): String {
         val root = JSONObject()
@@ -38,7 +57,9 @@ object BackupManager {
                     .put("barcode", p.barcode).put("category", p.category)
                     .put("costMinor", p.costMinor).put("priceMinor", p.priceMinor)
                     .put("stock", p.stock)
-                    .put("lowStockThreshold", p.lowStockThreshold))
+                    .put("lowStockThreshold", p.lowStockThreshold)
+                    .put("soldByWeight", p.soldByWeight)
+                    .put("scaleCode", p.scaleCode))
             }
         })
         root.put("customers", JSONArray().apply {
@@ -64,6 +85,8 @@ object BackupManager {
                     .put("shiftId", s.shiftId ?: JSONObject.NULL)
                     .put("currencyCode", s.currencyCode)
                     .put("soldByName", s.soldByName)
+                    .put("promoCode", s.promoCode)
+                    .put("promoDiscountMinor", s.promoDiscountMinor)
                     .put("voided", s.voided)
                     .put("createdAt", s.createdAt))
             }
@@ -76,7 +99,11 @@ object BackupManager {
                     .put("productName", i.productName)
                     .put("priceMinor", i.priceMinor)
                     .put("costMinor", i.costMinor)
-                    .put("quantity", i.quantity))
+                    .put("quantity", i.quantity)
+                    .put("variantId", i.variantId ?: JSONObject.NULL)
+                    .put("variantName", i.variantName)
+                    .put("addonsText", i.addonsText)
+                    .put("weightGrams", i.weightGrams))
             }
         })
         root.put("expenses", JSONArray().apply {
@@ -151,6 +178,103 @@ object BackupManager {
                     .put("createdAt", m.createdAt))
             }
         })
+        root.put("variants", JSONArray().apply {
+            data.variants.forEach { v ->
+                put(JSONObject()
+                    .put("id", v.id).put("productId", v.productId)
+                    .put("name", v.name)
+                    .put("priceMinor", v.priceMinor)
+                    .put("costMinor", v.costMinor)
+                    .put("stock", v.stock)
+                    .put("barcode", v.barcode))
+            }
+        })
+        root.put("addons", JSONArray().apply {
+            data.addons.forEach { a ->
+                put(JSONObject()
+                    .put("id", a.id).put("productId", a.productId)
+                    .put("name", a.name)
+                    .put("priceMinor", a.priceMinor)
+                    .put("active", a.active))
+            }
+        })
+        root.put("promoCodes", JSONArray().apply {
+            data.promoCodes.forEach { p ->
+                put(JSONObject()
+                    .put("id", p.id).put("code", p.code)
+                    .put("type", p.type).put("value", p.value)
+                    .put("minTotalMinor", p.minTotalMinor)
+                    .put("expiryAt", p.expiryAt)
+                    .put("usageLimit", p.usageLimit)
+                    .put("usedCount", p.usedCount)
+                    .put("active", p.active))
+            }
+        })
+        root.put("suppliers", JSONArray().apply {
+            data.suppliers.forEach { s ->
+                put(JSONObject()
+                    .put("id", s.id).put("name", s.name)
+                    .put("phone", s.phone).put("note", s.note))
+            }
+        })
+        root.put("purchases", JSONArray().apply {
+            data.purchases.forEach { p ->
+                put(JSONObject()
+                    .put("id", p.id).put("supplierId", p.supplierId)
+                    .put("totalMinor", p.totalMinor)
+                    .put("paidMinor", p.paidMinor)
+                    .put("note", p.note)
+                    .put("createdByName", p.createdByName)
+                    .put("createdAt", p.createdAt))
+            }
+        })
+        root.put("purchaseItems", JSONArray().apply {
+            data.purchaseItems.forEach { i ->
+                put(JSONObject()
+                    .put("id", i.id).put("purchaseId", i.purchaseId)
+                    .put("productId", i.productId)
+                    .put("productName", i.productName)
+                    .put("costMinor", i.costMinor)
+                    .put("quantity", i.quantity))
+            }
+        })
+        root.put("supplierPayments", JSONArray().apply {
+            data.supplierPayments.forEach { p ->
+                put(JSONObject()
+                    .put("id", p.id).put("supplierId", p.supplierId)
+                    .put("amountMinor", p.amountMinor)
+                    .put("method", p.method)
+                    .put("note", p.note)
+                    .put("recordedByName", p.recordedByName)
+                    .put("createdAt", p.createdAt))
+            }
+        })
+        root.put("heldCarts", JSONArray().apply {
+            data.heldCarts.forEach { c ->
+                put(JSONObject()
+                    .put("id", c.id).put("label", c.label)
+                    .put("customerId", c.customerId ?: JSONObject.NULL)
+                    .put("discountMinor", c.discountMinor)
+                    .put("createdByName", c.createdByName)
+                    .put("createdAt", c.createdAt))
+            }
+        })
+        root.put("heldCartItems", JSONArray().apply {
+            data.heldCartItems.forEach { i ->
+                put(JSONObject()
+                    .put("id", i.id).put("heldCartId", i.heldCartId)
+                    .put("productId", i.productId)
+                    .put("quantity", i.quantity))
+            }
+        })
+        root.put("auditLog", JSONArray().apply {
+            data.auditLog.forEach { a ->
+                put(JSONObject()
+                    .put("id", a.id).put("userName", a.userName)
+                    .put("action", a.action).put("details", a.details)
+                    .put("createdAt", a.createdAt))
+            }
+        })
         root.put("currencies", JSONArray().apply {
             data.currencies.forEach { c ->
                 put(JSONObject()
@@ -167,149 +291,298 @@ object BackupManager {
         return root.toString(2)
     }
 
-    /** Parses a backup file; null when it is not a CASHIER by MZ backup. */
-    fun parse(text: String): BackupData? {
-        return try {
-            val root = JSONObject(text)
-            if (root.optString("format") != FORMAT) return null
-            fun arr(key: String): JSONArray = root.optJSONArray(key) ?: JSONArray()
-            fun objects(key: String): List<JSONObject> {
-                val a = arr(key)
-                return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-            }
-            fun JSONObject.longOrNull(key: String): Long? =
-                if (isNull(key)) null else optLong(key)
-            BackupData(
-                products = objects("products").map { o ->
-                    Product(
-                        id = o.optLong("id"), name = o.optString("name"),
-                        barcode = o.optString("barcode"),
-                        category = o.optString("category"),
-                        costMinor = o.optLong("costMinor"),
-                        priceMinor = o.optLong("priceMinor"),
-                        stock = o.optInt("stock"),
-                        lowStockThreshold = o.optInt("lowStockThreshold", 5)
-                    )
-                },
-                customers = objects("customers").map { o ->
-                    Customer(
-                        id = o.optLong("id"), name = o.optString("name"),
-                        phone = o.optString("phone"), note = o.optString("note")
-                    )
-                },
-                sales = objects("sales").map { o ->
-                    Sale(
-                        id = o.optLong("id"),
-                        customerId = o.longOrNull("customerId"),
-                        paymentMethod = o.optString("paymentMethod", "cash"),
-                        subtotalMinor = o.optLong("subtotalMinor"),
-                        discountMinor = o.optLong("discountMinor"),
-                        totalMinor = o.optLong("totalMinor"),
-                        paidMinor = o.optLong("paidMinor"),
-                        cashPaidMinor = o.optLong("cashPaidMinor"),
-                        transferPaidMinor = o.optLong("transferPaidMinor"),
-                        creditMinor = o.optLong("creditMinor"),
-                        shiftId = o.longOrNull("shiftId"),
-                        currencyCode = o.optString("currencyCode", "SDG"),
-                        soldByName = o.optString("soldByName"),
-                        voided = o.optBoolean("voided"),
-                        createdAt = o.optLong("createdAt")
-                    )
-                },
-                saleItems = objects("saleItems").map { o ->
-                    SaleItem(
-                        id = o.optLong("id"), saleId = o.optLong("saleId"),
-                        productId = o.optLong("productId"),
-                        productName = o.optString("productName"),
-                        priceMinor = o.optLong("priceMinor"),
-                        costMinor = o.optLong("costMinor"),
-                        quantity = o.optInt("quantity", 1)
-                    )
-                },
-                expenses = objects("expenses").map { o ->
-                    Expense(
-                        id = o.optLong("id"), title = o.optString("title"),
-                        category = o.optString("category"),
-                        amountMinor = o.optLong("amountMinor"),
-                        note = o.optString("note"),
-                        createdByName = o.optString("createdByName"),
-                        createdAt = o.optLong("createdAt")
-                    )
-                },
-                payments = objects("payments").map { o ->
-                    Payment(
-                        id = o.optLong("id"),
-                        customerId = o.optLong("customerId"),
-                        amountMinor = o.optLong("amountMinor"),
-                        method = o.optString("method", "cash"),
-                        recordedByName = o.optString("recordedByName"),
-                        note = o.optString("note"),
-                        createdAt = o.optLong("createdAt")
-                    )
-                },
-                returns = objects("returns").map { o ->
-                    SaleReturn(
-                        id = o.optLong("id"), saleId = o.optLong("saleId"),
-                        customerId = o.longOrNull("customerId"),
-                        totalMinor = o.optLong("totalMinor"),
-                        refundMethod = o.optString("refundMethod", "cash"),
-                        reason = o.optString("reason"),
-                        createdByName = o.optString("createdByName"),
-                        shiftId = o.longOrNull("shiftId"),
-                        createdAt = o.optLong("createdAt")
-                    )
-                },
-                returnItems = objects("returnItems").map { o ->
-                    SaleReturnItem(
-                        id = o.optLong("id"), returnId = o.optLong("returnId"),
-                        saleItemId = o.optLong("saleItemId"),
-                        productId = o.optLong("productId"),
-                        productName = o.optString("productName"),
-                        priceMinor = o.optLong("priceMinor"),
-                        costMinor = o.optLong("costMinor"),
-                        quantity = o.optInt("quantity", 1),
-                        restocked = o.optBoolean("restocked", true)
-                    )
-                },
-                shifts = objects("shifts").map { o ->
-                    Shift(
-                        id = o.optLong("id"), userUid = o.optString("userUid"),
-                        userName = o.optString("userName"),
-                        openingCashMinor = o.optLong("openingCashMinor"),
-                        openedAt = o.optLong("openedAt"),
-                        closedAt = o.longOrNull("closedAt"),
-                        countedCashMinor = o.longOrNull("countedCashMinor"),
-                        expectedCashMinor = o.longOrNull("expectedCashMinor"),
-                        differenceMinor = o.longOrNull("differenceMinor"),
-                        note = o.optString("note")
-                    )
-                },
-                cashMovements = objects("cashMovements").map { o ->
-                    CashMovement(
-                        id = o.optLong("id"), shiftId = o.optLong("shiftId"),
-                        type = o.optString("type", "in"),
-                        amountMinor = o.optLong("amountMinor"),
-                        reason = o.optString("reason"),
-                        createdByName = o.optString("createdByName"),
-                        createdAt = o.optLong("createdAt")
-                    )
-                },
-                currencies = objects("currencies").map { o ->
-                    CurrencyRate(
-                        code = o.optString("code"), nameAr = o.optString("nameAr"),
-                        symbol = o.optString("symbol"),
-                        digits = o.optInt("digits", 2),
-                        rateMicros = o.optLong("rateMicros", 1_000_000L),
-                        isBase = o.optBoolean("isBase"),
-                        sortOrder = o.optInt("sortOrder")
-                    )
-                },
-                settings = root.optJSONObject("settings")?.let { obj ->
-                    obj.keys().asSequence().associateWith { obj.optString(it) }
-                } ?: emptyMap()
-            )
+    /** Parses a backup file; null when it is not a valid backup. */
+    fun parse(text: String): BackupData? = try {
+        parseOrThrow(text)
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Parses and fully validates a backup file. Throws an Arabic
+     * [IllegalArgumentException] describing the problem when the
+     * file is malformed; callers must not delete anything then.
+     */
+    fun parseOrThrow(text: String): BackupData {
+        fun fail(reason: String): Nothing = throw IllegalArgumentException(
+            "ملف النسخة الاحتياطية غير صالح: $reason — لم يتم حذف أي بيانات"
+        )
+        val root = try {
+            JSONObject(text)
         } catch (e: Exception) {
-            null
+            fail("الملف ليس JSON صالحاً")
         }
+        if (root.optString("format") != FORMAT) {
+            fail("ليس نسخة احتياطية من CASHIER by MZ")
+        }
+        if (!root.has("version")) fail("رقم إصدار النسخة مفقود")
+        val version = root.optInt("version", -1)
+        if (version < 1 || version > FORMAT_VERSION) {
+            fail("إصدار نسخة غير مدعوم ($version)")
+        }
+        val coreKeys = listOf(
+            "products", "customers", "sales", "saleItems", "expenses",
+            "payments", "returns", "returnItems", "shifts",
+            "cashMovements", "currencies"
+        )
+        val v2Keys = listOf(
+            "variants", "addons", "promoCodes", "suppliers", "purchases",
+            "purchaseItems", "supplierPayments", "heldCarts",
+            "heldCartItems", "auditLog"
+        )
+        val requiredKeys = if (version >= 2) coreKeys + v2Keys else coreKeys
+        for (key in requiredKeys) {
+            if (root.optJSONArray(key) == null) {
+                fail("قسم «$key» مفقود أو غير صالح")
+            }
+        }
+        if (root.optJSONObject("settings") == null) {
+            fail("قسم الإعدادات مفقود أو غير صالح")
+        }
+        fun objects(key: String): List<JSONObject> {
+            val array = root.optJSONArray(key) ?: return emptyList()
+            return (0 until array.length()).map { index ->
+                array.optJSONObject(index)
+                    ?: fail("عنصر غير صالح في قسم «$key»")
+            }
+        }
+        fun JSONObject.longOrNull(key: String): Long? =
+            if (!has(key) || isNull(key)) null else optLong(key)
+
+        val data = BackupData(
+            products = objects("products").map { o ->
+                Product(
+                    id = o.optLong("id"), name = o.optString("name"),
+                    barcode = o.optString("barcode"),
+                    category = o.optString("category"),
+                    costMinor = o.optLong("costMinor"),
+                    priceMinor = o.optLong("priceMinor"),
+                    stock = o.optInt("stock"),
+                    lowStockThreshold = o.optInt("lowStockThreshold", 5),
+                    soldByWeight = o.optBoolean("soldByWeight"),
+                    scaleCode = o.optString("scaleCode")
+                )
+            },
+            customers = objects("customers").map { o ->
+                Customer(
+                    id = o.optLong("id"), name = o.optString("name"),
+                    phone = o.optString("phone"), note = o.optString("note")
+                )
+            },
+            sales = objects("sales").map { o ->
+                Sale(
+                    id = o.optLong("id"),
+                    customerId = o.longOrNull("customerId"),
+                    paymentMethod = o.optString("paymentMethod", "cash"),
+                    subtotalMinor = o.optLong("subtotalMinor"),
+                    discountMinor = o.optLong("discountMinor"),
+                    totalMinor = o.optLong("totalMinor"),
+                    paidMinor = o.optLong("paidMinor"),
+                    cashPaidMinor = o.optLong("cashPaidMinor"),
+                    transferPaidMinor = o.optLong("transferPaidMinor"),
+                    creditMinor = o.optLong("creditMinor"),
+                    shiftId = o.longOrNull("shiftId"),
+                    currencyCode = o.optString("currencyCode", "SDG"),
+                    soldByName = o.optString("soldByName"),
+                    promoCode = o.optString("promoCode"),
+                    promoDiscountMinor = o.optLong("promoDiscountMinor"),
+                    voided = o.optBoolean("voided"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            saleItems = objects("saleItems").map { o ->
+                SaleItem(
+                    id = o.optLong("id"), saleId = o.optLong("saleId"),
+                    productId = o.optLong("productId"),
+                    productName = o.optString("productName"),
+                    priceMinor = o.optLong("priceMinor"),
+                    costMinor = o.optLong("costMinor"),
+                    quantity = o.optInt("quantity", 1),
+                    variantId = o.longOrNull("variantId"),
+                    variantName = o.optString("variantName"),
+                    addonsText = o.optString("addonsText"),
+                    weightGrams = o.optInt("weightGrams")
+                )
+            },
+            expenses = objects("expenses").map { o ->
+                Expense(
+                    id = o.optLong("id"), title = o.optString("title"),
+                    category = o.optString("category"),
+                    amountMinor = o.optLong("amountMinor"),
+                    note = o.optString("note"),
+                    createdByName = o.optString("createdByName"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            payments = objects("payments").map { o ->
+                Payment(
+                    id = o.optLong("id"),
+                    customerId = o.optLong("customerId"),
+                    amountMinor = o.optLong("amountMinor"),
+                    method = o.optString("method", "cash"),
+                    recordedByName = o.optString("recordedByName"),
+                    note = o.optString("note"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            returns = objects("returns").map { o ->
+                SaleReturn(
+                    id = o.optLong("id"), saleId = o.optLong("saleId"),
+                    customerId = o.longOrNull("customerId"),
+                    totalMinor = o.optLong("totalMinor"),
+                    refundMethod = o.optString("refundMethod", "cash"),
+                    reason = o.optString("reason"),
+                    createdByName = o.optString("createdByName"),
+                    shiftId = o.longOrNull("shiftId"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            returnItems = objects("returnItems").map { o ->
+                SaleReturnItem(
+                    id = o.optLong("id"), returnId = o.optLong("returnId"),
+                    saleItemId = o.optLong("saleItemId"),
+                    productId = o.optLong("productId"),
+                    productName = o.optString("productName"),
+                    priceMinor = o.optLong("priceMinor"),
+                    costMinor = o.optLong("costMinor"),
+                    quantity = o.optInt("quantity", 1),
+                    restocked = o.optBoolean("restocked", true)
+                )
+            },
+            shifts = objects("shifts").map { o ->
+                Shift(
+                    id = o.optLong("id"), userUid = o.optString("userUid"),
+                    userName = o.optString("userName"),
+                    openingCashMinor = o.optLong("openingCashMinor"),
+                    openedAt = o.optLong("openedAt"),
+                    closedAt = o.longOrNull("closedAt"),
+                    countedCashMinor = o.longOrNull("countedCashMinor"),
+                    expectedCashMinor = o.longOrNull("expectedCashMinor"),
+                    differenceMinor = o.longOrNull("differenceMinor"),
+                    note = o.optString("note")
+                )
+            },
+            cashMovements = objects("cashMovements").map { o ->
+                CashMovement(
+                    id = o.optLong("id"), shiftId = o.optLong("shiftId"),
+                    type = o.optString("type", "in"),
+                    amountMinor = o.optLong("amountMinor"),
+                    reason = o.optString("reason"),
+                    createdByName = o.optString("createdByName"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            variants = objects("variants").map { o ->
+                ProductVariant(
+                    id = o.optLong("id"),
+                    productId = o.optLong("productId"),
+                    name = o.optString("name"),
+                    priceMinor = o.optLong("priceMinor"),
+                    costMinor = o.optLong("costMinor"),
+                    stock = o.optInt("stock"),
+                    barcode = o.optString("barcode")
+                )
+            },
+            addons = objects("addons").map { o ->
+                ProductAddon(
+                    id = o.optLong("id"),
+                    productId = o.optLong("productId"),
+                    name = o.optString("name"),
+                    priceMinor = o.optLong("priceMinor"),
+                    active = o.optBoolean("active", true)
+                )
+            },
+            promoCodes = objects("promoCodes").map { o ->
+                PromoCode(
+                    id = o.optLong("id"), code = o.optString("code"),
+                    type = o.optString("type", "percent"),
+                    value = o.optLong("value"),
+                    minTotalMinor = o.optLong("minTotalMinor"),
+                    expiryAt = o.optLong("expiryAt"),
+                    usageLimit = o.optInt("usageLimit"),
+                    usedCount = o.optInt("usedCount"),
+                    active = o.optBoolean("active", true)
+                )
+            },
+            suppliers = objects("suppliers").map { o ->
+                Supplier(
+                    id = o.optLong("id"), name = o.optString("name"),
+                    phone = o.optString("phone"), note = o.optString("note")
+                )
+            },
+            purchases = objects("purchases").map { o ->
+                Purchase(
+                    id = o.optLong("id"),
+                    supplierId = o.optLong("supplierId"),
+                    totalMinor = o.optLong("totalMinor"),
+                    paidMinor = o.optLong("paidMinor"),
+                    note = o.optString("note"),
+                    createdByName = o.optString("createdByName"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            purchaseItems = objects("purchaseItems").map { o ->
+                PurchaseItem(
+                    id = o.optLong("id"),
+                    purchaseId = o.optLong("purchaseId"),
+                    productId = o.optLong("productId"),
+                    productName = o.optString("productName"),
+                    costMinor = o.optLong("costMinor"),
+                    quantity = o.optInt("quantity")
+                )
+            },
+            supplierPayments = objects("supplierPayments").map { o ->
+                SupplierPayment(
+                    id = o.optLong("id"),
+                    supplierId = o.optLong("supplierId"),
+                    amountMinor = o.optLong("amountMinor"),
+                    method = o.optString("method", "cash"),
+                    note = o.optString("note"),
+                    recordedByName = o.optString("recordedByName"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            heldCarts = objects("heldCarts").map { o ->
+                HeldCart(
+                    id = o.optLong("id"), label = o.optString("label"),
+                    customerId = o.longOrNull("customerId"),
+                    discountMinor = o.optLong("discountMinor"),
+                    createdByName = o.optString("createdByName"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            heldCartItems = objects("heldCartItems").map { o ->
+                HeldCartItem(
+                    id = o.optLong("id"),
+                    heldCartId = o.optLong("heldCartId"),
+                    productId = o.optLong("productId"),
+                    quantity = o.optInt("quantity", 1)
+                )
+            },
+            auditLog = objects("auditLog").map { o ->
+                AuditLogEntry(
+                    id = o.optLong("id"),
+                    userName = o.optString("userName"),
+                    action = o.optString("action"),
+                    details = o.optString("details"),
+                    createdAt = o.optLong("createdAt")
+                )
+            },
+            currencies = objects("currencies").map { o ->
+                CurrencyRate(
+                    code = o.optString("code"), nameAr = o.optString("nameAr"),
+                    symbol = o.optString("symbol"),
+                    digits = o.optInt("digits", 2),
+                    rateMicros = o.optLong("rateMicros", 1_000_000L),
+                    isBase = o.optBoolean("isBase"),
+                    sortOrder = o.optInt("sortOrder")
+                )
+            },
+            settings = root.optJSONObject("settings")?.let { obj ->
+                obj.keys().asSequence().associateWith { obj.optString(it) }
+            } ?: emptyMap()
+        )
+        BackupValidator.validate(data)
+        return data
     }
 }

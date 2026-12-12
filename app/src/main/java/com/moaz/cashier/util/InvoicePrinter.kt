@@ -13,6 +13,9 @@ import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
+import com.moaz.cashier.ui.AppLanguage
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -52,7 +55,7 @@ object InvoicePrinter {
     ) {
         try {
             val html = buildHtml(shopName, phone, logoPath, currency, sale, items, customerName)
-            val jobName = "فاتورة ${sale.id} - $shopName"
+            val jobName = tr("فاتورة") + " " + sale.id + " - " + shopName
 
             val webView = WebView(context)
             pendingWebView = webView
@@ -80,7 +83,7 @@ object InvoicePrinter {
                 }
             }
             webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             pendingWebView = null
         }
     }
@@ -101,7 +104,10 @@ object InvoicePrinter {
     ) {
         try {
             val sb = StringBuilder()
-            sb.append("<!DOCTYPE html><html dir=\"rtl\" lang=\"ar\"><head>")
+            val dir = if (AppLanguage.isArabic) "rtl" else "ltr"
+            val lang = if (AppLanguage.isArabic) "ar" else "en"
+            sb.append("<!DOCTYPE html><html dir=\"").append(dir)
+                .append("\" lang=\"").append(lang).append("\"><head>")
             sb.append("<meta charset=\"utf-8\">")
             sb.append(
                 "<style>body{font-family:sans-serif;margin:24px;color:#111}" +
@@ -110,7 +116,7 @@ object InvoicePrinter {
                     ".phone{text-align:center;color:#555;margin-bottom:12px}" +
                     "table{width:100%;border-collapse:collapse}" +
                     "td{padding:7px 4px;border-bottom:1px solid #ddd;font-size:15px}" +
-                    "td.v{text-align:left;font-weight:bold;white-space:nowrap}" +
+                    "td.v{text-align:end;font-weight:bold;white-space:nowrap}" +
                     "tr.head td{background:#eef4fb;font-weight:bold}" +
                     "img.logo{display:block;margin:0 auto;max-height:80px}</style>"
             )
@@ -168,7 +174,7 @@ object InvoicePrinter {
                 }
             }
             webView.loadDataWithBaseURL(null, sb.toString(), "text/html", "UTF-8", null)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             // Printing must never crash the app.
         }
     }
@@ -184,17 +190,19 @@ object InvoicePrinter {
     ): String {
         fun money(minor: Long): String = escapeHtml(MoneyMath.format(minor, currency))
 
-        val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
             .format(Date(sale.createdAt))
         val logoDataUri = logoDataUri(logoPath)
         val change = SaleCalculator.change(sale.paidMinor, sale.totalMinor)
         val remaining = SaleCalculator.remaining(sale.totalMinor, sale.paidMinor)
 
+        val dir = if (AppLanguage.isArabic) "rtl" else "ltr"
+        val lang = if (AppLanguage.isArabic) "ar" else "en"
         val sb = StringBuilder()
         sb.append(
             """
             <!DOCTYPE html>
-            <html dir="rtl" lang="ar">
+            <html dir="$dir" lang="$lang">
             <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -232,15 +240,15 @@ object InvoicePrinter {
               }
               table.items th {
                 background: #0b3d91; color: #ffffff; font-weight: 700;
-                padding: 10px 8px; text-align: right;
+                padding: 10px 8px; text-align: start;
               }
-              table.items th.num, table.items td.num { text-align: left; }
+              table.items th.num, table.items td.num { text-align: end; }
               table.items td {
                 padding: 9px 8px; border-bottom: 1px solid #e3eaf4;
               }
               table.items tr:nth-child(even) td { background: #f4f8fd; }
               .totals {
-                margin-top: 16px; margin-right: auto; width: 320px;
+                margin-top: 16px; margin-inline-start: auto; width: 320px;
                 max-width: 100%; font-size: 16px;
               }
               .totals .row {
@@ -277,7 +285,7 @@ object InvoicePrinter {
         }
         sb.append("<div class=\"shop-name\">").append(escapeHtml(shopName)).append("</div>")
         if (phone.isNotBlank()) {
-            sb.append("<p class=\"shop-phone\">هاتف: <span class=\"ltr\">")
+            sb.append("<p class=\"shop-phone\">").append(escapeHtml(tr("هاتف"))).append(": <span class=\"ltr\">")
                 .append(escapeHtml(phone)).append("</span></p>")
         }
         sb.append("</div>")
@@ -285,31 +293,55 @@ object InvoicePrinter {
 
         // ---- Meta: invoice number, date, customer, payment, cashier ----
         sb.append("<table class=\"meta\">")
-        metaRow(sb, "فاتورة رقم", "<span class=\"ltr\">${sale.id}</span>")
-        metaRow(sb, "التاريخ", "<span class=\"ltr\">${escapeHtml(dateText)}</span>")
-        metaRow(sb, "العميل", escapeHtml(customerName?.takeIf { it.isNotBlank() } ?: "زبون عابر"))
+        metaRow(sb, tr("فاتورة رقم"), "<span class=\"ltr\">${sale.id}</span>")
+        metaRow(sb, tr("التاريخ"), "<span class=\"ltr\">${escapeHtml(dateText)}</span>")
+        metaRow(sb, tr("العميل"), escapeHtml(customerName?.takeIf { it.isNotBlank() } ?: tr("زبون عابر")))
         metaRow(
             sb,
-            "طريقة الدفع",
-            escapeHtml(InvoiceFormatter.paymentMethodLabel(sale.paymentMethod))
+            tr("طريقة الدفع"),
+            escapeHtml(tr(InvoiceFormatter.paymentMethodLabel(sale.paymentMethod)))
         )
         if (sale.soldByName.isNotBlank()) {
-            metaRow(sb, "البائع", escapeHtml(sale.soldByName))
+            metaRow(sb, tr("البائع"), escapeHtml(sale.soldByName))
         }
         sb.append("</table>")
 
         // ---- Items ----
         sb.append("<table class=\"items\">")
-        sb.append(
-            "<tr><th>الصنف</th><th class=\"num\">الكمية</th>" +
-                "<th class=\"num\">السعر</th><th class=\"num\">المجموع</th></tr>"
-        )
+        sb.append("<tr><th>").append(escapeHtml(tr("الصنف")))
+            .append("</th><th class=\"num\">")
+            .append(escapeHtml(tr("الكمية")))
+            .append("</th><th class=\"num\">")
+            .append(escapeHtml(tr("السعر")))
+            .append("</th><th class=\"num\">")
+            .append(escapeHtml(tr("المجموع")))
+            .append("</th></tr>")
         for (item in items) {
             val lineTotal = SaleCalculator.lineTotal(item.priceMinor, item.quantity)
+            val title = if (item.variantName.isNotBlank()) {
+                item.productName + " — " + item.variantName
+            } else {
+                item.productName
+            }
             sb.append("<tr>")
-            sb.append("<td>").append(escapeHtml(item.productName)).append("</td>")
+            sb.append("<td>").append(escapeHtml(title))
+            if (item.addonsText.isNotBlank()) {
+                sb.append("<div style=\"font-size:13px;color:#5b6b82\">+ ")
+                    .append(escapeHtml(item.addonsText)).append("</div>")
+            }
+            sb.append("</td>")
             sb.append("<td class=\"num\"><span class=\"ltr\">")
-                .append(item.quantity).append("</span></td>")
+            if (item.weightGrams > 0) {
+                sb.append(
+                    escapeHtml(
+                        InvoiceFormatter.formatWeightKg(item.weightGrams) +
+                            " " + tr("كجم")
+                    )
+                )
+            } else {
+                sb.append(item.quantity)
+            }
+            sb.append("</span></td>")
             sb.append("<td class=\"num\"><span class=\"ltr\">")
                 .append(money(item.priceMinor)).append("</span></td>")
             sb.append("<td class=\"num\"><span class=\"ltr\">")
@@ -320,21 +352,45 @@ object InvoicePrinter {
 
         // ---- Totals ----
         sb.append("<div class=\"totals\">")
-        totalRow(sb, "المجموع الفرعي", money(sale.subtotalMinor), grand = false)
+        totalRow(sb, tr("المجموع الفرعي"), money(sale.subtotalMinor), grand = false)
         if (sale.discountMinor > 0) {
-            totalRow(sb, "الخصم", money(sale.discountMinor), grand = false)
+            totalRow(sb, tr("الخصم"), money(sale.discountMinor), grand = false)
         }
-        totalRow(sb, "الإجمالي", money(sale.totalMinor), grand = true)
-        totalRow(sb, "المدفوع", money(sale.paidMinor), grand = false)
-        if (sale.paymentMethod == "cash" && change > 0) {
-            totalRow(sb, "الباقي للزبون", money(change), grand = false)
+        if (sale.promoCode.isNotBlank() || sale.promoDiscountMinor > 0) {
+            val label = if (sale.promoCode.isNotBlank()) {
+                trf("خصم كود %s", sale.promoCode)
+            } else {
+                tr("خصم الكود")
+            }
+            totalRow(sb, label, money(sale.promoDiscountMinor), grand = false)
         }
-        if (sale.paymentMethod == "credit" && remaining > 0) {
-            totalRow(sb, "المتبقي ديناً", money(remaining), grand = false)
+        totalRow(sb, tr("الإجمالي"), money(sale.totalMinor), grand = true)
+        totalRow(sb, tr("المدفوع"), money(sale.paidMinor), grand = false)
+        if (sale.paymentMethod == "split") {
+            if (sale.cashPaidMinor > 0) {
+                totalRow(sb, tr("مدفوع نقداً"), money(sale.cashPaidMinor), grand = false)
+            }
+            if (sale.transferPaidMinor > 0) {
+                totalRow(sb, tr("مدفوع تحويل"), money(sale.transferPaidMinor), grand = false)
+            }
+        }
+        if (change > 0 && sale.creditMinor == 0L) {
+            totalRow(sb, tr("الباقي للعميل"), money(change), grand = false)
+        }
+        val remainingDue = if (sale.creditMinor > 0) {
+            sale.creditMinor
+        } else {
+            remaining
+        }
+        if (remainingDue > 0 &&
+            (sale.paymentMethod == "credit" ||
+                sale.paymentMethod == "split" || sale.creditMinor > 0)
+        ) {
+            totalRow(sb, tr("المتبقي ديناً"), money(remainingDue), grand = false)
         }
         sb.append("</div>")
 
-        sb.append("<p class=\"thanks\">شكراً لزيارتكم</p>")
+        sb.append("<p class=\"thanks\">").append(escapeHtml(tr("شكراً لزيارتكم"))).append("</p>")
         sb.append("<p class=\"footer\">CASHIER by MZ</p>")
         sb.append("</div></body></html>")
         return sb.toString()

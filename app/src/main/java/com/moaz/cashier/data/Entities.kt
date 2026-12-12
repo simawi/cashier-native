@@ -83,6 +83,10 @@ data class SaleItem(
     /**
      * Weighed quantity in grams (v1.9.0). Weight lines have quantity = 1
      * and priceMinor = the computed line amount for [weightGrams].
+     * [WEIGHT_GRAMS_SCALE_PRICE] (-1) marks a scale price-mode line:
+     * the label carried only a price, no weight, so stock is never
+     * decremented/restored for it and costMinor is the proportional
+     * cost estimated from that price (see CashierRepository).
      */
     val weightGrams: Int = 0
 )
@@ -236,7 +240,23 @@ data class CartLine(
         get() = unitPriceMinor * quantity.toLong()
 
     val isWeightLine: Boolean get() = weightGrams > 0
+
+    /**
+     * Scale price-mode line: the barcode embedded a price, not a
+     * weight. The ViewModel builds it with weightGrams = 0, an explicit
+     * [linePriceMinor] and a sold-by-weight product (or, equivalently,
+     * weightGrams = [WEIGHT_GRAMS_SCALE_PRICE]). Such lines never
+     * decrement unit stock and their cost is proportional to the
+     * embedded price, not a full kilogram.
+     */
+    val isScalePriceLine: Boolean
+        get() = weightGrams < 0 ||
+            (linePriceMinor != null && weightGrams == 0 &&
+                product.soldByWeight)
 }
+
+/** SaleItem.weightGrams sentinel for scale price-mode lines. */
+const val WEIGHT_GRAMS_SCALE_PRICE: Int = -1
 
 /** Top-sellers report row. */
 data class TopSeller(

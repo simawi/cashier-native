@@ -68,7 +68,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -96,7 +95,9 @@ import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.rememberIsExpanded
+import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzRadius
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -203,9 +204,9 @@ fun CustomersScreen(
             if (filtered.isNotEmpty()) {
             ExtendedFloatingActionButton(
                 onClick = { showAdd = true },
-                containerColor = MzColors.Accent,
-                contentColor = Color.White,
-                shape = RoundedCornerShape(18.dp)
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(MzRadius.lg)
             ) {
                 Icon(Icons.Filled.PersonAdd, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -471,6 +472,7 @@ fun CustomersScreen(
 
     toDelete?.let { customer ->
         AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { toDelete = null },
             icon = {
                 Box(
@@ -522,6 +524,7 @@ private fun CustomerFilterChip(
     onClick: () -> Unit
 ) {
     FilterChip(
+        shape = RoundedCornerShape(MzRadius.pill),
         selected = selected,
         onClick = onClick,
         modifier = Modifier.heightIn(min = 48.dp),
@@ -708,7 +711,7 @@ private fun CustomerCard(
                     val digits = normalizeWhatsAppPhone(customer.phone)
                     if (digits.isNotBlank()) {
                         val message = trf(
-                            "السلام عليكم %s، معاك %s. بنذكّرك بلطف إنو عندك رصيد مستحق قدره %s. شاكرين تعاملك معانا، ومتى ما يناسبك السداد مرحب بيك.",
+                            "السلام عليكم %s، معك %s. نذكّرك بلطف بأن لديك رصيداً مستحقاً قدره %s. نشكر تعاملك معنا، ويسعدنا استلام السداد في الوقت المناسب لك.",
                             customer.name,
                             shopName.ifBlank { tr("محلنا") },
                             MoneyMath.format(debtMinor, currency)
@@ -768,15 +771,15 @@ private fun AddCustomerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 680.dp)
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -866,15 +869,15 @@ private fun RecordPaymentSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 680.dp)
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -923,6 +926,7 @@ private fun RecordPaymentSheet(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
                     modifier = Modifier.heightIn(min = 48.dp),
                     selected = amountMinor == debtMinor && amount.isNotBlank(),
                     onClick = {
@@ -932,6 +936,7 @@ private fun RecordPaymentSheet(
                 )
                 if (debtMinor >= 2) {
                     FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         modifier = Modifier.heightIn(min = 48.dp),
                         selected = amountMinor == debtMinor / 2 &&
                             amount.isNotBlank(),
@@ -947,7 +952,7 @@ private fun RecordPaymentSheet(
             }
             if (amount.isNotBlank() && amountMinor > debtMinor) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(MzRadius.md),
                     color = cashierWarningColor().copy(alpha = 0.14f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -960,7 +965,7 @@ private fun RecordPaymentSheet(
                 }
             } else if (amount.isNotBlank() && amountMinor > 0) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(MzRadius.md),
                     color = if (remainingMinor == 0L) {
                         cashierSuccessColor().copy(alpha = 0.12f)
                     } else {
@@ -1049,7 +1054,7 @@ private fun SheetTitle(
 @Composable
 private fun ErrorBanner(message: String) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(MzRadius.sm),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier.fillMaxWidth()
@@ -1168,48 +1173,24 @@ internal fun cashierGrouped(value: Int): String =
  */
 @Composable
 internal fun cashierDangerColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFFF87171)
-    } else {
-        MzColors.Danger
-    }
+    readableSemanticColor(MzColors.Danger)
 
 @Composable
 internal fun cashierWarningColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFFFBBF24)
-    } else {
-        MzColors.Warning
-    }
+    readableSemanticColor(MzColors.Warning)
 
 @Composable
 internal fun cashierSuccessColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFF4ADE80)
-    } else {
-        MzColors.Success
-    }
+    readableSemanticColor(MzColors.Success)
 
 @Composable
 internal fun cashierAccentTextColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFF38BDF8)
-    } else {
-        Color(0xFF0369A1)
-    }
+    MaterialTheme.colorScheme.primary
 
 @Composable
 internal fun cashierOrangeColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFFFB923C)
-    } else {
-        Color(0xFFC2410C)
-    }
+    readableSemanticColor(MzColors.Warning)
 
 @Composable
 internal fun cashierWhatsAppColor(): Color =
-    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        Color(0xFF25D366)
-    } else {
-        Color(0xFF075E54)
-    }
+    readableSemanticColor(MzColors.Success)

@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +89,10 @@ import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzElevation
+import com.moaz.cashier.ui.theme.MzGradients
+import com.moaz.cashier.ui.theme.MzRadius
+import com.moaz.cashier.ui.theme.MzSpacing
 import kotlinx.coroutines.delay
 
 /**
@@ -102,22 +107,24 @@ private enum class AuthMode { LOGIN, REGISTER, FORGOT }
 
 @Composable
 fun AuthScreen(viewModel: CashierViewModel) {
-    var mode by remember { mutableStateOf(AuthMode.LOGIN) }
+    var modeName by rememberSaveable { mutableStateOf(AuthMode.LOGIN.name) }
+    val mode = AuthMode.values().firstOrNull { it.name == modeName }
+        ?: AuthMode.LOGIN
 
     AuthScaffold(viewModel = viewModel) {
         when (mode) {
             AuthMode.LOGIN -> LoginForm(
                 viewModel = viewModel,
-                onRegister = { mode = AuthMode.REGISTER },
-                onForgot = { mode = AuthMode.FORGOT }
+                onRegister = { modeName = AuthMode.REGISTER.name },
+                onForgot = { modeName = AuthMode.FORGOT.name }
             )
             AuthMode.REGISTER -> RegisterForm(
                 viewModel = viewModel,
-                onLogin = { mode = AuthMode.LOGIN }
+                onLogin = { modeName = AuthMode.LOGIN.name }
             )
             AuthMode.FORGOT -> ForgotPasswordForm(
                 viewModel = viewModel,
-                onBack = { mode = AuthMode.LOGIN }
+                onBack = { modeName = AuthMode.LOGIN.name }
             )
         }
     }
@@ -175,9 +182,9 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    tr("افتح بريدك الإلكتروني ودوس على رابط التأكيد، ") +
-                        tr("وبعدها ارجع هنا ودوس «لقد أكدت حسابي». ") +
-                        tr("لو ما وصلك الإيميل، شوف مجلد الرسائل غير المرغوبة (Spam)."),
+                    tr("افتح بريدك الإلكتروني واضغط رابط التأكيد، ") +
+                        tr("ثم عد إلى هنا واضغط «لقد أكدت حسابي». ") +
+                        tr("إذا لم تصلك الرسالة، تحقق من مجلد الرسائل غير المرغوبة (Spam)."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -197,7 +204,7 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                                 verified -> Unit // gate resolves the local role mapping
                                 message != null -> error = message
                                 else -> error =
-                                    tr("لسه ما تأكد الإيميل — افتح رابط التأكيد ") +
+                                    tr("لم يتأكد البريد الإلكتروني بعد — افتح رابط التأكيد ") +
                                         tr("في بريدك أولاً ثم حاول مجدداً")
                             }
                         }
@@ -278,7 +285,7 @@ private fun LoginForm(
     onRegister: () -> Unit,
     onForgot: () -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -346,7 +353,7 @@ private fun RegisterForm(
     viewModel: CashierViewModel,
     onLogin: () -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -359,7 +366,7 @@ private fun RegisterForm(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuthFormHeader(
                 title = tr("إنشاء حساب المدير"),
-                subtitle = tr("أول حساب على الجهاز يصبح المدير — حيوصلك رابط تأكيد على إيميلك")
+                subtitle = tr("أول حساب على الجهاز يصبح المدير — سيصلك رابط تأكيد على بريدك الإلكتروني")
             )
             EmailField(
                 value = email,
@@ -431,7 +438,7 @@ private fun ForgotPasswordForm(
     viewModel: CashierViewModel,
     onBack: () -> Unit
 ) {
-    var email by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var sent by remember { mutableStateOf(false) }
@@ -443,7 +450,7 @@ private fun ForgotPasswordForm(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuthFormHeader(
                 title = tr("استعادة كلمة السر"),
-                subtitle = tr("اكتب إيميلك وحنرسل ليك رابط تعيين كلمة سر جديدة")
+                subtitle = tr("أدخل بريدك الإلكتروني وسنرسل إليك رابط تعيين كلمة سر جديدة")
             )
             EmailField(
                 value = email,
@@ -555,9 +562,9 @@ private fun AuthScaffold(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(28.dp),
+                        shape = RoundedCornerShape(MzRadius.xl),
                         color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 8.dp,
+                        shadowElevation = MzElevation.hero,
                         modifier = Modifier
                             .widthIn(max = 480.dp)
                             .fillMaxWidth()
@@ -596,42 +603,64 @@ private fun AuthScaffoldColumn(
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Expressive hero header: brand gradient band carrying
+                // the official logo plate and shop name.
                 Box(
                     modifier = Modifier
+                        .fillMaxWidth()
                         .shadow(
-                            elevation = 12.dp,
-                            shape = RoundedCornerShape(24.dp),
+                            elevation = MzElevation.hero,
+                            shape = RoundedCornerShape(MzRadius.xl),
                             clip = false
                         )
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color.Black)
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
-                ) {
-                    Image(
-                        painter = painterResource(
-                            R.drawable.file_000000007d488211985af202f3499654
+                        .clip(RoundedCornerShape(MzRadius.xl))
+                        .background(MzGradients.hero())
+                        .padding(
+                            horizontal = MzSpacing.lg,
+                            vertical = MzSpacing.lg
                         ),
-                        contentDescription = tr("شعار CASHIER by MZ"),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.widthIn(max = 238.dp).width(220.dp)
-                    )
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .shadow(
+                                    elevation = MzElevation.raised,
+                                    shape = RoundedCornerShape(MzRadius.lg),
+                                    clip = false
+                                )
+                                .clip(RoundedCornerShape(MzRadius.lg))
+                                .background(Color.Black)
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(
+                                    R.drawable.file_000000007d488211985af202f3499654
+                                ),
+                                contentDescription = tr("شعار CASHIER by MZ"),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.widthIn(max = 238.dp).width(220.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(MzSpacing.md))
+                        Text(
+                            text = shopName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = "CASHIER by MZ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = shopName,
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-                Spacer(modifier = Modifier.height(5.dp))
-                Text(
-                    text = "CASHIER by MZ",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
                 Spacer(modifier = Modifier.height(28.dp))
 
                 content()
@@ -660,6 +689,7 @@ private fun AuthScaffoldColumn(
                 val language by viewModel.language.collectAsState()
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         selected = language !=
                             com.moaz.cashier.ui.AppLanguage.ENGLISH,
                         onClick = {
@@ -671,6 +701,7 @@ private fun AuthScaffoldColumn(
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                     androidx.compose.material3.FilterChip(
+                        shape = RoundedCornerShape(MzRadius.pill),
                         selected = language ==
                             com.moaz.cashier.ui.AppLanguage.ENGLISH,
                         onClick = {
@@ -795,7 +826,7 @@ private fun validateEmail(email: String): String? {
  */
 @Composable
 fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
-    var name by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -807,7 +838,7 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AuthFormHeader(
                     title = tr("إعداد حساب المدير"),
-                    subtitle = tr("إيميلك تأكد بنجاح. اكتب اسمك عشان نكمل إعداد ") +
+                    subtitle = tr("تأكد بريدك الإلكتروني بنجاح. أدخل اسمك لإكمال إعداد ") +
                         tr("حساب المدير على هذا الجهاز.")
                 )
                 Text(
@@ -916,7 +947,7 @@ fun BlockedAccountScreen(viewModel: CashierViewModel, message: String) {
 @Composable
 private fun AuthErrorBanner(message: String) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(MzRadius.sm),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier
@@ -948,7 +979,7 @@ private fun AuthSuccessBanner(message: String) {
     val darkSurface =
         MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(MzRadius.sm),
         color = if (darkSurface) {
             MzColors.Success.copy(alpha = 0.22f)
         } else {

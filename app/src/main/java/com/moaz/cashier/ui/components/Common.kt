@@ -4,6 +4,7 @@ import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -12,6 +13,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,15 +53,19 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -78,6 +85,11 @@ import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.theme.MoneyStyle
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.ui.theme.MzElevation
+import com.moaz.cashier.ui.theme.MzGradients
+import com.moaz.cashier.ui.theme.MzMotion
+import com.moaz.cashier.ui.theme.MzRadius
+import com.moaz.cashier.ui.theme.MzSpacing
 import com.moaz.cashier.ui.theme.NumberStyle
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -106,6 +118,18 @@ fun readableSemanticColor(
     } else {
         color
     }
+}
+
+/** Expressive press feedback: a gentle spring scale-down while pressed. */
+@Composable
+private fun rememberPressScale(interactionSource: MutableInteractionSource): Float {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = MzMotion.expressiveSpring(),
+        label = "pressScale"
+    )
+    return scale
 }
 
 /** Money with the currency symbol always visible and tabular digits. */
@@ -168,12 +192,19 @@ fun AppCard(
     content: @Composable () -> Unit
 ) {
     val colors = CardDefaults.cardColors(containerColor = containerColor)
-    val elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val elevation = CardDefaults.cardElevation(
+        defaultElevation = MzElevation.card,
+        pressedElevation = MzElevation.none
+    )
+    val border = BorderStroke(
+        1.dp,
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    )
+    val shape = RoundedCornerShape(MzRadius.lg)
     if (onClick == null) {
         Card(
             modifier = modifier,
-            shape = MaterialTheme.shapes.large,
+            shape = shape,
             colors = colors,
             elevation = elevation,
             border = border
@@ -181,13 +212,19 @@ fun AppCard(
             Box(modifier = Modifier.padding(contentPadding)) { content() }
         }
     } else {
+        val interactionSource = remember { MutableInteractionSource() }
+        val scale = rememberPressScale(interactionSource)
         Card(
             onClick = onClick,
-            modifier = modifier,
-            shape = MaterialTheme.shapes.large,
+            modifier = modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+            shape = shape,
             colors = colors,
             elevation = elevation,
-            border = border
+            border = border,
+            interactionSource = interactionSource
         ) {
             Box(modifier = Modifier.padding(contentPadding)) { content() }
         }
@@ -206,6 +243,14 @@ fun ScreenHeader(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            modifier = Modifier
+                .width(5.dp)
+                .height(38.dp)
+                .clip(RoundedCornerShape(MzRadius.pill))
+                .background(MzGradients.accent())
+        )
+        Spacer(modifier = Modifier.width(MzSpacing.md))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -215,7 +260,7 @@ fun ScreenHeader(
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(MzSpacing.xs))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -261,9 +306,13 @@ fun SectionHeader(
             Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(MzRadius.pill))
+                    .background(
+                        MaterialTheme.colorScheme.secondaryContainer
+                            .copy(alpha = 0.65f)
+                    )
                     .clickable(onClick = onAction)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = MzSpacing.md, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -289,7 +338,7 @@ fun SearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth().heightIn(min = 58.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 60.dp),
         placeholder = {
             Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
@@ -311,12 +360,12 @@ fun SearchField(
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(MzRadius.md),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedBorderColor = MaterialTheme.colorScheme.secondary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
         )
     )
 }
@@ -358,10 +407,10 @@ fun AppTextField(
         isError = isError,
         supportingText = supportingText?.let { { Text(it) } },
         singleLine = singleLine,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(MzRadius.md),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             // Disabled fields must stay legible (e.g. while a login or a
             // sale is in flight), not fade into the card.
             disabledContainerColor =
@@ -375,9 +424,9 @@ fun AppTextField(
                 MaterialTheme.colorScheme.onSurfaceVariant,
             disabledTrailingIconColor =
                 MaterialTheme.colorScheme.onSurfaceVariant,
-            errorContainerColor = MaterialTheme.colorScheme.surface,
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            errorContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedBorderColor = MaterialTheme.colorScheme.secondary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             errorBorderColor = MaterialTheme.colorScheme.error,
             errorLabelColor = MaterialTheme.colorScheme.error,
             errorSupportingTextColor = MaterialTheme.colorScheme.error
@@ -385,7 +434,7 @@ fun AppTextField(
     )
 }
 
-/** Primary action: logo blue, white bold text, optional icon, 54dp tall. */
+/** Primary action: logo blue, white bold text, optional icon, 56dp tall. */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -399,11 +448,19 @@ fun PrimaryButton(
     // cyan with dark text in dark mode, matching the theme primary.
     val container = MaterialTheme.colorScheme.primary
     val content = MaterialTheme.colorScheme.onPrimary
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interactionSource)
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.heightIn(min = 54.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        shape = RoundedCornerShape(MzRadius.xl),
+        interactionSource = interactionSource,
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
             contentColor = content,
@@ -420,7 +477,10 @@ fun PrimaryButton(
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
         ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = MzElevation.raised,
+            pressedElevation = MzElevation.card
+        )
     ) {
         if (loading) {
             CircularProgressIndicator(
@@ -453,13 +513,21 @@ fun SecondaryButton(
     icon: ImageVector? = null,
     contentColor: Color = MaterialTheme.colorScheme.primary
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interactionSource)
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 54.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        shape = RoundedCornerShape(MzRadius.xl),
+        interactionSource = interactionSource,
         border = BorderStroke(
-            1.dp,
+            1.5.dp,
             if (enabled) {
                 MaterialTheme.colorScheme.outline
             } else {
@@ -467,7 +535,7 @@ fun SecondaryButton(
             }
         ),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = contentColor,
             disabledContainerColor =
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -501,7 +569,7 @@ private val AvatarPalette = listOf(
 
 fun avatarColor(name: String): Color {
     if (name.isBlank()) return AvatarPalette.first()
-    return AvatarPalette[abs(name.trim().hashCode()) % AvatarPalette.size]
+    return AvatarPalette[Math.floorMod(name.trim().hashCode(), AvatarPalette.size)]
 }
 
 /** Deterministic initial-letter avatar; no photos are required. */
@@ -516,7 +584,7 @@ fun InitialAvatar(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(size / 3))
+            .clip(RoundedCornerShape(size / 2.6f))
             .background(readableSemanticColor(containerColor).copy(alpha = 0.14f))
             .semantics { contentDescription = name },
         contentAlignment = Alignment.Center
@@ -543,17 +611,25 @@ fun IconBadge(
     size: Dp = 42.dp,
     iconSize: Dp = 22.dp
 ) {
+    val readable = readableSemanticColor(color)
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(14.dp))
-            .background(readableSemanticColor(color).copy(alpha = 0.13f)),
+            .clip(RoundedCornerShape(MzRadius.sm))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        readable.copy(alpha = 0.20f),
+                        readable.copy(alpha = 0.08f)
+                    )
+                )
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = readableSemanticColor(color),
+            tint = readable,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -571,12 +647,13 @@ fun StatusPill(
     val readable = readableSemanticColor(color, onDarkBackground)
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(MzRadius.pill),
         color = readable.copy(alpha = 0.12f),
-        contentColor = readable
+        contentColor = readable,
+        border = BorderStroke(1.dp, readable.copy(alpha = 0.22f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -608,7 +685,7 @@ fun StatCard(
 ) {
     AppCard(
         modifier = modifier,
-        contentPadding = PaddingValues(15.dp),
+        contentPadding = PaddingValues(MzSpacing.lg),
         onClick = onClick
     ) {
         Column {
@@ -625,7 +702,7 @@ fun StatCard(
                         .background(readableSemanticColor(color))
                 )
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.md))
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
@@ -667,9 +744,13 @@ fun QuantityStepper(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        shape = RoundedCornerShape(MzRadius.pill),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDecrease, modifier = Modifier.size(48.dp)) {
@@ -714,9 +795,16 @@ fun EmptyState(
     ) {
         Box(
             modifier = Modifier
-                .size(76.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.secondaryContainer),
+                .size(80.dp)
+                .clip(RoundedCornerShape(MzRadius.xl))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        )
+                    )
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -726,7 +814,7 @@ fun EmptyState(
                 tint = MaterialTheme.colorScheme.secondary
             )
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(MzSpacing.lg))
         if (!title.isNullOrBlank()) {
             Text(
                 title,
@@ -742,7 +830,7 @@ fun EmptyState(
             textAlign = TextAlign.Center
         )
         if (actionLabel != null && onAction != null) {
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.xl))
             PrimaryButton(
                 text = actionLabel,
                 onClick = onAction,
@@ -760,22 +848,30 @@ fun LoadingSkeleton(
     height: Dp = 112.dp
 ) {
     val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 0.82f,
+    val shimmer by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(durationMillis = 1200),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "skeletonAlpha"
+        label = "skeletonShimmer"
+    )
+    val base = MaterialTheme.colorScheme.surfaceContainerHigh
+    val highlight = MaterialTheme.colorScheme.surfaceContainerHighest
+    // A light band sweeps across the placeholder (start/end follow the
+    // layout direction through the brush offsets in absolute pixels).
+    val brush = Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset(x = -400f + shimmer * 1200f, y = 0f),
+        end = Offset(x = 0f + shimmer * 1200f, y = 0f)
     )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .alpha(alpha)
-            .clip(MaterialTheme.shapes.large)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clip(RoundedCornerShape(MzRadius.lg))
+            .background(brush)
     )
 }
 
@@ -800,14 +896,59 @@ fun SalesBarChart(
     val max = (daily.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
     val barColor = MzColors.Accent
     val todayColor = MzColors.Cyan
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val chartLocale =
         if (com.moaz.cashier.ui.AppLanguage.isArabic) Locale.Builder().setLanguage("ar")
                 .setExtension('u', "nu-latn").build() else Locale.ENGLISH
     val dayFormat = remember(chartLocale) { SimpleDateFormat("EEE", chartLocale) }
     val dateFormat = remember(chartLocale) { SimpleDateFormat("d/M", chartLocale) }
 
+    // Bars grow in with a single shared progress value on first appear
+    // (and re-animate when the data set changes, e.g. range switch).
+    // Keyed on range identity, not the list instance, so a caller that
+    // rebuilds the list on recomposition does not restart the growth.
+    val rangeKey = daily.size to daily.lastOrNull()?.first
+    var started by remember(rangeKey) { mutableStateOf(false) }
+    LaunchedEffect(rangeKey) { started = true }
+    val progress by animateFloatAsState(
+        targetValue = if (started) 1f else 0f,
+        animationSpec = tween(durationMillis = MzMotion.slow + 200),
+        label = "chartProgress"
+    )
+    val maxIndex = daily.indices.maxByOrNull { daily[it].second } ?: -1
+
     Column(modifier = modifier) {
+        if (showDateLabels && daily.size <= 7) {
+            // Value labels above the bars. This Row follows the layout
+            // direction exactly like the day-label Row below (first item
+            // at the visual start), so in Arabic RTL each value sits over
+            // the same bar the Canvas draws for that day.
+            Row(modifier = Modifier.fillMaxWidth()) {
+                daily.forEachIndexed { index, (_, total) ->
+                    Text(
+                        text = compactMoney(total, currency),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = if (index == maxIndex) {
+                                FontWeight.Black
+                            } else {
+                                FontWeight.Bold
+                            }
+                        ),
+                        color = if (index == maxIndex) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(MzSpacing.xs))
+        }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -820,7 +961,9 @@ fun SalesBarChart(
         ) {
             val slot = size.width / daily.size.coerceAtLeast(1)
             val barWidth = (slot * 0.52f).coerceIn(10f, 34f)
-            val chartHeight = size.height - 18f
+            val topPad = 16f
+            val chartHeight = size.height - 6f
+            val trackHeight = chartHeight - topPad
             daily.forEachIndexed { index, (_, total) ->
                 // In RTL the newest day sits at the visual start (right);
                 // in LTR it sits at the end (right) as usual.
@@ -834,28 +977,53 @@ fun SalesBarChart(
                 val left = centerX - barWidth / 2f
                 drawRoundRect(
                     color = trackColor,
-                    topLeft = Offset(left, 14f),
-                    size = Size(barWidth, chartHeight - 14f),
+                    topLeft = Offset(left, topPad),
+                    size = Size(barWidth, trackHeight),
                     cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
                 )
                 val fraction = (total.toFloat() / max.toFloat()).coerceIn(0f, 1f)
-                val barHeight = ((chartHeight - 14f) * fraction).coerceAtLeast(
+                val fullHeight = (trackHeight * fraction).coerceAtLeast(
                     if (total > 0) 8f else 0f
                 )
+                val barHeight = fullHeight * progress
                 if (barHeight > 0f) {
+                    val isMax = index == maxIndex && total > 0
+                    val alpha = if (isMax || index == daily.lastIndex) 1f else 0.72f
                     drawRoundRect(
-                        color = if (index == daily.lastIndex) todayColor else barColor,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                todayColor.copy(alpha = alpha),
+                                barColor.copy(alpha = alpha)
+                            ),
+                            startY = chartHeight - barHeight,
+                            endY = chartHeight
+                        ),
                         topLeft = Offset(left, chartHeight - barHeight),
                         size = Size(barWidth, barHeight),
                         cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
                     )
+                    if (isMax) {
+                        // Highlight dot crowning the tallest bar.
+                        drawCircle(
+                            color = todayColor,
+                            radius = 4f,
+                            center = Offset(centerX, chartHeight - barHeight - 8f)
+                        )
+                    }
                 }
             }
+            // Baseline under the bars.
+            drawLine(
+                color = trackColor,
+                start = Offset(0f, chartHeight),
+                end = Offset(size.width, chartHeight),
+                strokeWidth = 2f
+            )
         }
         if (showDateLabels) {
             Spacer(modifier = Modifier.height(7.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
-                daily.forEachIndexed { index, (dayStart, total) ->
+                daily.forEachIndexed { index, (dayStart, _) ->
                     Column(
                         modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -877,17 +1045,6 @@ fun SalesBarChart(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (daily.size <= 7) {
-                            Text(
-                                text = compactMoney(total, currency),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }
@@ -905,4 +1062,28 @@ private fun compactMoney(minor: Long, currency: CurrencyInfo): String {
         else -> MoneyMath.formatPlain(minor, currency.digits)
     }
     return "$number ${currency.symbol}"
+}
+
+/** Maximum size accepted for restore / import files (25 MB). */
+const val MAX_IMPORT_FILE_BYTES: Long = 25L * 1024L * 1024L
+
+/**
+ * Reads [input] fully but refuses files larger than [maxBytes],
+ * returning null instead of loading an unbounded file into memory.
+ */
+fun readBytesCapped(
+    input: java.io.InputStream,
+    maxBytes: Long = MAX_IMPORT_FILE_BYTES
+): ByteArray? {
+    val output = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    var total = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) return null
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
 }
