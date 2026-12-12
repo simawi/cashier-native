@@ -332,7 +332,7 @@ class SyncEngine(private val db: AppDatabase) {
         /** Per-call network timeout so offline sync never hangs the UI. */
         private const val NETWORK_TIMEOUT_MS = 20_000L
 
-        private const val OFFLINE_MESSAGE =
+        private val OFFLINE_MESSAGE =
             tr("لا يوجد اتصال بالإنترنت — ستتم المزامنة لاحقاً")
     }
 }

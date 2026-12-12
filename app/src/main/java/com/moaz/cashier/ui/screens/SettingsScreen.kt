@@ -1,5 +1,6 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.displayName
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 
