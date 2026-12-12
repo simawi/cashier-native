@@ -48,7 +48,9 @@ class CashierRepository(private val db: AppDatabase) {
 
     val pendingSyncCount: Flow<Int> = db.syncQueueDao().pendingCount()
 
-    suspend fun syncNow(): SyncResult = syncEngine.syncNow()
+    /** Firestore sync under the shop owner's account UID (v1.5.0). */
+    suspend fun syncNow(ownerUid: String): SyncResult =
+        syncEngine.syncNow(ownerUid)
 
     // ---- Products ----
     val products: Flow<List<Product>> = db.productDao().getAll()
@@ -303,6 +305,99 @@ class CashierRepository(private val db: AppDatabase) {
             DemoData.expenses.forEach { db.expenseDao().insert(it) }
             DemoData.demoSales(db) // also inserts all demo products
         }
+    }
+
+    /**
+     * Removes ONLY the known demo dataset (v1.5.0): demo products matched
+     * by exact name + barcode, demo customers by exact name + phone, demo
+     * expenses by exact title + amount, and sales whose every item is a
+     * demo product (with their items). Real shop data is untouched — a
+     * real product that merely shares a demo name but has a different
+     * barcode is kept. Returns how many demo rows were removed in total.
+     */
+    suspend fun removeDemoData(): Int {
+        var removed = 0
+        db.withTransaction {
+            val sql = db.openHelper.writableDatabase
+            fun execCount(statement: String, args: Array<Any?>): Int {
+                sql.execSQL(statement, args)
+                sql.query("SELECT changes()").use { cursor ->
+                    return if (cursor.moveToFirst()) cursor.getInt(0) else 0
+                }
+            }
+            // Demo product ids (exact name + barcode pairs from DemoData).
+            val demoProductIds = mutableListOf<Long>()
+            for (p in DemoData.products) {
+                sql.query(
+                    "SELECT id FROM products WHERE name = ? AND barcode = ?",
+                    arrayOf<Any?>(p.name, p.barcode)
+                ).use { cursor ->
+                    while (cursor.moveToNext()) demoProductIds.add(cursor.getLong(0))
+                }
+            }
+            if (demoProductIds.isNotEmpty()) {
+                val placeholders = demoProductIds.joinToString(",") { "?" }
+                val idArgs = demoProductIds.map { it as Any? }.toTypedArray()
+                // Sales made only of demo items are demo sales.
+                val demoSaleIds = mutableListOf<Long>()
+                sql.query(
+                    "SELECT saleId FROM sale_items GROUP BY saleId " +
+                        "HAVING SUM(CASE WHEN productId IN ($placeholders) " +
+                        "THEN 0 ELSE 1 END) = 0",
+                    idArgs
+                ).use { cursor ->
+                    while (cursor.moveToNext()) demoSaleIds.add(cursor.getLong(0))
+                }
+                if (demoSaleIds.isNotEmpty()) {
+                    val salePlaceholders = demoSaleIds.joinToString(",") { "?" }
+                    val saleArgs = demoSaleIds.map { it as Any? }.toTypedArray()
+                    removed += execCount(
+                        "DELETE FROM sale_items WHERE saleId IN ($salePlaceholders)",
+                        saleArgs
+                    )
+                    removed += execCount(
+                        "DELETE FROM sales WHERE id IN ($salePlaceholders)",
+                        saleArgs
+                    )
+                }
+                // Any remaining demo items inside mixed sales.
+                removed += execCount(
+                    "DELETE FROM sale_items WHERE productId IN ($placeholders)",
+                    idArgs
+                )
+                removed += execCount(
+                    "DELETE FROM products WHERE id IN ($placeholders)",
+                    idArgs
+                )
+            }
+            for (c in DemoData.customers) {
+                removed += execCount(
+                    "DELETE FROM customers WHERE name = ? AND phone = ? " +
+                        "AND id NOT IN (SELECT customerId FROM sales " +
+                        "WHERE customerId IS NOT NULL) " +
+                        "AND id NOT IN (SELECT customerId FROM payments)",
+                    arrayOf(c.name, c.phone)
+                )
+            }
+            for (e in DemoData.expenses) {
+                removed += execCount(
+                    "DELETE FROM expenses WHERE title = ? AND category = ? " +
+                        "AND amountMinor = ?",
+                    arrayOf(e.title, e.category, e.amountMinor)
+                )
+            }
+            // Demo rows were never queued for sync; drop any stale queue
+            // entries that referenced the removed demo products/sales.
+            sql.execSQL(
+                "DELETE FROM sync_queue WHERE entityType IN " +
+                    "('products','sales','sale_items','customers','expenses') " +
+                    "AND syncedAt IS NULL AND entityId NOT IN " +
+                    "(SELECT id FROM products UNION SELECT id FROM sales " +
+                    "UNION SELECT id FROM sale_items UNION SELECT id FROM customers " +
+                    "UNION SELECT id FROM expenses)"
+            )
+        }
+        return removed
     }
 
     suspend fun clearAllData() {

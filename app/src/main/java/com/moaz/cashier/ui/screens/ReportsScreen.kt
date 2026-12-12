@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,8 +80,8 @@ fun ReportsScreen(viewModel: CashierViewModel) {
     if (currentUser?.isManager != true) {
         EmptyState(
             icon = Icons.Filled.Lock,
-            title = "التقارير للمدير فقط",
-            message = "هذه الشاشة غير متاحة لحساب الموظف."
+            title = tr("التقارير للمدير فقط"),
+            message = tr("هذه الشاشة غير متاحة لحساب الموظف.")
         )
         return
     }
@@ -99,9 +102,9 @@ fun ReportsScreen(viewModel: CashierViewModel) {
         MoneyMath.convert(minor, baseCurrency, displayCurrency)
 
     val periodLabel = when (period) {
-        CashierViewModel.ReportPeriod.TODAY -> "اليوم"
-        CashierViewModel.ReportPeriod.MONTH -> "هذا الشهر"
-        CashierViewModel.ReportPeriod.LAST_14_DAYS -> "آخر 14 يوماً"
+        CashierViewModel.ReportPeriod.TODAY -> tr("اليوم")
+        CashierViewModel.ReportPeriod.MONTH -> tr("هذا الشهر")
+        CashierViewModel.ReportPeriod.LAST_14_DAYS -> tr("آخر 14 يوماً")
     }
 
     LazyColumn(
@@ -116,8 +119,8 @@ fun ReportsScreen(viewModel: CashierViewModel) {
     ) {
         item {
             ScreenHeader(
-                title = "التقارير",
-                subtitle = "أداء المحل المالي والمبيعات",
+                title = tr("التقارير"),
+                subtitle = tr("أداء المحل المالي والمبيعات"),
                 trailing = {
                     StatusPill(
                         text = periodLabel,
@@ -138,7 +141,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     PeriodOption(
-                        label = "اليوم",
+                        label = tr("اليوم"),
                         icon = Icons.Filled.Today,
                         selected = period == CashierViewModel.ReportPeriod.TODAY,
                         modifier = Modifier.weight(1f),
@@ -149,7 +152,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         }
                     )
                     PeriodOption(
-                        label = "الشهر",
+                        label = tr("الشهر"),
                         icon = Icons.Filled.CalendarMonth,
                         selected = period == CashierViewModel.ReportPeriod.MONTH,
                         modifier = Modifier.weight(1f),
@@ -160,7 +163,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         }
                     )
                     PeriodOption(
-                        label = "14 يوماً",
+                        label = tr("14 يوماً"),
                         icon = Icons.Filled.DateRange,
                         selected =
                             period == CashierViewModel.ReportPeriod.LAST_14_DAYS,
@@ -176,7 +179,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
             if (currencies.size > 1) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    "عرض المبالغ بعملة",
+                    tr("عرض المبالغ بعملة"),
                     style = MaterialTheme.typography.titleSmall
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -186,7 +189,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             selected = displayCurrency.code == currency.code,
                             onClick = { displayCode = currency.code },
                             label = {
-                                Text("${currency.nameAr} (${currency.code})")
+                                Text("${currency.displayName()} (${currency.code})")
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = MaterialTheme.colorScheme.surface,
@@ -222,7 +225,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatCard(
-                        label = "إجمالي المبيعات",
+                        label = tr("إجمالي المبيعات"),
                         minor = convert(data.salesTotalMinor),
                         currency = displayCurrency,
                         icon = Icons.Filled.ShoppingCart,
@@ -231,19 +234,19 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
-                        label = "الربح",
+                        label = tr("الربح"),
                         minor = convert(data.profitMinor),
                         currency = displayCurrency,
                         icon = Icons.Filled.TrendingUp,
                         color = MzColors.Success,
-                        subtitle = "بعد تكلفة المنتجات",
+                        subtitle = tr("بعد تكلفة المنتجات"),
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatCard(
-                        label = "المصروفات",
+                        label = tr("المصروفات"),
                         minor = convert(data.expensesTotalMinor),
                         currency = displayCurrency,
                         icon = Icons.Filled.ReceiptLong,
@@ -252,14 +255,14 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
-                        label = "صافي الفترة",
+                        label = tr("صافي الفترة"),
                         minor = convert(
                             data.salesTotalMinor - data.expensesTotalMinor
                         ),
                         currency = displayCurrency,
                         icon = Icons.Filled.AccountBalanceWallet,
                         color = MzColors.Primary,
-                        subtitle = "المبيعات ناقص المصروفات",
+                        subtitle = tr("المبيعات ناقص المصروفات"),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -287,11 +290,11 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "الديون المستحقة على العملاء",
+                                tr("الديون المستحقة على العملاء"),
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                "إجمالي الأرصدة غير المسددة حتى الآن",
+                                tr("إجمالي الأرصدة غير المسددة حتى الآن"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -316,8 +319,8 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 AppCard(modifier = Modifier.fillMaxWidth()) {
                     Column {
                         SectionHeader(
-                            title = "مبيعات آخر 14 يوماً",
-                            subtitle = "اليوم مميّز باللون السماوي"
+                            title = tr("مبيعات آخر 14 يوماً"),
+                            subtitle = tr("اليوم مميّز باللون السماوي")
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         SalesBarChart(
@@ -346,7 +349,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        "أعلى مبيعات يومية في الفترة",
+                                        tr("أعلى مبيعات يومية في الفترة"),
                                         modifier = Modifier.weight(1f),
                                         fontWeight = FontWeight.Bold
                                     )
@@ -363,8 +366,8 @@ fun ReportsScreen(viewModel: CashierViewModel) {
 
             item {
                 SectionHeader(
-                    title = "الأكثر مبيعاً",
-                    subtitle = "مرتبة حسب الكمية المباعة في $periodLabel"
+                    title = tr("الأكثر مبيعاً"),
+                    subtitle = trf("مرتبة حسب الكمية المباعة في %s", periodLabel)
                 )
             }
             if (data.topSellers.isEmpty()) {
@@ -372,8 +375,8 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.BarChart,
-                            title = "لا توجد مبيعات بعد",
-                            message = "ستظهر المنتجات الأكثر مبيعاً هنا بعد تسجيل عمليات بيع."
+                            title = tr("لا توجد مبيعات بعد"),
+                            message = tr("ستظهر المنتجات الأكثر مبيعاً هنا بعد تسجيل عمليات بيع.")
                         )
                     }
                 }
@@ -476,14 +479,14 @@ private fun TopSellerCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "الكمية المباعة: ${seller.totalQty}",
+                    trf("الكمية المباعة: %s", seller.totalQty),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    "إجمالي البيع",
+                    tr("إجمالي البيع"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

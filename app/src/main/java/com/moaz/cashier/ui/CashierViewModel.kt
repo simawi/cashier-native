@@ -50,7 +50,18 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     private val repo = (application as com.moaz.cashier.CashierApp).repository
 
     init {
-        viewModelScope.launch { repo.ensureCurrenciesSeeded() }
+        viewModelScope.launch {
+            repo.ensureCurrenciesSeeded()
+            // Apply the saved UI language as early as possible.
+            AppLanguage.current =
+                repo.getSetting(SettingKeys.LANGUAGE, AppLanguage.ARABIC)
+            // v1.5.0 one-time cleanup: demo rows the owner never added
+            // must never appear in reports again.
+            if (repo.getSetting("demo_cleanup_v150", "") != "done") {
+                repo.removeDemoData()
+                repo.saveSetting("demo_cleanup_v150", "done")
+            }
+        }
     }
 
     // ---- Lists (Room Flows -> StateFlow) ----
@@ -81,6 +92,34 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         .map { it[SettingKeys.PHONE] ?: Defaults.PHONE }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Defaults.PHONE)
 
+    /** Shop logo image path in internal storage (null = no logo). */
+    val shopLogoPath: StateFlow<String?> = settingsMap
+        .map { it[SettingKeys.SHOP_LOGO_PATH]?.takeIf { path -> path.isNotBlank() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** UI language: "ar" (default) or "en". */
+    val language: StateFlow<String> = settingsMap
+        .map { it[SettingKeys.LANGUAGE] ?: AppLanguage.ARABIC }
+        .stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000),
+            AppLanguage.ARABIC
+        )
+
+    fun saveLanguage(code: String) {
+        AppLanguage.current = code
+        viewModelScope.launch { repo.saveSetting(SettingKeys.LANGUAGE, code) }
+    }
+
+    fun saveShopLogoPath(path: String?) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            repo.saveSetting(SettingKeys.SHOP_LOGO_PATH, path ?: "")
+            showMessage(
+                if (path == null) tr("تمت إزالة شعار المحل") else tr("تم حفظ شعار المحل")
+            )
+        }
+    }
+
     val themeMode: StateFlow<ThemeMode> = settingsMap
         .map {
             when (it["theme_mode"]) {
@@ -96,7 +135,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.saveSetting(SettingKeys.SHOP_NAME, name.ifBlank { Defaults.SHOP_NAME })
             repo.saveSetting(SettingKeys.PHONE, phone)
-            showMessage("تم حفظ الإعدادات")
+            showMessage(tr("تم حفظ الإعدادات"))
         }
     }
 
@@ -140,7 +179,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun saveCurrencyRate(code: String, rateText: String) {
         if (!isManager()) return
         val rateMicros = MoneyMath.rateToMicros(rateText) ?: run {
-            showMessage("سعر صرف غير صحيح")
+            showMessage(tr("سعر صرف غير صحيح"))
             return
         }
         val existing = currencies.value.firstOrNull { it.code == code } ?: return
@@ -150,7 +189,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             repo.saveCurrency(
                 CurrencyRate.fromInfo(existing.copy(rateMicros = rateMicros), sortOrder)
             )
-            showMessage("تم حفظ سعر الصرف")
+            showMessage(tr("تم حفظ سعر الصرف"))
         }
     }
 
@@ -158,7 +197,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         viewModelScope.launch {
             repo.setBaseCurrency(code)
-            showMessage("تم تغيير العملة الأساسية")
+            showMessage(tr("تم تغيير العملة الأساسية"))
         }
     }
 
@@ -236,12 +275,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     AccountDecision.Disabled -> {
                         _currentUser.value = null
                         _accountState.value =
-                            AccountState.Blocked("تم إيقاف حسابك، راجع المدير")
+                            AccountState.Blocked(tr("تم إيقاف حسابك، راجع المدير"))
                     }
                     AccountDecision.NotLinked -> {
                         _currentUser.value = null
                         _accountState.value = AccountState.Blocked(
-                            "هذا الحساب غير مرتبط بهذا المحل"
+                            tr("هذا الحساب غير مرتبط بهذا المحل")
                         )
                     }
                     AccountDecision.FirstManager -> {
@@ -261,16 +300,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun createFirstManager(name: String, onResult: (String?) -> Unit) {
         val gate = firebaseAuth.gateState()
         if (gate !is FirebaseGateState.SignedIn) {
-            onResult("سجّل الدخول وأكّد إيميلك أولاً")
+            onResult(tr("سجّل الدخول وأكّد إيميلك أولاً"))
             return
         }
         if (name.isBlank()) {
-            onResult("اكتب اسم المدير")
+            onResult(tr("اكتب اسم المدير"))
             return
         }
         viewModelScope.launch {
             if (repo.managerCount() > 0) {
-                onResult("يوجد مدير مسجل على هذا الجهاز مسبقاً")
+                onResult(tr("يوجد مدير مسجل على هذا الجهاز مسبقاً"))
                 resolveAccountState()
                 return@launch
             }
@@ -301,20 +340,20 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         onResult: (String?) -> Unit
     ) {
         if (!AccountAccess.canManageEmployees(_currentUser.value)) {
-            onResult("إنشاء حسابات الموظفين للمدير فقط")
+            onResult(tr("إنشاء حسابات الموظفين للمدير فقط"))
             return
         }
         val cleanEmail = email.trim()
         when {
-            name.isBlank() -> { onResult("اكتب اسم الموظف"); return }
+            name.isBlank() -> { onResult(tr("اكتب اسم الموظف")); return }
             !cleanEmail.contains("@") || !cleanEmail.contains(".") -> {
-                onResult("صيغة الإيميل غير صحيحة"); return
+                onResult(tr("صيغة الإيميل غير صحيحة")); return
             }
             temporaryPassword.length < 6 -> {
-                onResult("كلمة السر المؤقتة يجب أن تكون 6 أحرف أو أكثر"); return
+                onResult(tr("كلمة السر المؤقتة يجب أن تكون 6 أحرف أو أكثر")); return
             }
             users.value.any { it.email.equals(cleanEmail, ignoreCase = true) } -> {
-                onResult("هذا الإيميل مرتبط بمستخدم على هذا الجهاز مسبقاً"); return
+                onResult(tr("هذا الإيميل مرتبط بمستخدم على هذا الجهاز مسبقاً")); return
             }
         }
         viewModelScope.launch {
@@ -331,10 +370,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     )
                     showMessage(
                         if (created.verificationEmailSent) {
-                            "تم إنشاء حساب الموظف — أرسلنا رابط التأكيد إلى إيميله"
+                            tr("تم إنشاء حساب الموظف — أرسلنا رابط التأكيد إلى إيميله")
                         } else {
-                            "تم إنشاء حساب الموظف، لكن تعذّر إرسال رابط التأكيد — " +
-                                "يقدر يطلب رابطاً جديداً من شاشة تأكيد الإيميل"
+                            tr("تم إنشاء حساب الموظف، لكن تعذّر إرسال رابط التأكيد — ") +
+                                tr("يقدر يطلب رابطاً جديداً من شاشة تأكيد الإيميل")
                         }
                     )
                     onResult(null)
@@ -347,7 +386,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!AccountAccess.canModifyEmployee(_currentUser.value, user)) return
         viewModelScope.launch {
             repo.updateUser(user.copy(active = active))
-            showMessage(if (active) "تم تفعيل الموظف" else "تم إيقاف الموظف")
+            showMessage(if (active) tr("تم تفعيل الموظف") else tr("تم إيقاف الموظف"))
         }
     }
 
@@ -359,7 +398,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!AccountAccess.canModifyEmployee(_currentUser.value, user)) return
         viewModelScope.launch {
             repo.deleteUser(user)
-            showMessage("تمت إزالة الموظف من هذا المحل")
+            showMessage(tr("تمت إزالة الموظف من هذا المحل"))
         }
     }
 
@@ -436,7 +475,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         _cart.value = emptyList()
         _discountMinor.value = 0L
         resolveAccountState()
-        showMessage("تم تسجيل الخروج")
+        showMessage(tr("تم تسجيل الخروج"))
     }
 
     // ---- Snackbar messages ----
@@ -522,7 +561,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             if (id > 0) {
                 _cart.value = emptyList()
                 _discountMinor.value = 0L
-                showMessage("تم البيع بنجاح")
+                showMessage(tr("تم البيع بنجاح"))
+                autoSync()
             }
             onDone(id)
         }
@@ -531,12 +571,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     // ---- Products (editing is manager-only) ----
     fun saveProduct(product: Product) {
         if (!isManager()) {
-            showMessage("تعديل المنتجات والأسعار للمدير فقط")
+            showMessage(tr("تعديل المنتجات والأسعار للمدير فقط"))
             return
         }
         viewModelScope.launch {
             repo.saveProduct(product)
-            showMessage("تم حفظ المنتج")
+            showMessage(tr("تم حفظ المنتج"))
+            autoSync()
         }
     }
 
@@ -544,7 +585,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         viewModelScope.launch {
             repo.deleteProduct(product)
-            showMessage("تم حذف المنتج")
+            showMessage(tr("تم حذف المنتج"))
         }
     }
 
@@ -561,14 +602,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         viewModelScope.launch {
             repo.deleteCustomer(customer)
-            showMessage("تم حذف العميل")
+            showMessage(tr("تم حذف العميل"))
         }
     }
 
     fun recordPayment(payment: Payment) {
         viewModelScope.launch {
             repo.recordPayment(payment)
-            showMessage("تم تسجيل الدفعة")
+            showMessage(tr("تم تسجيل الدفعة"))
+            autoSync()
         }
     }
 
@@ -581,7 +623,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         viewModelScope.launch {
             repo.addExpense(expense)
-            showMessage("تم تسجيل المصروف")
+            showMessage(tr("تم تسجيل المصروف"))
+            autoSync()
         }
     }
 
@@ -589,7 +632,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         viewModelScope.launch {
             repo.deleteExpense(expense)
-            showMessage("تم حذف المصروف")
+            showMessage(tr("تم حذف المصروف"))
         }
     }
 
@@ -666,28 +709,18 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         return cal.timeInMillis
     }
 
-    // ---- Sync (offline-first; never blocks sales) ----
+    // ---- Sync (Firestore, offline-first; never blocks sales) ----
+    // Data syncs under the shop owner's (manager) account UID:
+    // shops/{uid}/... in Firestore. No URL or key entry — the signed-in
+    // account is the configuration. Employees do not sync (their changes
+    // stay on this device until the manager signs in), so shop data can
+    // never fork into a second cloud copy.
     val pendingSyncCount: StateFlow<Int> = repo.pendingSyncCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
-
-    val supabaseUrl: StateFlow<String> = settingsMap
-        .map { it[SettingKeys.SUPABASE_URL] ?: "" }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-
-    val supabaseAnonKey: StateFlow<String> = settingsMap
-        .map { it[SettingKeys.SUPABASE_ANON_KEY] ?: "" }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     val lastSyncAt: StateFlow<Long> = settingsMap
         .map { it[SettingKeys.LAST_SYNC_AT]?.toLongOrNull() ?: 0L }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
-
-    val syncConfigured: StateFlow<Boolean> = settingsMap
-        .map {
-            !it[SettingKeys.SUPABASE_URL].isNullOrBlank() &&
-                !it[SettingKeys.SUPABASE_ANON_KEY].isNullOrBlank()
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
@@ -695,38 +728,47 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     private val _syncStatus = MutableStateFlow<String?>(null)
     val syncStatus: StateFlow<String?> = _syncStatus.asStateFlow()
 
-    fun saveSyncConfig(url: String, anonKey: String) {
-        if (!isManager()) return
-        viewModelScope.launch {
-            repo.saveSetting(SettingKeys.SUPABASE_URL, url.trim())
-            repo.saveSetting(SettingKeys.SUPABASE_ANON_KEY, anonKey.trim())
-            showMessage("تم حفظ إعدادات المزامنة")
-        }
-    }
+    /** True once a sync has succeeded at least once on this device. */
+    val syncEverSucceeded: StateFlow<Boolean> = lastSyncAt
+        .map { it > 0L }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     fun syncNow(silent: Boolean = false) {
         if (_syncing.value) return
+        val user = _currentUser.value
+        if (user == null || !user.isManager) {
+            if (!silent) {
+                showMessage(tr("المزامنة السحابية تتم من حساب المدير"))
+            }
+            return
+        }
         viewModelScope.launch {
             _syncing.value = true
             try {
-                when (val result = repo.syncNow()) {
-                    is SyncResult.NotConfigured -> {
-                        _syncStatus.value = "المزامنة غير مفعّلة — التطبيق يعمل دون إنترنت"
-                        if (!silent) showMessage("أدخل بيانات Supabase أولاً لتفعيل المزامنة")
+                when (val result = repo.syncNow(user.uid)) {
+                    is SyncResult.NotSignedIn -> {
+                        _syncStatus.value = tr("سجّل الدخول بحساب المدير لتفعيل المزامنة")
+                        if (!silent) showMessage(tr("سجّل الدخول بحساب المدير أولاً"))
                     }
                     is SyncResult.Success -> {
                         _syncStatus.value =
-                            "تمت المزامنة: رُفع ${result.pushed} ونُزّل ${result.pulled}"
-                        if (!silent) showMessage("تمت المزامنة بنجاح")
+                            trf("تمت المزامنة: رُفع %s ونُزّل %s", result.pushed, result.pulled)
+                        if (!silent) showMessage(tr("تمت المزامنة بنجاح"))
                     }
                     is SyncResult.Partial -> {
                         _syncStatus.value =
-                            "مزامنة جزئية: رُفع ${result.pushed} — ${result.error}"
-                        if (!silent) showMessage("تعذرت المزامنة كاملة، ستبقى البيانات محفوظة محلياً")
+                            trf("مزامنة جزئية: رُفع %s — %s", result.pushed, result.error)
+                        if (!silent) {
+                            showMessage(
+                                tr("تعذرت المزامنة كاملة، ستبقى البيانات محفوظة محلياً")
+                            )
+                        }
                     }
                     is SyncResult.Failed -> {
-                        _syncStatus.value = "فشلت المزامنة: ${result.error}"
-                        if (!silent) showMessage("فشلت المزامنة — تحقق من الاتصال والبيانات")
+                        _syncStatus.value = trf("فشلت المزامنة: %s", result.error)
+                        if (!silent) {
+                            showMessage(tr("فشلت المزامنة — البيانات محفوظة على الهاتف"))
+                        }
                     }
                 }
             } finally {
@@ -735,12 +777,33 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Fire-and-forget sync after a change; silent and never blocking. */
+    private fun autoSync() {
+        if (_currentUser.value?.isManager == true) syncNow(silent = true)
+    }
+
     // ---- Demo data / wipe (manager-only) ----
     fun loadDemoData(onDone: () -> Unit = {}) {
         if (!isManager()) return
         viewModelScope.launch {
             repo.loadDemoData()
-            showMessage("تم تحميل البيانات التجريبية")
+            showMessage(tr("تم تحميل البيانات التجريبية"))
+            onDone()
+        }
+    }
+
+    /** Removes only the known demo dataset; real shop data is kept. */
+    fun removeDemoData(onDone: () -> Unit = {}) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            val removed = repo.removeDemoData()
+            showMessage(
+                if (removed > 0) {
+                    tr("تم حذف البيانات التجريبية")
+                } else {
+                    tr("لا توجد بيانات تجريبية")
+                }
+            )
             onDone()
         }
     }
@@ -749,8 +812,27 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         if (!isManager()) return
         viewModelScope.launch {
             repo.clearAllData()
-            showMessage("تم مسح كل البيانات")
+            showMessage(tr("تم مسح كل البيانات"))
             onDone()
+        }
+    }
+
+    /** Prints (or reprints) the invoice for a sale via Android Print. */
+    fun printInvoice(context: android.content.Context, saleId: Long) {
+        viewModelScope.launch {
+            val (sale, items) = repo.getSaleWithItems(saleId)
+            if (sale == null) return@launch
+            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+            com.moaz.cashier.util.InvoicePrinter.print(
+                context = context,
+                shopName = shopName.value,
+                phone = shopPhone.value,
+                logoPath = shopLogoPath.value,
+                currency = baseCurrency.value,
+                sale = sale,
+                items = items,
+                customerName = customerName
+            )
         }
     }
 

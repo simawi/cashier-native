@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.components
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -227,7 +230,7 @@ fun SearchField(
         trailingIcon = if (value.isNotEmpty()) {
             {
                 IconButton(onClick = { onValueChange("") }) {
-                    Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
+                    Icon(Icons.Filled.Close, contentDescription = tr("مسح البحث"))
                 }
             }
         } else {
@@ -321,7 +324,13 @@ fun PrimaryButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp))
             Spacer(modifier = Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -350,7 +359,13 @@ fun SecondaryButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp))
             Spacer(modifier = Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -443,7 +458,12 @@ fun StatusPill(
             if (icon != null) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
             }
-            Text(text, style = MaterialTheme.typography.labelSmall)
+            Text(
+                text,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -528,7 +548,7 @@ fun QuantityStepper(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDecrease, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Filled.Remove, contentDescription = "إنقاص الكمية")
+                Icon(Icons.Filled.Remove, contentDescription = tr("إنقاص الكمية"))
             }
             Text(
                 text = quantity.toString(),
@@ -541,7 +561,7 @@ fun QuantityStepper(
                 enabled = increaseEnabled,
                 modifier = Modifier.size(44.dp)
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "زيادة الكمية")
+                Icon(Icons.Filled.Add, contentDescription = tr("زيادة الكمية"))
             }
         }
     }
@@ -641,7 +661,7 @@ fun SalesBarChart(
     if (daily.isEmpty()) {
         EmptyState(
             icon = Icons.Filled.BarChart,
-            message = "لا توجد بيانات مبيعات لعرضها بعد"
+            message = tr("لا توجد بيانات مبيعات لعرضها بعد")
         )
         return
     }
@@ -649,8 +669,10 @@ fun SalesBarChart(
     val barColor = MzColors.Accent
     val todayColor = MzColors.Cyan
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val dayFormat = remember { SimpleDateFormat("EEE", Locale("ar")) }
-    val dateFormat = remember { SimpleDateFormat("d/M", Locale("ar")) }
+    val chartLocale =
+        if (com.moaz.cashier.ui.AppLanguage.isArabic) Locale("ar") else Locale.ENGLISH
+    val dayFormat = remember(chartLocale) { SimpleDateFormat("EEE", chartLocale) }
+    val dateFormat = remember(chartLocale) { SimpleDateFormat("d/M", chartLocale) }
 
     Column(modifier = modifier) {
         Canvas(
@@ -659,7 +681,7 @@ fun SalesBarChart(
                 .height(150.dp)
                 .semantics {
                     contentDescription =
-                        "رسم أعمدة لمبيعات ${daily.size} أيام، أعلى قيمة " +
+                        trf("رسم أعمدة لمبيعات %s أيام، أعلى قيمة ", daily.size) +
                             MoneyMath.format(max, currency)
                 }
         ) {
@@ -667,8 +689,14 @@ fun SalesBarChart(
             val barWidth = (slot * 0.52f).coerceIn(10f, 34f)
             val chartHeight = size.height - 18f
             daily.forEachIndexed { index, (_, total) ->
-                // In RTL the newest day sits at the visual start (right).
-                val visualIndex = daily.lastIndex - index
+                // In RTL the newest day sits at the visual start (right);
+                // in LTR it sits at the end (right) as usual.
+                val visualIndex =
+                    if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                        daily.lastIndex - index
+                    } else {
+                        index
+                    }
                 val centerX = visualIndex * slot + slot / 2f
                 val left = centerX - barWidth / 2f
                 drawRoundRect(

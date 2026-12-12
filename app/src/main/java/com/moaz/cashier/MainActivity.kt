@@ -1,5 +1,8 @@
 package com.moaz.cashier
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -68,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -115,9 +119,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
             CashierTheme(themeMode = themeMode) {
-                // Force RTL layout for the Arabic interface.
+                // Layout direction follows the app language:
+                // Arabic = RTL (default), English = LTR.
+                val language by viewModel.language.collectAsState()
                 CompositionLocalProvider(
-                    LocalLayoutDirection provides LayoutDirection.Rtl
+                    LocalLayoutDirection provides
+                        if (language == com.moaz.cashier.ui.AppLanguage.ENGLISH) {
+                            LayoutDirection.Ltr
+                        } else {
+                            LayoutDirection.Rtl
+                        }
                 ) {
                     val accountState by viewModel.accountState.collectAsState()
                     val snackbarHostState = remember { SnackbarHostState() }
@@ -163,8 +174,9 @@ class MainActivity : ComponentActivity() {
                             val shopName by viewModel.shopName.collectAsState()
                             val pendingSync by
                                 viewModel.pendingSyncCount.collectAsState()
-                            val syncConfigured by
-                                viewModel.syncConfigured.collectAsState()
+                            val syncing by viewModel.syncing.collectAsState()
+                            val shopLogoPath by
+                                viewModel.shopLogoPath.collectAsState()
                             val backStack by
                                 navController.currentBackStackEntryAsState()
                             val currentRoute = backStack?.destination?.route
@@ -196,31 +208,31 @@ class MainActivity : ComponentActivity() {
                                 listOf(
                                     MainTab(
                                         "home",
-                                        "الرئيسية",
+                                        tr("الرئيسية"),
                                         Icons.Filled.Home,
                                         Icons.Outlined.Home
                                     ),
                                     MainTab(
                                         "cashier",
-                                        "الكاشير",
+                                        tr("الكاشير"),
                                         Icons.Filled.ShoppingCart,
                                         Icons.Outlined.ShoppingCart
                                     ),
                                     MainTab(
                                         "products",
-                                        "المنتجات",
+                                        tr("المنتجات"),
                                         Icons.Filled.Inventory,
                                         Icons.Outlined.Inventory
                                     ),
                                     MainTab(
                                         "customers",
-                                        "العملاء",
+                                        tr("العملاء"),
                                         Icons.Filled.People,
                                         Icons.Outlined.People
                                     ),
                                     MainTab(
                                         "reports",
-                                        "التقارير",
+                                        tr("التقارير"),
                                         Icons.Filled.BarChart,
                                         Icons.Outlined.BarChart
                                     )
@@ -229,25 +241,25 @@ class MainActivity : ComponentActivity() {
                                 listOf(
                                     MainTab(
                                         "home",
-                                        "الرئيسية",
+                                        tr("الرئيسية"),
                                         Icons.Filled.Home,
                                         Icons.Outlined.Home
                                     ),
                                     MainTab(
                                         "cashier",
-                                        "الكاشير",
+                                        tr("الكاشير"),
                                         Icons.Filled.ShoppingCart,
                                         Icons.Outlined.ShoppingCart
                                     ),
                                     MainTab(
                                         "products",
-                                        "المنتجات",
+                                        tr("المنتجات"),
                                         Icons.Filled.Inventory,
                                         Icons.Outlined.Inventory
                                     ),
                                     MainTab(
                                         "customers",
-                                        "العملاء",
+                                        tr("العملاء"),
                                         Icons.Filled.People,
                                         Icons.Outlined.People
                                     )
@@ -282,15 +294,18 @@ class MainActivity : ComponentActivity() {
                                                 verticalAlignment =
                                                     Alignment.CenterVertically
                                             ) {
+                                                // Compact brand mark: neat
+                                                // and balanced with the
+                                                // shop name beside it.
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(
-                                                            RoundedCornerShape(11.dp)
+                                                            RoundedCornerShape(9.dp)
                                                         )
                                                         .background(Color.Black)
                                                         .padding(
-                                                            horizontal = 6.dp,
-                                                            vertical = 3.dp
+                                                            horizontal = 5.dp,
+                                                            vertical = 2.dp
                                                         )
                                                 ) {
                                                     Image(
@@ -299,9 +314,35 @@ class MainActivity : ComponentActivity() {
                                                                 .file_000000007d488211985af202f3499654
                                                         ),
                                                         contentDescription =
-                                                            "شعار CASHIER by MZ",
+                                                            tr("شعار CASHIER by MZ"),
                                                         contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.width(76.dp)
+                                                        modifier = Modifier.width(52.dp)
+                                                    )
+                                                }
+                                                val logoBitmap = remember(shopLogoPath) {
+                                                    com.moaz.cashier.data
+                                                        .ShopLogoStore
+                                                        .loadBitmap(shopLogoPath)
+                                                }
+                                                if (logoBitmap != null) {
+                                                    Spacer(
+                                                        modifier =
+                                                            Modifier.width(8.dp)
+                                                    )
+                                                    Image(
+                                                        bitmap = logoBitmap
+                                                            .asImageBitmap(),
+                                                        contentDescription =
+                                                            tr("شعار المحل"),
+                                                        contentScale =
+                                                            ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .size(36.dp)
+                                                            .clip(
+                                                                RoundedCornerShape(
+                                                                    10.dp
+                                                                )
+                                                            )
                                                     )
                                                 }
                                                 Spacer(modifier = Modifier.width(10.dp))
@@ -320,9 +361,9 @@ class MainActivity : ComponentActivity() {
                                                                 user.role ==
                                                                 Roles.MANAGER
                                                             ) {
-                                                                "مدير"
+                                                                tr("مدير")
                                                             } else {
-                                                                "موظف"
+                                                                tr("موظف")
                                                             },
                                                         style = MaterialTheme
                                                             .typography.bodySmall,
@@ -337,13 +378,14 @@ class MainActivity : ComponentActivity() {
                                         },
                                         actions = {
                                             SyncStatusPill(
-                                                configured = syncConfigured,
-                                                pendingCount = pendingSync
+                                                syncing = syncing,
+                                                pendingCount = pendingSync,
+                                                isManager = isManager
                                             )
                                             if (isManager) {
                                                 TopBarIconButton(
                                                     icon = Icons.Filled.Settings,
-                                                    description = "الإعدادات",
+                                                    description = tr("الإعدادات"),
                                                     selected =
                                                         currentRoute == "settings",
                                                     onClick = {
@@ -353,7 +395,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             TopBarIconButton(
                                                 icon = Icons.Filled.Logout,
-                                                description = "تسجيل الخروج",
+                                                description = tr("تسجيل الخروج"),
                                                 selected = false,
                                                 onClick = { viewModel.firebaseSignOut() }
                                             )
@@ -543,7 +585,7 @@ private fun LoadingScreen() {
                     painter = painterResource(
                         R.drawable.file_000000007d488211985af202f3499654
                     ),
-                    contentDescription = "شعار CASHIER by MZ",
+                    contentDescription = tr("شعار CASHIER by MZ"),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.width(240.dp)
                 )
@@ -552,7 +594,7 @@ private fun LoadingScreen() {
             CircularProgressIndicator(color = MzColors.Accent)
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                "جارٍ تجهيز CASHIER by MZ…",
+                tr("جارٍ تجهيز CASHIER by MZ…"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -589,21 +631,27 @@ private fun AppSnackbarHost(hostState: SnackbarHostState) {
 
 @Composable
 private fun SyncStatusPill(
-    configured: Boolean,
-    pendingCount: Int
+    syncing: Boolean,
+    pendingCount: Int,
+    isManager: Boolean
 ) {
+    // Firestore sync runs under the manager account; employees see a
+    // quiet offline pill because their changes sync from the manager.
     val icon = when {
-        !configured -> Icons.Filled.CloudOff
+        syncing -> Icons.Filled.CloudUpload
+        !isManager -> Icons.Filled.CloudOff
         pendingCount > 0 -> Icons.Filled.CloudUpload
         else -> Icons.Filled.CloudDone
     }
     val label = when {
-        !configured -> "دون اتصال"
-        pendingCount > 0 -> "$pendingCount بانتظار المزامنة"
-        else -> "متزامن"
+        syncing -> tr("جارٍ المزامنة")
+        !isManager -> tr("دون اتصال")
+        pendingCount > 0 -> trf("%s بانتظار المزامنة", pendingCount)
+        else -> tr("متزامن")
     }
     val color = when {
-        !configured -> MaterialTheme.colorScheme.onSurfaceVariant
+        syncing -> MzColors.Accent
+        !isManager -> MaterialTheme.colorScheme.onSurfaceVariant
         pendingCount > 0 -> MzColors.Warning
         else -> MzColors.Success
     }
@@ -619,7 +667,11 @@ private fun SyncStatusPill(
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp))
             Spacer(modifier = Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
         }
     }
 }

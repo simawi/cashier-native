@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -164,7 +167,7 @@ fun ProductsScreen(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("منتج جديد")
+                    Text(tr("منتج جديد"))
                 }
             }
         }
@@ -181,15 +184,15 @@ fun ProductsScreen(
         ) {
             item {
                 ScreenHeader(
-                    title = "المنتجات والمخزون",
+                    title = tr("المنتجات والمخزون"),
                     subtitle = if (isManager) {
-                        "إدارة الأصناف والأسعار وكميات المخزون"
+                        tr("إدارة الأصناف والأسعار وكميات المخزون")
                     } else {
-                        "عرض الأصناف والأسعار وكميات المخزون"
+                        tr("عرض الأصناف والأسعار وكميات المخزون")
                     },
                     trailing = {
                         StatusPill(
-                            text = "${products.size} منتج",
+                            text = trf("%s منتج", products.size),
                             color = MzColors.Accent,
                             icon = Icons.Filled.Inventory
                         )
@@ -199,14 +202,14 @@ fun ProductsScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     InventorySummaryCard(
-                        label = "وحدات بالمخزون",
+                        label = tr("وحدات بالمخزون"),
                         value = inventoryUnits.toString(),
                         icon = Icons.Filled.Inventory,
                         color = MzColors.Accent,
                         modifier = Modifier.weight(1f)
                     )
                     InventorySummaryCard(
-                        label = "قرب النفاد",
+                        label = tr("قرب النفاد"),
                         value = lowStockCount.toString(),
                         icon = Icons.Filled.WarningAmber,
                         color = MzColors.Warning,
@@ -214,7 +217,7 @@ fun ProductsScreen(
                         onClick = { filter = ProductFilter.LOW_STOCK }
                     )
                     InventorySummaryCard(
-                        label = "نفدت",
+                        label = tr("نفدت"),
                         value = outOfStockCount.toString(),
                         icon = Icons.Filled.Delete,
                         color = MzColors.Danger,
@@ -237,7 +240,7 @@ fun ProductsScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "قيمة المخزون بسعر البيع",
+                                tr("قيمة المخزون بسعر البيع"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -257,27 +260,27 @@ fun ProductsScreen(
                 SearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "ابحث بالاسم أو الباركود أو الفئة…"
+                    placeholder = tr("ابحث بالاسم أو الباركود أو الفئة…")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         ProductFilterChip(
-                            label = "الكل (${products.size})",
+                            label = trf("الكل (%s)", products.size),
                             selected = filter == ProductFilter.ALL,
                             onClick = { filter = ProductFilter.ALL }
                         )
                     }
                     item {
                         ProductFilterChip(
-                            label = "قرب النفاد ($lowStockCount)",
+                            label = trf("قرب النفاد (%s)", lowStockCount),
                             selected = filter == ProductFilter.LOW_STOCK,
                             onClick = { filter = ProductFilter.LOW_STOCK }
                         )
                     }
                     item {
                         ProductFilterChip(
-                            label = "نفدت ($outOfStockCount)",
+                            label = trf("نفدت (%s)", outOfStockCount),
                             selected = filter == ProductFilter.OUT_OF_STOCK,
                             onClick = { filter = ProductFilter.OUT_OF_STOCK }
                         )
@@ -300,13 +303,13 @@ fun ProductsScreen(
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.Inventory,
-                            title = "لا توجد منتجات بعد",
+                            title = tr("لا توجد منتجات بعد"),
                             message = if (isManager) {
-                                "أضف أول منتج ليظهر في الكاشير والمخزون."
+                                tr("أضف أول منتج ليظهر في الكاشير والمخزون.")
                             } else {
-                                "لم يضف المدير أي منتجات بعد."
+                                tr("لم يضف المدير أي منتجات بعد.")
                             },
-                            actionLabel = if (isManager) "إضافة منتج" else null,
+                            actionLabel = if (isManager) tr("إضافة منتج") else null,
                             onAction = if (isManager) {
                                 {
                                     editing = null
@@ -323,8 +326,8 @@ fun ProductsScreen(
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.Inventory,
-                            title = "لا توجد منتجات مطابقة",
-                            message = "غيّر كلمة البحث أو الفلاتر المختارة."
+                            title = tr("لا توجد منتجات مطابقة"),
+                            message = tr("غيّر كلمة البحث أو الفلاتر المختارة.")
                         )
                     }
                 }
@@ -375,11 +378,11 @@ fun ProductsScreen(
                     )
                 }
             },
-            title = { Text("حذف المنتج") },
+            title = { Text(tr("حذف المنتج")) },
             text = {
                 Text(
-                    "هل تريد حذف \"${product.name}\" نهائياً من المخزون؟ " +
-                        "لن تتأثر عمليات البيع السابقة."
+                    trf("هل تريد حذف \"%s\" نهائياً من المخزون؟ ", product.name) +
+                        tr("لن تتأثر عمليات البيع السابقة.")
                 )
             },
             confirmButton = {
@@ -389,11 +392,11 @@ fun ProductsScreen(
                         toDelete = null
                     }
                 ) {
-                    Text("حذف نهائياً", color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) { Text("إلغاء") }
+                TextButton(onClick = { toDelete = null }) { Text(tr("إلغاء")) }
             }
         )
     }
@@ -500,9 +503,9 @@ private fun ProductListCard(
                 ) {
                     StatusPill(
                         text = when {
-                            outOfStock -> "نفد من المخزون"
-                            lowStock -> "قرب النفاد • ${product.stock}"
-                            else -> "المخزون ${product.stock}"
+                            outOfStock -> tr("نفد من المخزون")
+                            lowStock -> trf("قرب النفاد • %s", product.stock)
+                            else -> trf("المخزون %s", product.stock)
                         },
                         color = when {
                             outOfStock -> MzColors.Danger
@@ -517,7 +520,7 @@ private fun ProductListCard(
                     )
                     if (isManager) {
                         Text(
-                            "التكلفة",
+                            tr("التكلفة"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -536,7 +539,7 @@ private fun ProductListCard(
             Spacer(modifier = Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    "سعر البيع",
+                    tr("سعر البيع"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -556,7 +559,7 @@ private fun ProductListCard(
                         ) {
                             Icon(
                                 Icons.Filled.Edit,
-                                contentDescription = "تعديل ${product.name}",
+                                contentDescription = trf("تعديل %s", product.name),
                                 tint = MzColors.Accent
                             )
                         }
@@ -566,7 +569,7 @@ private fun ProductListCard(
                         ) {
                             Icon(
                                 Icons.Filled.Delete,
-                                contentDescription = "حذف ${product.name}",
+                                contentDescription = trf("حذف %s", product.name),
                                 tint = MzColors.Danger
                             )
                         }
@@ -631,11 +634,11 @@ private fun ProductEditorSheet(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        if (product == null) "إضافة منتج جديد" else "تعديل المنتج",
+                        if (product == null) tr("إضافة منتج جديد") else tr("تعديل المنتج"),
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        "بيانات المنتج والسعر والمخزون",
+                        tr("بيانات المنتج والسعر والمخزون"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -645,23 +648,23 @@ private fun ProductEditorSheet(
             AppTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = "اسم المنتج",
-                placeholder = "مثال: سكر 1 كيلو",
+                label = tr("اسم المنتج"),
+                placeholder = tr("مثال: سكر 1 كيلو"),
                 leadingIcon = Icons.Filled.Inventory,
-                isError = error == "اكتب اسم المنتج"
+                isError = error == tr("اكتب اسم المنتج")
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppTextField(
                     value = barcode,
                     onValueChange = { barcode = it },
-                    label = "الباركود",
+                    label = tr("الباركود"),
                     leadingIcon = Icons.Filled.QrCode2,
                     modifier = Modifier.weight(1f)
                 )
                 AppTextField(
                     value = category,
                     onValueChange = { category = it },
-                    label = "الفئة",
+                    label = tr("الفئة"),
                     leadingIcon = Icons.Filled.Category,
                     modifier = Modifier.weight(1f)
                 )
@@ -670,7 +673,7 @@ private fun ProductEditorSheet(
                 AppTextField(
                     value = cost,
                     onValueChange = { cost = it },
-                    label = "التكلفة (${currency.symbol})",
+                    label = trf("التكلفة (%s)", currency.symbol),
                     leadingIcon = Icons.Filled.Payments,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal
@@ -680,7 +683,7 @@ private fun ProductEditorSheet(
                 AppTextField(
                     value = price,
                     onValueChange = { price = it },
-                    label = "سعر البيع (${currency.symbol})",
+                    label = trf("سعر البيع (%s)", currency.symbol),
                     leadingIcon = Icons.Filled.Sell,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal
@@ -692,7 +695,7 @@ private fun ProductEditorSheet(
                 AppTextField(
                     value = stock,
                     onValueChange = { stock = it },
-                    label = "المخزون الحالي",
+                    label = tr("المخزون الحالي"),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number
                     ),
@@ -701,7 +704,7 @@ private fun ProductEditorSheet(
                 AppTextField(
                     value = threshold,
                     onValueChange = { threshold = it },
-                    label = "حد تنبيه النفاد",
+                    label = tr("حد تنبيه النفاد"),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number
                     ),
@@ -726,29 +729,29 @@ private fun ProductEditorSheet(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton(
-                    text = "إلغاء",
+                    text = tr("إلغاء"),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
-                    text = if (product == null) "إضافة المنتج" else "حفظ التعديلات",
+                    text = if (product == null) tr("إضافة المنتج") else tr("حفظ التعديلات"),
                     onClick = {
                         val costMinor = MoneyMath.parse(cost, currency.digits)
                         val priceMinor = MoneyMath.parse(price, currency.digits)
                         val stockValue = stock.toIntOrNull()
                         val thresholdValue = threshold.toIntOrNull()
                         when {
-                            name.isBlank() -> error = "اكتب اسم المنتج"
+                            name.isBlank() -> error = tr("اكتب اسم المنتج")
                             cost.isNotBlank() && costMinor == null ->
-                                error = "سعر التكلفة غير صحيح"
+                                error = tr("سعر التكلفة غير صحيح")
                             price.isNotBlank() && priceMinor == null ->
-                                error = "سعر البيع غير صحيح"
+                                error = tr("سعر البيع غير صحيح")
                             stock.isNotBlank() &&
                                 (stockValue == null || stockValue < 0) ->
-                                error = "المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر"
+                                error = tr("المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر")
                             threshold.isNotBlank() &&
                                 (thresholdValue == null || thresholdValue < 0) ->
-                                error = "حد التنبيه يجب أن يكون رقماً صحيحاً لا يقل عن صفر"
+                                error = tr("حد التنبيه يجب أن يكون رقماً صحيحاً لا يقل عن صفر")
                             else -> onSave(
                                 (product ?: Product(name = name)).copy(
                                     name = name.trim(),

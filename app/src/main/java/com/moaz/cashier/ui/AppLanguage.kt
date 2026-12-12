@@ -1,0 +1,66 @@
+package com.moaz.cashier.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/**
+ * App language (v1.5.0): Arabic (default, RTL) or English (LTR).
+ *
+ * UI strings are written in Arabic in code and passed through [tr]/[trf];
+ * when English is selected they are looked up in [Translations]. The same
+ * table is mirrored into res/values/strings.xml (Arabic) and
+ * res/values-en/strings.xml (English). [current] is Compose state, so
+ * switching language recomposes the whole UI instantly — no restart.
+ * Non-composable callers (ViewModel messages, auth errors) can use [tr]
+ * too; it simply reads the current value.
+ */
+object AppLanguage {
+    const val ARABIC = "ar"
+    const val ENGLISH = "en"
+
+    var current by mutableStateOf(ARABIC)
+
+    val isArabic: Boolean get() = current != ENGLISH
+}
+
+/** Translates an Arabic UI string to the current app language. */
+fun tr(arabic: String): String =
+    if (AppLanguage.isArabic) arabic else Translations.en[arabic] ?: arabic
+
+/**
+ * Translates an Arabic format string. The Arabic source uses %s
+ * placeholders in order; the English translation may reorder them with
+ * %1$s, %2$s … — both are filled from [args].
+ */
+fun trf(arabicFormat: String, vararg args: Any?): String {
+    val format = tr(arabicFormat)
+    if (args.isEmpty()) return format
+    return try {
+        // Normalize plain %s to positional so both locales behave alike.
+        var index = 0
+        val positional = Regex("%s").replace(format) { "%${++index}\$s" }
+        String.format(
+            java.util.Locale.US,
+            positional,
+            *args.map { it?.toString() ?: "" }.toTypedArray()
+        )
+    } catch (e: Exception) {
+        format
+    }
+}
+
+/** Currency name in the current app language (data keeps the Arabic name). */
+fun com.moaz.cashier.money.CurrencyInfo.displayName(): String =
+    if (AppLanguage.isArabic) {
+        nameAr
+    } else {
+        when (code) {
+            "SDG" -> "Sudanese pound"
+            "USD" -> "US dollar"
+            "EGP" -> "Egyptian pound"
+            "SAR" -> "Saudi riyal"
+            "AED" -> "UAE dirham"
+            else -> nameAr
+        }
+    }

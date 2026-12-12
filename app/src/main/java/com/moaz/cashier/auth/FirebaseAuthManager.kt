@@ -1,5 +1,8 @@
 package com.moaz.cashier.auth
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import android.content.Context
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
@@ -78,7 +81,7 @@ class FirebaseAuthManager(
         authCall {
             val result = auth.createUserWithEmailAndPassword(email, password).await()
             val user = result.user
-                ?: throw IllegalStateException("لم يتم إنشاء الحساب")
+                ?: throw IllegalStateException(tr("لم يتم إنشاء الحساب"))
             user.sendEmailVerification().await()
             user
         }
@@ -86,7 +89,7 @@ class FirebaseAuthManager(
     suspend fun login(email: String, password: String): Result<FirebaseUser> =
         authCall {
             val result = auth.signInWithEmailAndPassword(email, password).await()
-            result.user ?: throw IllegalStateException("تعذر تسجيل الدخول")
+            result.user ?: throw IllegalStateException(tr("تعذر تسجيل الدخول"))
         }
 
     /**
@@ -117,7 +120,7 @@ class FirebaseAuthManager(
                 .createUserWithEmailAndPassword(email, temporaryPassword)
                 .await()
             val employee = result.user
-                ?: throw IllegalStateException("لم يتم إنشاء حساب الموظف")
+                ?: throw IllegalStateException(tr("لم يتم إنشاء حساب الموظف"))
             val verificationSent = try {
                 employee.sendEmailVerification().await()
                 true
@@ -141,7 +144,7 @@ class FirebaseAuthManager(
     /** Re-sends the verification email to the signed-in user. */
     suspend fun resendVerification(): Result<Unit> = authCall {
         val user = auth.currentUser
-            ?: throw IllegalStateException("لا يوجد حساب مسجل الدخول")
+            ?: throw IllegalStateException(tr("لا يوجد حساب مسجل الدخول"))
         user.sendEmailVerification().await()
         Unit
     }
@@ -152,7 +155,7 @@ class FirebaseAuthManager(
      */
     suspend fun reloadAndCheckVerified(): Result<Boolean> = authCall {
         val user = auth.currentUser
-            ?: throw IllegalStateException("لا يوجد حساب مسجل الدخول")
+            ?: throw IllegalStateException(tr("لا يوجد حساب مسجل الدخول"))
         user.reload().await()
         auth.currentUser?.isEmailVerified == true
     }
@@ -169,30 +172,30 @@ class FirebaseAuthManager(
     /** Clear Arabic message for any auth failure. */
     fun arabicError(error: Throwable): String = when (error) {
         is FirebaseNetworkException ->
-            "لا يوجد اتصال بالإنترنت — تحقق من الشبكة وحاول مجدداً"
+            tr("لا يوجد اتصال بالإنترنت — تحقق من الشبكة وحاول مجدداً")
         is FirebaseAuthException -> when (error.errorCode) {
             "ERROR_INVALID_EMAIL" ->
-                "صيغة الإيميل غير صحيحة"
+                tr("صيغة الإيميل غير صحيحة")
             "ERROR_WEAK_PASSWORD" ->
-                "كلمة السر ضعيفة — اختر 6 أحرف أو أكثر"
+                tr("كلمة السر ضعيفة — اختر 6 أحرف أو أكثر")
             "ERROR_EMAIL_ALREADY_IN_USE" ->
-                "هذا الإيميل مسجل مسبقاً — سجّل الدخول أو استعد كلمة السر"
+                tr("هذا الإيميل مسجل مسبقاً — سجّل الدخول أو استعد كلمة السر")
             "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" ->
-                "الإيميل أو كلمة السر غير صحيحة"
+                tr("الإيميل أو كلمة السر غير صحيحة")
             "ERROR_USER_NOT_FOUND" ->
-                "لا يوجد حساب بهذا الإيميل — أنشئ حساباً جديداً"
+                tr("لا يوجد حساب بهذا الإيميل — أنشئ حساباً جديداً")
             "ERROR_USER_DISABLED" ->
-                "هذا الحساب معطّل — تواصل مع الدعم"
+                tr("هذا الحساب معطّل — تواصل مع الدعم")
             "ERROR_TOO_MANY_REQUESTS" ->
-                "محاولات كثيرة — انتظر قليلاً ثم حاول مجدداً"
+                tr("محاولات كثيرة — انتظر قليلاً ثم حاول مجدداً")
             "ERROR_OPERATION_NOT_ALLOWED" ->
-                "تسجيل الدخول بالإيميل غير مفعّل في إعدادات Firebase"
+                tr("تسجيل الدخول بالإيميل غير مفعّل في إعدادات Firebase")
             "ERROR_NETWORK_REQUEST_FAILED" ->
-                "لا يوجد اتصال بالإنترنت — تحقق من الشبكة وحاول مجدداً"
-            else -> "حدث خطأ غير متوقع — حاول مجدداً"
+                tr("لا يوجد اتصال بالإنترنت — تحقق من الشبكة وحاول مجدداً")
+            else -> tr("حدث خطأ غير متوقع — حاول مجدداً")
         }
         else -> error.message?.takeIf { it.isNotBlank() }
-            ?: "حدث خطأ غير متوقع — حاول مجدداً"
+            ?: tr("حدث خطأ غير متوقع — حاول مجدداً")
     }
 
     /** Like runCatching, but never swallows coroutine cancellation. */

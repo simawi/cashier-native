@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import android.util.Patterns
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -140,12 +143,12 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                     iconSize = 32.dp
                 )
                 Text(
-                    "أكّد إيميلك",
+                    tr("أكّد إيميلك"),
                     style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    "أرسلنا رابط تأكيد إلى:",
+                    tr("أرسلنا رابط تأكيد إلى:"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -159,9 +162,9 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "افتح بريدك الإلكتروني ودوس على رابط التأكيد، " +
-                        "وبعدها ارجع هنا ودوس «لقد أكدت حسابي». " +
-                        "لو ما وصلك الإيميل، شوف مجلد الرسائل غير المرغوبة (Spam).",
+                    tr("افتح بريدك الإلكتروني ودوس على رابط التأكيد، ") +
+                        tr("وبعدها ارجع هنا ودوس «لقد أكدت حسابي». ") +
+                        tr("لو ما وصلك الإيميل، شوف مجلد الرسائل غير المرغوبة (Spam)."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -169,7 +172,7 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                 error?.let { AuthErrorBanner(it) }
                 info?.let { AuthSuccessBanner(it) }
                 PrimaryButton(
-                    text = "لقد أكدت حسابي",
+                    text = tr("لقد أكدت حسابي"),
                     onClick = {
                         if (checking) return@PrimaryButton
                         checking = true
@@ -181,8 +184,8 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                                 verified -> Unit // gate resolves the local role mapping
                                 message != null -> error = message
                                 else -> error =
-                                    "لسه ما تأكد الإيميل — افتح رابط التأكيد " +
-                                        "في بريدك أولاً ثم حاول مجدداً"
+                                    tr("لسه ما تأكد الإيميل — افتح رابط التأكيد ") +
+                                        tr("في بريدك أولاً ثم حاول مجدداً")
                             }
                         }
                     },
@@ -192,9 +195,9 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                 )
                 SecondaryButton(
                     text = when {
-                        resending -> "جارٍ الإرسال…"
-                        cooldown > 0 -> "إعادة الإرسال بعد $cooldown ثانية"
-                        else -> "إعادة إرسال رابط التأكيد"
+                        resending -> tr("جارٍ الإرسال…")
+                        cooldown > 0 -> trf("إعادة الإرسال بعد %s ثانية", cooldown)
+                        else -> tr("إعادة إرسال رابط التأكيد")
                     },
                     onClick = {
                         if (resending || cooldown > 0) return@SecondaryButton
@@ -205,7 +208,7 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                             resending = false
                             if (message == null) {
                                 cooldown = 60
-                                info = "أرسلنا رابط تأكيد جديد إلى إيميلك"
+                                info = tr("أرسلنا رابط تأكيد جديد إلى إيميلك")
                             } else {
                                 error = message
                             }
@@ -225,7 +228,7 @@ fun VerifyEmailScreen(viewModel: CashierViewModel, email: String) {
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("تسجيل الخروج واستخدام حساب آخر")
+                    Text(tr("تسجيل الخروج واستخدام حساب آخر"))
                 }
             }
         }
@@ -249,8 +252,8 @@ private fun LoginForm(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuthFormHeader(
-                title = "تسجيل الدخول",
-                subtitle = "ادخل بإيميلك وكلمة السر للمتابعة"
+                title = tr("تسجيل الدخول"),
+                subtitle = tr("ادخل بإيميلك وكلمة السر للمتابعة")
             )
             EmailField(
                 value = email,
@@ -260,17 +263,17 @@ private fun LoginForm(
             PasswordField(
                 value = password,
                 onValueChange = { password = it },
-                label = "كلمة السر",
+                label = tr("كلمة السر"),
                 enabled = !loading
             )
             error?.let { AuthErrorBanner(it) }
             PrimaryButton(
-                text = "دخول",
+                text = tr("دخول"),
                 onClick = {
                     if (loading) return@PrimaryButton
                     error = validateEmail(email)
                     if (error == null && password.isEmpty()) {
-                        error = "اكتب كلمة السر"
+                        error = tr("اكتب كلمة السر")
                     }
                     if (error != null) return@PrimaryButton
                     loading = true
@@ -290,10 +293,10 @@ private fun LoginForm(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(onClick = onForgot, enabled = !loading) {
-                    Text("نسيت كلمة السر؟")
+                    Text(tr("نسيت كلمة السر؟"))
                 }
                 TextButton(onClick = onRegister, enabled = !loading) {
-                    Text("إنشاء حساب جديد")
+                    Text(tr("إنشاء حساب جديد"))
                 }
             }
         }
@@ -317,8 +320,8 @@ private fun RegisterForm(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuthFormHeader(
-                title = "إنشاء حساب المدير",
-                subtitle = "أول حساب على الجهاز يصبح المدير — حيوصلك رابط تأكيد على إيميلك"
+                title = tr("إنشاء حساب المدير"),
+                subtitle = tr("أول حساب على الجهاز يصبح المدير — حيوصلك رابط تأكيد على إيميلك")
             )
             EmailField(
                 value = email,
@@ -328,26 +331,26 @@ private fun RegisterForm(
             PasswordField(
                 value = password,
                 onValueChange = { password = it },
-                label = "كلمة السر (6 أحرف أو أكثر)",
+                label = tr("كلمة السر (6 أحرف أو أكثر)"),
                 enabled = !loading
             )
             PasswordField(
                 value = confirmPassword,
                 onValueChange = { confirmPassword = it },
-                label = "تأكيد كلمة السر",
+                label = tr("تأكيد كلمة السر"),
                 enabled = !loading
             )
             error?.let { AuthErrorBanner(it) }
             PrimaryButton(
-                text = "إنشاء الحساب",
+                text = tr("إنشاء الحساب"),
                 onClick = {
                     if (loading) return@PrimaryButton
                     error = validateEmail(email)
                         ?: when {
                             password.length < 6 ->
-                                "كلمة السر يجب أن تكون 6 أحرف أو أكثر"
+                                tr("كلمة السر يجب أن تكون 6 أحرف أو أكثر")
                             password != confirmPassword ->
-                                "كلمة السر وتأكيدها غير متطابقين"
+                                tr("كلمة السر وتأكيدها غير متطابقين")
                             else -> null
                         }
                     if (error != null) return@PrimaryButton
@@ -368,12 +371,12 @@ private fun RegisterForm(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "عندك حساب؟",
+                    tr("عندك حساب؟"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TextButton(onClick = onLogin, enabled = !loading) {
-                    Text("سجّل الدخول")
+                    Text(tr("سجّل الدخول"))
                 }
             }
         }
@@ -396,8 +399,8 @@ private fun ForgotPasswordForm(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuthFormHeader(
-                title = "استعادة كلمة السر",
-                subtitle = "اكتب إيميلك وحنرسل ليك رابط تعيين كلمة سر جديدة"
+                title = tr("استعادة كلمة السر"),
+                subtitle = tr("اكتب إيميلك وحنرسل ليك رابط تعيين كلمة سر جديدة")
             )
             EmailField(
                 value = email,
@@ -407,11 +410,11 @@ private fun ForgotPasswordForm(
             error?.let { AuthErrorBanner(it) }
             if (sent) {
                 AuthSuccessBanner(
-                    "أرسلنا رابط استعادة كلمة السر إلى إيميلك — افتحه واتبع الخطوات"
+                    tr("أرسلنا رابط استعادة كلمة السر إلى إيميلك — افتحه واتبع الخطوات")
                 )
             }
             PrimaryButton(
-                text = "إرسال رابط الاستعادة",
+                text = tr("إرسال رابط الاستعادة"),
                 onClick = {
                     if (loading) return@PrimaryButton
                     error = validateEmail(email)
@@ -432,7 +435,7 @@ private fun ForgotPasswordForm(
                 horizontalArrangement = Arrangement.Center
             ) {
                 TextButton(onClick = onBack, enabled = !loading) {
-                    Text("رجوع لتسجيل الدخول")
+                    Text(tr("رجوع لتسجيل الدخول"))
                 }
             }
         }
@@ -486,9 +489,9 @@ private fun AuthScaffold(
                         painter = painterResource(
                             R.drawable.file_000000007d488211985af202f3499654
                         ),
-                        contentDescription = "شعار CASHIER by MZ",
+                        contentDescription = tr("شعار CASHIER by MZ"),
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.width(292.dp)
+                        modifier = Modifier.width(238.dp)
                     )
                 }
                 Spacer(modifier = Modifier.height(20.dp))
@@ -523,10 +526,34 @@ private fun AuthScaffold(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        "تسجيل الدخول مرة واحدة — بعدها يعمل التطبيق دون إنترنت",
+                        tr("تسجيل الدخول مرة واحدة — بعدها يعمل التطبيق دون إنترنت"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                val language by viewModel.language.collectAsState()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilterChip(
+                        selected = language !=
+                            com.moaz.cashier.ui.AppLanguage.ENGLISH,
+                        onClick = {
+                            viewModel.saveLanguage(
+                                com.moaz.cashier.ui.AppLanguage.ARABIC
+                            )
+                        },
+                        label = { Text("العربية") }
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = language ==
+                            com.moaz.cashier.ui.AppLanguage.ENGLISH,
+                        onClick = {
+                            viewModel.saveLanguage(
+                                com.moaz.cashier.ui.AppLanguage.ENGLISH
+                            )
+                        },
+                        label = { Text("English") }
                     )
                 }
             }
@@ -556,7 +583,7 @@ private fun EmailField(
     AppTextField(
         value = value,
         onValueChange = onValueChange,
-        label = "الإيميل",
+        label = tr("الإيميل"),
         placeholder = "name@example.com",
         leadingIcon = Icons.Filled.Email,
         keyboardOptions = KeyboardOptions(
@@ -590,9 +617,9 @@ private fun PasswordField(
                         Icons.Filled.Visibility
                     },
                     contentDescription = if (visible) {
-                        "إخفاء كلمة السر"
+                        tr("إخفاء كلمة السر")
                     } else {
-                        "إظهار كلمة السر"
+                        tr("إظهار كلمة السر")
                     }
                 )
             }
@@ -614,9 +641,9 @@ private fun PasswordField(
 private fun validateEmail(email: String): String? {
     val trimmed = email.trim()
     return when {
-        trimmed.isEmpty() -> "اكتب الإيميل"
+        trimmed.isEmpty() -> tr("اكتب الإيميل")
         !Patterns.EMAIL_ADDRESS.matcher(trimmed).matches() ->
-            "صيغة الإيميل غير صحيحة"
+            tr("صيغة الإيميل غير صحيحة")
         else -> null
     }
 }
@@ -638,9 +665,9 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AuthFormHeader(
-                    title = "إعداد حساب المدير",
-                    subtitle = "إيميلك تأكد بنجاح. اكتب اسمك عشان نكمل إعداد " +
-                        "حساب المدير على هذا الجهاز."
+                    title = tr("إعداد حساب المدير"),
+                    subtitle = tr("إيميلك تأكد بنجاح. اكتب اسمك عشان نكمل إعداد ") +
+                        tr("حساب المدير على هذا الجهاز.")
                 )
                 Text(
                     email,
@@ -652,18 +679,18 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                 AppTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = "اسم المدير",
+                    label = tr("اسم المدير"),
                     leadingIcon = Icons.Filled.Person,
                     enabled = !loading,
                     modifier = Modifier.fillMaxWidth()
                 )
                 error?.let { AuthErrorBanner(it) }
                 PrimaryButton(
-                    text = "إنشاء حساب المدير والدخول",
+                    text = tr("إنشاء حساب المدير والدخول"),
                     onClick = {
                         if (loading) return@PrimaryButton
                         if (name.isBlank()) {
-                            error = "اكتب اسم المدير"
+                            error = tr("اكتب اسم المدير")
                             return@PrimaryButton
                         }
                         loading = true
@@ -688,7 +715,7 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("تسجيل الخروج واستخدام حساب آخر")
+                    Text(tr("تسجيل الخروج واستخدام حساب آخر"))
                 }
             }
         }
@@ -730,7 +757,7 @@ fun BlockedAccountScreen(viewModel: CashierViewModel, message: String) {
                     )
                 }
                 PrimaryButton(
-                    text = "تسجيل الخروج",
+                    text = tr("تسجيل الخروج"),
                     onClick = { viewModel.firebaseSignOut() },
                     modifier = Modifier.fillMaxWidth(),
                     icon = Icons.Filled.Logout

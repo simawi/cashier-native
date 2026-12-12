@@ -1,5 +1,10 @@
 package com.moaz.cashier.sync
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.moaz.cashier.data.AppDatabase
 import com.moaz.cashier.data.CurrencyRate
 import com.moaz.cashier.data.Customer
@@ -11,13 +16,16 @@ import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.data.Setting
 import com.moaz.cashier.data.SettingKeys
 import com.moaz.cashier.data.SyncOps
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Outcome of one sync attempt, shown to the manager in Settings. */
 sealed class SyncResult {
-    /** No Supabase URL/key saved yet — the app stays fully offline. */
-    object NotConfigured : SyncResult()
+    /** No signed-in owner account — sync cannot run. */
+    object NotSignedIn : SyncResult()
 
     data class Success(val pushed: Int, val pulled: Int) : SyncResult()
 
@@ -28,64 +36,103 @@ sealed class SyncResult {
 }
 
 /**
- * Offline-first sync engine.
+ * Offline-first cloud sync engine backed by Cloud Firestore (v1.5.0).
  *
  * Local changes are recorded in the sync_queue outbox by the repository, in
  * the same transaction as the change. This engine is the only place that
  * talks to the network:
- *  - PUSH: sends pending outbox rows to Supabase (upsert/delete), marking
- *    each row synced; stops at the first failure and records the error.
- *  - PULL: fetches each table and applies rows locally by id
+ *  - PUSH: writes pending outbox rows to Firestore, marking each row synced;
+ *    stops at the first failure and records the error on that row.
+ *  - PULL: fetches each collection and applies documents locally by id
  *    (last-write-wins; deletes made on other devices are not propagated).
+ *    Pulled rows are written through the DAOs directly, bypassing the
+ *    repository, so they are never queued back into the outbox.
  *
- * Without a configured Supabase project it returns [SyncResult.NotConfigured]
- * immediately. It never throws and never blocks sales: callers run it in a
- * background coroutine and only display the result.
+ * Data layout: shops/{ownerUid}/{collection}/{docId}, where collection is
+ * the outbox entityType (products, customers, sales, sale_items, expenses,
+ * payments, currencies) and docId is the entityId as a string — except
+ * currencies, whose docId is the currency code taken from the payload.
+ * Document fields are the parsed JSON payload map (numbers stay [Long]).
+ * Security rules (see README) only let the signed-in owner read/write
+ * shops/{their own uid}/**, so [ownerUid] must be the UID of the account
+ * currently signed in to Firebase Auth on this device.
  *
- * Known stub limitations (see README): row ids are local autoincrement
- * values, so two devices can collide; real multi-device sync needs UUIDs,
- * updated-at timestamps and Supabase RLS policies.
+ * Firestore offline persistence is left at its default (enabled). A write
+ * that times out here may therefore still land on the server later; that is
+ * harmless because the outbox row stays pending and the next sync re-sends
+ * the same set/delete, which is idempotent. The 20s timeouts only guard
+ * the UI from hanging while offline.
+ *
+ * It never throws (other than coroutine cancellation) and never blocks
+ * sales: callers run it in a background coroutine and only display the
+ * result. If Firestore is not enabled in the Firebase Console yet, or the
+ * device is offline, it returns [SyncResult.Failed]/[SyncResult.Partial]
+ * with a short Arabic message and the app keeps working fully offline.
+ *
+ * Known limitation (see README): row ids are local autoincrement values,
+ * so two devices can collide; single-device backup/restore is the safe
+ * use until UUIDs and updated-at timestamps exist.
  */
 class SyncEngine(private val db: AppDatabase) {
 
-    suspend fun syncNow(): SyncResult = withContext(Dispatchers.IO) {
-        val url = db.settingDao().get(SettingKeys.SUPABASE_URL).orEmpty()
-        val anonKey = db.settingDao().get(SettingKeys.SUPABASE_ANON_KEY).orEmpty()
-        val client = SupabaseClient(url, anonKey)
-        if (!client.isConfigured) return@withContext SyncResult.NotConfigured
+    suspend fun syncNow(ownerUid: String): SyncResult = withContext(Dispatchers.IO) {
+        if (ownerUid.isBlank()) return@withContext SyncResult.NotSignedIn
 
         var pushed = 0
         var pulled = 0
         try {
+            val shop = FirebaseFirestore.getInstance()
+                .collection("shops").document(ownerUid)
+
             // ---- PUSH pending outbox rows, oldest first ----
             val pending = db.syncQueueDao().pending(limit = 200)
             for (entry in pending) {
-                val result = when (entry.operation) {
-                    SyncOps.DELETE -> client.delete(entry.entityType, entry.entityId)
-                    else -> client.upsert(entry.entityType, entry.payload)
-                }
-                if (result.isSuccess) {
-                    db.syncQueueDao().markSynced(entry.id, System.currentTimeMillis())
-                    pushed++
-                } else {
-                    val error = result.exceptionOrNull()?.message ?: "sync failed"
+                val payload = JsonUtil.parse(entry.payload) as? Map<*, *>
+                val docId = docIdFor(entry.entityType, entry.entityId, payload)
+                if (payload == null || docId == null) {
+                    val error = tr("بيانات مزامنة غير صالحة")
                     db.syncQueueDao().recordFailure(entry.id, error)
                     return@withContext SyncResult.Partial(pushed, pulled, error)
                 }
+                val doc = shop.collection(entry.entityType).document(docId)
+                // withTimeoutOrNull: Firestore calls can hang while offline.
+                // A timeout returns null and is treated as a failure; the
+                // outbox row stays pending for the next attempt.
+                val failure: String? = try {
+                    val done = withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
+                        if (entry.operation == SyncOps.DELETE) {
+                            doc.delete().await()
+                        } else {
+                            @Suppress("UNCHECKED_CAST")
+                            val data = payload as Map<String, Any>
+                            doc.set(data).await()
+                        }
+                        true
+                    }
+                    // done == null means the call timed out (offline).
+                    if (done == true) null else OFFLINE_MESSAGE
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    friendlyError(e)
+                }
+                if (failure == null) {
+                    db.syncQueueDao().markSynced(entry.id, System.currentTimeMillis())
+                    pushed++
+                } else {
+                    // Stop at the first failure; the queue keeps the rest.
+                    db.syncQueueDao().recordFailure(entry.id, failure)
+                    return@withContext SyncResult.Partial(pushed, pulled, failure)
+                }
             }
 
-            // ---- PULL remote rows and apply by id ----
-            for (table in PULL_TABLES) {
-                val result = client.fetchAll(table)
-                if (result.isFailure) {
-                    val error = result.exceptionOrNull()?.message ?: "pull failed"
-                    return@withContext if (pushed > 0 || pulled > 0) {
-                        SyncResult.Partial(pushed, pulled, error)
-                    } else {
-                        SyncResult.Failed(error)
-                    }
-                }
-                pulled += applyPulledRows(table, result.getOrDefault("[]"))
+            // ---- PULL remote documents and apply by id ----
+            for (collection in PULL_COLLECTIONS) {
+                val snapshot = withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
+                    shop.collection(collection).get().await()
+                } ?: return@withContext failureResult(pushed, pulled, OFFLINE_MESSAGE)
+                val rows = snapshot.documents.mapNotNull { it.data }
+                pulled += applyPulledRows(collection, rows)
             }
 
             db.settingDao().upsert(
@@ -96,23 +143,63 @@ class SyncEngine(private val db: AppDatabase) {
                 System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
             )
             SyncResult.Success(pushed, pulled)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (pushed > 0 || pulled > 0) {
-                SyncResult.Partial(pushed, pulled, e.message ?: "sync failed")
-            } else {
-                SyncResult.Failed(e.message ?: "sync failed")
-            }
+            failureResult(pushed, pulled, friendlyError(e))
         }
     }
 
-    /** Applies one table's pulled JSON array locally. Returns rows applied. */
-    private suspend fun applyPulledRows(table: String, json: String): Int {
-        val parsed = JsonUtil.parse(json) as? List<*> ?: return 0
+    private fun failureResult(pushed: Int, pulled: Int, error: String): SyncResult =
+        if (pushed > 0 || pulled > 0) {
+            SyncResult.Partial(pushed, pulled, error)
+        } else {
+            SyncResult.Failed(error)
+        }
+
+    /**
+     * Firestore document id for an outbox row: the entityId as a string,
+     * except currencies whose id is the currency code inside the payload
+     * (their outbox entityId is always 0). Null if a currency payload has
+     * no usable code.
+     */
+    private fun docIdFor(entityType: String, entityId: Long, payload: Map<*, *>?): String? =
+        if (entityType == "currencies") {
+            (payload?.get("code") as? String)?.takeIf { it.isNotBlank() }
+                ?: entityId.takeIf { it != 0L }?.toString()
+        } else {
+            entityId.toString()
+        }
+
+    /** Short Arabic message for a sync failure; never leaks raw exceptions. */
+    private fun friendlyError(e: Exception): String {
+        val code = (e as? FirebaseFirestoreException)?.code
+        return when (code) {
+            // Firestore not created in the console yet, rules not published,
+            // or the signed-in account does not own shops/{ownerUid}.
+            FirebaseFirestoreException.Code.PERMISSION_DENIED,
+            FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                tr("المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console")
+            FirebaseFirestoreException.Code.UNAVAILABLE -> OFFLINE_MESSAGE
+            else -> tr("فشلت المزامنة، حاول مرة أخرى") +
+                (code?.let { " (${it.name})" } ?: "")
+        }
+    }
+
+    /**
+     * Applies one collection's pulled documents locally. Returns rows
+     * applied. Firestore returns Long/Double/String/Boolean values, which
+     * the field helpers below already handle. Direct DAO upserts bypass
+     * the repository, so pulled rows are not queued back into the outbox.
+     */
+    private suspend fun applyPulledRows(
+        collection: String,
+        rows: List<Map<String, Any?>>
+    ): Int {
         var applied = 0
-        for (item in parsed) {
-            val row = item as? Map<*, *> ?: continue
+        for (row in rows) {
             try {
-                when (table) {
+                when (collection) {
                     "currencies" -> db.currencyDao().upsert(
                         CurrencyRate(
                             code = row.stringField("code") ?: continue,
@@ -194,8 +281,10 @@ class SyncEngine(private val db: AppDatabase) {
                     else -> continue
                 }
                 applied++
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                // Skip a malformed row; never let pull crash the app.
+                // Skip a malformed document; never let pull crash the app.
             }
         }
         return applied
@@ -235,9 +324,15 @@ class SyncEngine(private val db: AppDatabase) {
 
     companion object {
         /** Pull order respects references (sales before their items). */
-        private val PULL_TABLES = listOf(
+        private val PULL_COLLECTIONS = listOf(
             "currencies", "products", "customers",
             "sales", "sale_items", "expenses", "payments"
         )
+
+        /** Per-call network timeout so offline sync never hangs the UI. */
+        private const val NETWORK_TIMEOUT_MS = 20_000L
+
+        private const val OFFLINE_MESSAGE =
+            tr("لا يوجد اتصال بالإنترنت — ستتم المزامنة لاحقاً")
     }
 }

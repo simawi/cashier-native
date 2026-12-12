@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -150,7 +153,7 @@ fun CustomersScreen(
             ) {
                 Icon(Icons.Filled.PersonAdd, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("عميل جديد")
+                Text(tr("عميل جديد"))
             }
         }
     ) { padding ->
@@ -166,11 +169,11 @@ fun CustomersScreen(
         ) {
             item {
                 ScreenHeader(
-                    title = "العملاء والديون",
-                    subtitle = "متابعة أرصدة العملاء وتسجيل الدفعات",
+                    title = tr("العملاء والديون"),
+                    subtitle = tr("متابعة أرصدة العملاء وتسجيل الدفعات"),
                     trailing = {
                         StatusPill(
-                            text = "${customers.size} عميل",
+                            text = trf("%s عميل", customers.size),
                             color = MzColors.Accent,
                             icon = Icons.Filled.People
                         )
@@ -200,7 +203,7 @@ fun CustomersScreen(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                "إجمالي الديون المستحقة",
+                                tr("إجمالي الديون المستحقة"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -237,7 +240,7 @@ fun CustomersScreen(
                                 )
                             )
                             Text(
-                                "عميل لديه دين",
+                                tr("عميل لديه دين"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -249,27 +252,27 @@ fun CustomersScreen(
                 SearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "ابحث باسم العميل أو رقم الهاتف…"
+                    placeholder = tr("ابحث باسم العميل أو رقم الهاتف…")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         CustomerFilterChip(
-                            label = "الكل (${customers.size})",
+                            label = trf("الكل (%s)", customers.size),
                             selected = filter == CustomerFilter.ALL,
                             onClick = { filter = CustomerFilter.ALL }
                         )
                     }
                     item {
                         CustomerFilterChip(
-                            label = "لديهم دين ($customersWithDebt)",
+                            label = trf("لديهم دين (%s)", customersWithDebt),
                             selected = filter == CustomerFilter.WITH_DEBT,
                             onClick = { filter = CustomerFilter.WITH_DEBT }
                         )
                     }
                     item {
                         CustomerFilterChip(
-                            label = "بدون دين (${customers.size - customersWithDebt})",
+                            label = trf("بدون دين (%s)", customers.size - customersWithDebt),
                             selected = filter == CustomerFilter.NO_DEBT,
                             onClick = { filter = CustomerFilter.NO_DEBT }
                         )
@@ -282,9 +285,9 @@ fun CustomersScreen(
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.People,
-                            title = "لا يوجد عملاء بعد",
-                            message = "أضف أول عميل لمتابعة مشترياته وديونه ودفعاته.",
-                            actionLabel = "إضافة عميل",
+                            title = tr("لا يوجد عملاء بعد"),
+                            message = tr("أضف أول عميل لمتابعة مشترياته وديونه ودفعاته."),
+                            actionLabel = tr("إضافة عميل"),
                             onAction = { showAdd = true }
                         )
                     }
@@ -294,8 +297,8 @@ fun CustomersScreen(
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.People,
-                            title = "لا يوجد عملاء مطابقون",
-                            message = "غيّر كلمة البحث أو فلتر الديون المختار."
+                            title = tr("لا يوجد عملاء مطابقون"),
+                            message = tr("غيّر كلمة البحث أو فلتر الديون المختار.")
                         )
                     }
                 }
@@ -319,7 +322,7 @@ fun CustomersScreen(
             onDismiss = { showAdd = false },
             onSave = { customer ->
                 viewModel.saveCustomer(customer)
-                viewModel.showMessage("تمت إضافة العميل")
+                viewModel.showMessage(tr("تمت إضافة العميل"))
                 showAdd = false
             }
         )
@@ -358,11 +361,11 @@ fun CustomersScreen(
                     )
                 }
             },
-            title = { Text("حذف العميل") },
+            title = { Text(tr("حذف العميل")) },
             text = {
                 Text(
-                    "هل تريد حذف \"${customer.name}\" نهائياً؟ " +
-                        "راجع رصيد الدين قبل الحذف."
+                    trf("هل تريد حذف \"%s\" نهائياً؟ ", customer.name) +
+                        tr("راجع رصيد الدين قبل الحذف.")
                 )
             },
             confirmButton = {
@@ -372,11 +375,11 @@ fun CustomersScreen(
                         toDelete = null
                     }
                 ) {
-                    Text("حذف نهائياً", color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) { Text("إلغاء") }
+                TextButton(onClick = { toDelete = null }) { Text(tr("إلغاء")) }
             }
         )
     }
@@ -457,13 +460,13 @@ private fun CustomerCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 if (debtMinor > 0) {
                     StatusPill(
-                        text = "عليه دين",
+                        text = tr("عليه دين"),
                         color = MzColors.Danger,
                         icon = Icons.Filled.Payments
                     )
                 } else {
                     StatusPill(
-                        text = "لا يوجد دين",
+                        text = tr("لا يوجد دين"),
                         color = MzColors.Success,
                         icon = Icons.Filled.CheckCircle
                     )
@@ -472,7 +475,7 @@ private fun CustomerCard(
             Spacer(modifier = Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    "الرصيد المستحق",
+                    tr("الرصيد المستحق"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -497,7 +500,7 @@ private fun CustomerCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("تسجيل دفعة")
+                            Text(tr("تسجيل دفعة"))
                         }
                     }
                     if (isManager) {
@@ -507,7 +510,7 @@ private fun CustomerCard(
                         ) {
                             Icon(
                                 Icons.Filled.Delete,
-                                contentDescription = "حذف ${customer.name}",
+                                contentDescription = trf("حذف %s", customer.name),
                                 tint = MzColors.Danger
                             )
                         }
@@ -546,41 +549,41 @@ private fun AddCustomerSheet(
         ) {
             SheetTitle(
                 icon = Icons.Filled.PersonAdd,
-                title = "إضافة عميل جديد",
-                subtitle = "بيانات العميل لمتابعة الدين والدفعات"
+                title = tr("إضافة عميل جديد"),
+                subtitle = tr("بيانات العميل لمتابعة الدين والدفعات")
             )
             AppTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = "اسم العميل",
+                label = tr("اسم العميل"),
                 leadingIcon = Icons.Filled.Person,
                 isError = error != null && name.isBlank()
             )
             AppTextField(
                 value = phone,
                 onValueChange = { phone = it },
-                label = "رقم الهاتف",
+                label = tr("رقم الهاتف"),
                 leadingIcon = Icons.Filled.Phone,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
             )
             AppTextField(
                 value = note,
                 onValueChange = { note = it },
-                label = "ملاحظة (اختياري)",
+                label = tr("ملاحظة (اختياري)"),
                 singleLine = false
             )
             error?.let { ErrorBanner(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton(
-                    text = "إلغاء",
+                    text = tr("إلغاء"),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
-                    text = "حفظ العميل",
+                    text = tr("حفظ العميل"),
                     onClick = {
                         if (name.isBlank()) {
-                            error = "اكتب اسم العميل"
+                            error = tr("اكتب اسم العميل")
                         } else {
                             onSave(
                                 Customer(
@@ -630,7 +633,7 @@ private fun RecordPaymentSheet(
         ) {
             SheetTitle(
                 icon = Icons.Filled.Payments,
-                title = "تسجيل دفعة",
+                title = tr("تسجيل دفعة"),
                 subtitle = customer.name
             )
             AppCard(
@@ -643,7 +646,7 @@ private fun RecordPaymentSheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "الدين الحالي",
+                            tr("الدين الحالي"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -661,7 +664,7 @@ private fun RecordPaymentSheet(
             AppTextField(
                 value = amount,
                 onValueChange = { amount = it },
-                label = "مبلغ الدفعة (${currency.symbol})",
+                label = trf("مبلغ الدفعة (%s)", currency.symbol),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal
@@ -674,14 +677,14 @@ private fun RecordPaymentSheet(
                     onClick = {
                         amount = MoneyMath.formatPlain(debtMinor, currency.digits)
                     },
-                    label = { Text("سداد كامل الدين") }
+                    label = { Text(tr("سداد كامل الدين")) }
                 )
                 FilterChip(
                     selected = amountMinor == debtMinor / 2 && amount.isNotBlank(),
                     onClick = {
                         amount = MoneyMath.formatPlain(debtMinor / 2, currency.digits)
                     },
-                    label = { Text("نصف الدين") }
+                    label = { Text(tr("نصف الدين")) }
                 )
             }
             if (amount.isNotBlank() && amountMinor > 0) {
@@ -700,9 +703,9 @@ private fun RecordPaymentSheet(
                     ) {
                         Text(
                             if (remainingMinor == 0L) {
-                                "سيُسدد الدين بالكامل"
+                                tr("سيُسدد الدين بالكامل")
                             } else {
-                                "المتبقي بعد الدفعة"
+                                tr("المتبقي بعد الدفعة")
                             },
                             modifier = Modifier.weight(1f),
                             fontWeight = FontWeight.Bold
@@ -722,16 +725,16 @@ private fun RecordPaymentSheet(
             error?.let { ErrorBanner(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton(
-                    text = "إلغاء",
+                    text = tr("إلغاء"),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
-                    text = "حفظ الدفعة",
+                    text = tr("حفظ الدفعة"),
                     onClick = {
                         val valueMinor = MoneyMath.parse(amount, currency.digits)
                         if (valueMinor == null || valueMinor <= 0) {
-                            error = "أدخل مبلغاً صحيحاً أكبر من صفر"
+                            error = tr("أدخل مبلغاً صحيحاً أكبر من صفر")
                         } else {
                             onSave(valueMinor)
                         }

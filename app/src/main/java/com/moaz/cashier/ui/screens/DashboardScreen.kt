@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -126,12 +130,23 @@ fun DashboardScreen(
     val todayReport = report?.takeIf {
         reportPeriod == CashierViewModel.ReportPeriod.TODAY
     }
-    val dateText = remember {
-        SimpleDateFormat("EEEE، d MMMM yyyy", Locale("ar")).format(Date())
+    val dateText = remember(com.moaz.cashier.ui.AppLanguage.current) {
+        SimpleDateFormat(
+            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                "EEEE، d MMMM yyyy"
+            } else {
+                "EEEE, d MMMM yyyy"
+            },
+            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                Locale("ar")
+            } else {
+                Locale.ENGLISH
+            }
+        ).format(Date())
     }
-    val greeting = remember {
+    val greeting = remember(com.moaz.cashier.ui.AppLanguage.current) {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        if (hour < 12) "صباح الخير" else "مساء الخير"
+        if (hour < 12) tr("صباح الخير") else tr("مساء الخير")
     }
 
     LazyColumn(
@@ -145,7 +160,7 @@ fun DashboardScreen(
                 userName = user.name,
                 shopName = shopName,
                 dateText = dateText,
-                salesLabel = if (isManager) "مبيعات اليوم" else "مبيعاتك اليوم",
+                salesLabel = if (isManager) tr("مبيعات اليوم") else tr("مبيعاتك اليوم"),
                 salesMinor = todaySalesMinor,
                 salesCount = heroSales.size,
                 currency = baseCurrency
@@ -154,23 +169,23 @@ fun DashboardScreen(
 
         item {
             SectionHeader(
-                title = "إجراءات سريعة",
-                subtitle = "ابدأ أهم عملية في ثوانٍ"
+                title = tr("إجراءات سريعة"),
+                subtitle = tr("ابدأ أهم عملية في ثوانٍ")
             )
             Spacer(modifier = Modifier.height(10.dp))
             if (isManager) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickActionCard(
-                        title = "بيع جديد",
-                        subtitle = "فتح الكاشير",
+                        title = tr("بيع جديد"),
+                        subtitle = tr("فتح الكاشير"),
                         icon = Icons.Filled.ShoppingCart,
                         color = MzColors.Accent,
                         modifier = Modifier.weight(1f),
                         onClick = { onAction(DashboardAction.NEW_SALE) }
                     )
                     QuickActionCard(
-                        title = "منتج جديد",
-                        subtitle = "إضافة للمخزون",
+                        title = tr("منتج جديد"),
+                        subtitle = tr("إضافة للمخزون"),
                         icon = Icons.Filled.Add,
                         color = Color(0xFF0F766E),
                         modifier = Modifier.weight(1f),
@@ -180,16 +195,16 @@ fun DashboardScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickActionCard(
-                        title = "عميل جديد",
-                        subtitle = "تسجيل عميل",
+                        title = tr("عميل جديد"),
+                        subtitle = tr("تسجيل عميل"),
                         icon = Icons.Filled.PersonAdd,
                         color = Color(0xFF7C3AED),
                         modifier = Modifier.weight(1f),
                         onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
                     )
                     QuickActionCard(
-                        title = "مصروف جديد",
-                        subtitle = "تسجيل مصروف",
+                        title = tr("مصروف جديد"),
+                        subtitle = tr("تسجيل مصروف"),
                         icon = Icons.Filled.ReceiptLong,
                         color = Color(0xFFEA580C),
                         modifier = Modifier.weight(1f),
@@ -199,16 +214,16 @@ fun DashboardScreen(
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickActionCard(
-                        title = "بيع جديد",
-                        subtitle = "فتح الكاشير",
+                        title = tr("بيع جديد"),
+                        subtitle = tr("فتح الكاشير"),
                         icon = Icons.Filled.ShoppingCart,
                         color = MzColors.Accent,
                         modifier = Modifier.weight(1f),
                         onClick = { onAction(DashboardAction.NEW_SALE) }
                     )
                     QuickActionCard(
-                        title = "عميل جديد",
-                        subtitle = "تسجيل عميل",
+                        title = tr("عميل جديد"),
+                        subtitle = tr("تسجيل عميل"),
                         icon = Icons.Filled.PersonAdd,
                         color = Color(0xFF7C3AED),
                         modifier = Modifier.weight(1f),
@@ -218,16 +233,16 @@ fun DashboardScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickActionCard(
-                        title = "المنتجات",
-                        subtitle = "${products.size} منتج",
+                        title = tr("المنتجات"),
+                        subtitle = trf("%s منتج", products.size),
                         icon = Icons.Filled.Inventory,
                         color = Color(0xFF0F766E),
                         modifier = Modifier.weight(1f),
                         onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
                     )
                     QuickActionCard(
-                        title = "العملاء",
-                        subtitle = "${customers.size} عميل",
+                        title = tr("العملاء"),
+                        subtitle = trf("%s عميل", customers.size),
                         icon = Icons.Filled.People,
                         color = Color(0xFF2563EB),
                         modifier = Modifier.weight(1f),
@@ -240,9 +255,9 @@ fun DashboardScreen(
         if (isManager) {
             item {
                 SectionHeader(
-                    title = "نظرة اليوم",
-                    subtitle = "أهم مؤشرات المحل الآن",
-                    actionLabel = "التقارير",
+                    title = tr("نظرة اليوم"),
+                    subtitle = tr("أهم مؤشرات المحل الآن"),
+                    actionLabel = tr("التقارير"),
                     onAction = { onAction(DashboardAction.OPEN_REPORTS) }
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -259,22 +274,22 @@ fun DashboardScreen(
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatCard(
-                            label = "ربح اليوم",
+                            label = tr("ربح اليوم"),
                             minor = todayReport.profitMinor,
                             currency = baseCurrency,
                             icon = Icons.Filled.TrendingUp,
                             color = MzColors.Success,
-                            subtitle = "بعد تكلفة المنتجات",
+                            subtitle = tr("بعد تكلفة المنتجات"),
                             modifier = Modifier.weight(1f),
                             onClick = { onAction(DashboardAction.OPEN_REPORTS) }
                         )
                         StatCard(
-                            label = "مصروفات اليوم",
+                            label = tr("مصروفات اليوم"),
                             minor = todayExpensesMinor,
                             currency = baseCurrency,
                             icon = Icons.Filled.ReceiptLong,
                             color = Color(0xFFEA580C),
-                            subtitle = "كل مصروفات اليوم",
+                            subtitle = tr("كل مصروفات اليوم"),
                             modifier = Modifier.weight(1f),
                             onClick = { onAction(DashboardAction.OPEN_EXPENSES) }
                         )
@@ -282,12 +297,12 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatCard(
-                            label = "ديون العملاء",
+                            label = tr("ديون العملاء"),
                             minor = todayReport.outstandingDebtMinor,
                             currency = baseCurrency,
                             icon = Icons.Filled.People,
                             color = MzColors.Danger,
-                            subtitle = "مبالغ مستحقة للمحل",
+                            subtitle = tr("مبالغ مستحقة للمحل"),
                             valueColor = if (todayReport.outstandingDebtMinor > 0) {
                                 MzColors.Danger
                             } else {
@@ -297,12 +312,12 @@ fun DashboardScreen(
                             onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
                         )
                         StatCard(
-                            label = "صافي اليوم",
+                            label = tr("صافي اليوم"),
                             minor = todaySalesMinor - todayExpensesMinor,
                             currency = baseCurrency,
                             icon = Icons.Filled.BarChart,
                             color = MzColors.Primary,
-                            subtitle = "المبيعات ناقص المصروفات",
+                            subtitle = tr("المبيعات ناقص المصروفات"),
                             modifier = Modifier.weight(1f),
                             onClick = { onAction(DashboardAction.OPEN_REPORTS) }
                         )
@@ -314,9 +329,9 @@ fun DashboardScreen(
                 AppCard(modifier = Modifier.fillMaxWidth()) {
                     Column {
                         SectionHeader(
-                            title = "مبيعات آخر 7 أيام",
-                            subtitle = "اليوم مميّز باللون السماوي",
-                            actionLabel = "عرض الكل",
+                            title = tr("مبيعات آخر 7 أيام"),
+                            subtitle = tr("اليوم مميّز باللون السماوي"),
+                            actionLabel = tr("عرض الكل"),
                             onAction = { onAction(DashboardAction.OPEN_REPORTS) }
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -335,23 +350,23 @@ fun DashboardScreen(
         } else {
             item {
                 SectionHeader(
-                    title = "ملخص عملك",
-                    subtitle = "ما تحتاجه لإكمال يومك بسرعة"
+                    title = tr("ملخص عملك"),
+                    subtitle = tr("ما تحتاجه لإكمال يومك بسرعة")
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryCountCard(
-                        label = "عملياتك اليوم",
+                        label = tr("عملياتك اليوم"),
                         value = employeeTodaySales.size.toString(),
-                        subtitle = "عملية بيع",
+                        subtitle = tr("عملية بيع"),
                         icon = Icons.Filled.ShoppingCart,
                         color = MzColors.Accent,
                         modifier = Modifier.weight(1f)
                     )
                     SummaryCountCard(
-                        label = "قرب النفاد",
+                        label = tr("قرب النفاد"),
                         value = lowStock.size.toString(),
-                        subtitle = "منتج يحتاج انتباه",
+                        subtitle = tr("منتج يحتاج انتباه"),
                         icon = Icons.Filled.WarningAmber,
                         color = MzColors.Warning,
                         modifier = Modifier.weight(1f),
@@ -378,17 +393,17 @@ fun DashboardScreen(
                             Spacer(modifier = Modifier.size(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "تنبيه مخزون",
+                                    tr("تنبيه مخزون"),
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    "${lowStock.size} منتجات وصلت حد التنبيه أو أقل",
+                                    trf("%s منتجات وصلت حد التنبيه أو أقل", lowStock.size),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             StatusPill(
-                                text = "مراجعة",
+                                text = tr("مراجعة"),
                                 color = MzColors.Warning
                             )
                         }
@@ -411,9 +426,9 @@ fun DashboardScreen(
                                 )
                                 StatusPill(
                                     text = if (product.stock <= 0) {
-                                        "نفد"
+                                        tr("نفد")
                                     } else {
-                                        "المتبقي ${product.stock}"
+                                        trf("المتبقي %s", product.stock)
                                     },
                                     color = if (product.stock <= 0) {
                                         MzColors.Danger
@@ -430,13 +445,13 @@ fun DashboardScreen(
 
         item {
             SectionHeader(
-                title = "أحدث المبيعات",
+                title = tr("أحدث المبيعات"),
                 subtitle = if (recentSales.isEmpty()) {
-                    "ستظهر هنا بعد أول عملية بيع"
+                    tr("ستظهر هنا بعد أول عملية بيع")
                 } else {
-                    "آخر العمليات المسجلة في المحل"
+                    tr("آخر العمليات المسجلة في المحل")
                 },
-                actionLabel = if (isManager) "التقارير" else null,
+                actionLabel = if (isManager) tr("التقارير") else null,
                 onAction = if (isManager) {
                     { onAction(DashboardAction.OPEN_REPORTS) }
                 } else {
@@ -457,11 +472,11 @@ fun DashboardScreen(
                         Spacer(modifier = Modifier.size(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "جاهز لأول عملية بيع",
+                                tr("جاهز لأول عملية بيع"),
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                "أضف منتجاتك ثم افتح الكاشير لبدء البيع.",
+                                tr("أضف منتجاتك ثم افتح الكاشير لبدء البيع."),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -471,7 +486,12 @@ fun DashboardScreen(
             }
         } else {
             items(recentSales, key = { it.id }) { sale ->
-                RecentSaleCard(sale = sale, currency = baseCurrency)
+                val context = androidx.compose.ui.platform.LocalContext.current
+                RecentSaleCard(
+                    sale = sale,
+                    currency = baseCurrency,
+                    onPrint = { viewModel.printInvoice(context, sale.id) }
+                )
             }
         }
     }
@@ -522,7 +542,7 @@ private fun DashboardHero(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$greeting، $userName",
+                        text = trf("%s، %s", greeting, userName),
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                         maxLines = 1,
@@ -557,7 +577,7 @@ private fun DashboardHero(
             )
             Spacer(modifier = Modifier.height(8.dp))
             StatusPill(
-                text = "$salesCount عملية بيع اليوم",
+                text = trf("%s عملية بيع اليوم", salesCount),
                 color = Color.White,
                 icon = Icons.Filled.ShoppingCart
             )
@@ -636,15 +656,23 @@ private fun SummaryCountCard(
 @Composable
 private fun RecentSaleCard(
     sale: Sale,
-    currency: com.moaz.cashier.money.CurrencyInfo
+    currency: com.moaz.cashier.money.CurrencyInfo,
+    onPrint: () -> Unit = {}
 ) {
     val (label, icon, color) = when (sale.paymentMethod) {
-        "transfer" -> Triple("تحويل", Icons.Filled.SwapHoriz, Color(0xFF2563EB))
-        "credit" -> Triple("دين", Icons.Filled.CreditCard, MzColors.Warning)
-        else -> Triple("نقداً", Icons.Filled.Payments, MzColors.Success)
+        "transfer" -> Triple(tr("تحويل"), Icons.Filled.SwapHoriz, Color(0xFF2563EB))
+        "credit" -> Triple(tr("دين"), Icons.Filled.CreditCard, MzColors.Warning)
+        else -> Triple(tr("نقداً"), Icons.Filled.Payments, MzColors.Success)
     }
-    val time = remember(sale.createdAt) {
-        SimpleDateFormat("d/M  •  hh:mm a", Locale("ar")).format(Date(sale.createdAt))
+    val time = remember(sale.createdAt, com.moaz.cashier.ui.AppLanguage.current) {
+        SimpleDateFormat(
+            "d/M  •  hh:mm a",
+            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                Locale("ar")
+            } else {
+                Locale.ENGLISH
+            }
+        ).format(Date(sale.createdAt))
     }
     AppCard(
         modifier = Modifier.fillMaxWidth(),
@@ -655,7 +683,7 @@ private fun RecentSaleCard(
             Spacer(modifier = Modifier.size(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "عملية بيع #${sale.id}",
+                    trf("عملية بيع #%s", sale.id),
                     style = MaterialTheme.typography.titleSmall
                 )
                 Text(
@@ -676,6 +704,14 @@ private fun RecentSaleCard(
                 MoneyText(sale.totalMinor, currency)
                 Spacer(modifier = Modifier.height(4.dp))
                 StatusPill(text = label, color = color)
+            }
+            Spacer(modifier = Modifier.size(4.dp))
+            androidx.compose.material3.IconButton(onClick = onPrint) {
+                Icon(
+                    Icons.Filled.Print,
+                    contentDescription = tr("طباعة الفاتورة"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

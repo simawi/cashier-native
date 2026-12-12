@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -86,6 +90,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Product
+import com.moaz.cashier.data.Sale
+import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
@@ -104,6 +110,7 @@ import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MoneyLargeStyle
 import com.moaz.cashier.ui.theme.MzColors
+import com.moaz.cashier.util.InvoicePrinter
 import kotlinx.coroutines.launch
 
 /**
@@ -119,6 +126,9 @@ fun CashierScreen(viewModel: CashierViewModel) {
     val customers by viewModel.customers.collectAsState()
     val cart by viewModel.cart.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
+    val shopName by viewModel.shopName.collectAsState()
+    val shopPhone by viewModel.shopPhone.collectAsState()
+    val shopLogoPath by viewModel.shopLogoPath.collectAsState()
     val currencies by viewModel.currencies.collectAsState()
     val displayCurrencyCode by viewModel.displayCurrencyCode.collectAsState()
 
@@ -129,6 +139,11 @@ fun CashierScreen(viewModel: CashierViewModel) {
     var discountText by remember { mutableStateOf("") }
     var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
     var invoiceText by remember { mutableStateOf<String?>(null) }
+    // Snapshot of the just-completed sale for printing (the dialog itself
+    // only holds the invoice text; the cart is cleared on success).
+    var invoicePrintSale by remember { mutableStateOf<Sale?>(null) }
+    var invoicePrintItems by remember { mutableStateOf<List<SaleItem>>(emptyList()) }
+    var invoiceCustomerName by remember { mutableStateOf<String?>(null) }
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showCheckout by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -178,11 +193,11 @@ fun CashierScreen(viewModel: CashierViewModel) {
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
         ) {
             ScreenHeader(
-                title = "نقطة البيع",
-                subtitle = "اختر المنتجات ثم أكمل الدفع",
+                title = tr("نقطة البيع"),
+                subtitle = tr("اختر المنتجات ثم أكمل الدفع"),
                 trailing = {
                     StatusPill(
-                        text = "$cartItemCount في السلة",
+                        text = trf("%s في السلة", cartItemCount),
                         color = MzColors.Accent,
                         icon = Icons.Filled.ShoppingCart
                     )
@@ -192,14 +207,14 @@ fun CashierScreen(viewModel: CashierViewModel) {
             SearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "ابحث بالاسم أو الباركود…"
+                placeholder = tr("ابحث بالاسم أو الباركود…")
             )
             if (categories.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         CategoryChip(
-                            label = "الكل",
+                            label = tr("الكل"),
                             selected = selectedCategory == null,
                             onClick = { selectedCategory = null }
                         )
@@ -220,16 +235,16 @@ fun CashierScreen(viewModel: CashierViewModel) {
                 products.isEmpty() -> {
                     EmptyState(
                         icon = Icons.Filled.Inventory,
-                        title = "لا توجد منتجات بعد",
-                        message = "أضف منتجات المحل من تبويب المنتجات لبدء البيع.",
+                        title = tr("لا توجد منتجات بعد"),
+                        message = tr("أضف منتجات المحل من تبويب المنتجات لبدء البيع."),
                         modifier = Modifier.fillMaxSize()
                     )
                 }
                 filtered.isEmpty() -> {
                     EmptyState(
                         icon = Icons.Filled.Inventory,
-                        title = "لا توجد نتائج مطابقة",
-                        message = "جرّب كلمة بحث أخرى أو غيّر الفئة المختارة.",
+                        title = tr("لا توجد نتائج مطابقة"),
+                        message = tr("جرّب كلمة بحث أخرى أو غيّر الفئة المختارة."),
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -289,11 +304,11 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "مراجعة السلة والدفع",
+                            tr("مراجعة السلة والدفع"),
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            "$cartItemCount صنف في عملية البيع الحالية",
+                            trf("%s صنف في عملية البيع الحالية", cartItemCount),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -304,8 +319,8 @@ fun CashierScreen(viewModel: CashierViewModel) {
                 if (cart.isEmpty()) {
                     EmptyState(
                         icon = Icons.Filled.ShoppingCart,
-                        title = "السلة فارغة",
-                        message = "اختر منتجاً من الشبكة لبدء عملية بيع جديدة."
+                        title = tr("السلة فارغة"),
+                        message = tr("اختر منتجاً من الشبكة لبدء عملية بيع جديدة.")
                     )
                 } else {
                     AppCard(
@@ -360,7 +375,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                                     ) {
                                         Icon(
                                             Icons.Filled.Delete,
-                                            contentDescription = "حذف من السلة",
+                                            contentDescription = tr("حذف من السلة"),
                                             tint = MzColors.Danger
                                         )
                                     }
@@ -376,7 +391,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
-                AmountRow("المجموع الفرعي", subtotalMinor, baseCurrency)
+                AmountRow(tr("المجموع الفرعي"), subtotalMinor, baseCurrency)
                 Spacer(modifier = Modifier.height(10.dp))
                 AppTextField(
                     value = discountText,
@@ -386,7 +401,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                             MoneyMath.parse(it, baseCurrency.digits) ?: 0L
                         )
                     },
-                    label = "الخصم (${baseCurrency.symbol})",
+                    label = trf("الخصم (%s)", baseCurrency.symbol),
                     placeholder = "0",
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal
@@ -404,7 +419,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "الإجمالي المستحق",
+                            tr("الإجمالي المستحق"),
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f)
                         )
@@ -419,7 +434,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                 if (currencies.size > 1) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        "عرض الإجمالي بعملة أخرى",
+                        tr("عرض الإجمالي بعملة أخرى"),
                         style = MaterialTheme.typography.titleSmall
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -430,7 +445,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                                 onClick = {
                                     viewModel.setDisplayCurrency(currency.code)
                                 },
-                                label = { Text("${currency.nameAr} (${currency.code})") },
+                                label = { Text("${currency.displayName()} (${currency.code})") },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor =
                                         MaterialTheme.colorScheme.secondaryContainer,
@@ -443,7 +458,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     if (displayCurrency.code != baseCurrency.code) {
                         Spacer(modifier = Modifier.height(10.dp))
                         AmountRow(
-                            label = "الإجمالي بـ${displayCurrency.nameAr}",
+                            label = trf("الإجمالي بـ%s", displayCurrency.displayName()),
                             minor = MoneyMath.convert(
                                 totalMinor,
                                 baseCurrency,
@@ -455,25 +470,25 @@ fun CashierScreen(viewModel: CashierViewModel) {
                 }
 
                 Spacer(modifier = Modifier.height(18.dp))
-                Text("طريقة الدفع", style = MaterialTheme.typography.titleSmall)
+                Text(tr("طريقة الدفع"), style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(9.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PaymentOption(
-                        label = "نقداً",
+                        label = tr("نقداً"),
                         icon = Icons.Filled.Payments,
                         selected = method == "cash",
                         modifier = Modifier.weight(1f),
                         onClick = { method = "cash" }
                     )
                     PaymentOption(
-                        label = "تحويل",
+                        label = tr("تحويل"),
                         icon = Icons.Filled.SwapHoriz,
                         selected = method == "transfer",
                         modifier = Modifier.weight(1f),
                         onClick = { method = "transfer" }
                     )
                     PaymentOption(
-                        label = "دين",
+                        label = tr("دين"),
                         icon = Icons.Filled.CreditCard,
                         selected = method == "credit",
                         modifier = Modifier.weight(1f),
@@ -486,7 +501,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     SecondaryButton(
                         text = customers.firstOrNull {
                             it.id == selectedCustomerId
-                        }?.name ?: "اختر العميل للبيع بالدين",
+                        }?.name ?: tr("اختر العميل للبيع بالدين"),
                         onClick = { showCustomerPicker = true },
                         modifier = Modifier.fillMaxWidth(),
                         icon = Icons.Filled.People
@@ -498,9 +513,9 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     value = paidText,
                     onValueChange = { paidText = it },
                     label = if (method == "credit") {
-                        "الدفعة الأولى (${baseCurrency.symbol})"
+                        trf("الدفعة الأولى (%s)", baseCurrency.symbol)
                     } else {
-                        "المستلم من الزبون (${baseCurrency.symbol})"
+                        trf("المستلم من الزبون (%s)", baseCurrency.symbol)
                     },
                     placeholder = MoneyMath.formatPlain(totalMinor, baseCurrency.digits),
                     leadingIcon = Icons.Filled.Payments,
@@ -518,13 +533,13 @@ fun CashierScreen(viewModel: CashierViewModel) {
                                 baseCurrency.digits
                             )
                         },
-                        label = { Text("كامل المبلغ") }
+                        label = { Text(tr("كامل المبلغ")) }
                     )
                     if (paidText.isNotBlank()) {
                         FilterChip(
                             selected = false,
                             onClick = { paidText = "" },
-                            label = { Text("مسح المستلم") }
+                            label = { Text(tr("مسح المستلم")) }
                         )
                     }
                 }
@@ -550,9 +565,9 @@ fun CashierScreen(viewModel: CashierViewModel) {
                         ) {
                             Text(
                                 when {
-                                    isChange -> "الباقي للزبون"
-                                    method == "credit" -> "المتبقي ديناً على العميل"
-                                    else -> "المتبقي على الزبون"
+                                    isChange -> tr("الباقي للزبون")
+                                    method == "credit" -> tr("المتبقي ديناً على العميل")
+                                    else -> tr("المتبقي على الزبون")
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f)
@@ -590,26 +605,63 @@ fun CashierScreen(viewModel: CashierViewModel) {
 
                 Spacer(modifier = Modifier.height(18.dp))
                 PrimaryButton(
-                    text = "إتمام البيع",
+                    text = tr("إتمام البيع"),
                     onClick = {
                         if (cart.isEmpty()) {
-                            message = "السلة فارغة — اختر منتجاً أولاً"
+                            message = tr("السلة فارغة — اختر منتجاً أولاً")
                             return@PrimaryButton
                         }
                         if (method == "credit" && selectedCustomerId == null) {
-                            message = "اختر العميل أولاً لإتمام البيع بالدين"
+                            message = tr("اختر العميل أولاً لإتمام البيع بالدين")
                             return@PrimaryButton
                         }
                         val paidAmount = when (method) {
                             "credit" -> paidMinor
                             else -> if (paidText.isBlank()) totalMinor else paidMinor
                         }
+                        // Capture everything the printed invoice needs before
+                        // the cart is cleared on success.
+                        val linesSnapshot = cart
+                        val methodSnapshot = method
+                        val customerIdSnapshot = selectedCustomerId
+                        val customerNameSnapshot = customers.firstOrNull {
+                            it.id == selectedCustomerId
+                        }?.name
+                        val subtotalSnapshot = subtotalMinor
+                        val discountSnapshot =
+                            (subtotalMinor - totalMinor).coerceAtLeast(0L)
+                        val totalSnapshot = totalMinor
+                        val soldBySnapshot = viewModel.currentUser.value?.name ?: ""
+                        val currencyCodeSnapshot = baseCurrency.code
                         viewModel.completeSale(
                             selectedCustomerId,
                             method,
                             paidAmount
                         ) { saleId ->
                             if (saleId > 0) {
+                                invoicePrintSale = Sale(
+                                    id = saleId,
+                                    customerId = customerIdSnapshot,
+                                    paymentMethod = methodSnapshot,
+                                    subtotalMinor = subtotalSnapshot,
+                                    discountMinor = discountSnapshot,
+                                    totalMinor = totalSnapshot,
+                                    paidMinor = paidAmount,
+                                    currencyCode = currencyCodeSnapshot,
+                                    soldByName = soldBySnapshot,
+                                    createdAt = System.currentTimeMillis()
+                                )
+                                invoicePrintItems = linesSnapshot.map { line ->
+                                    SaleItem(
+                                        saleId = saleId,
+                                        productId = line.product.id,
+                                        productName = line.product.name,
+                                        priceMinor = line.product.priceMinor,
+                                        costMinor = line.product.costMinor,
+                                        quantity = line.quantity
+                                    )
+                                }
+                                invoiceCustomerName = customerNameSnapshot
                                 paidText = ""
                                 discountText = ""
                                 selectedCustomerId = null
@@ -619,7 +671,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                                     invoiceText = viewModel.buildInvoiceText(saleId)
                                 }
                             } else {
-                                message = "تعذر إتمام البيع — تحقق من المخزون"
+                                message = tr("تعذر إتمام البيع — تحقق من المخزون")
                             }
                         }
                     },
@@ -634,13 +686,13 @@ fun CashierScreen(viewModel: CashierViewModel) {
     if (showCustomerPicker) {
         AlertDialog(
             onDismissRequest = { showCustomerPicker = false },
-            title = { Text("اختر العميل") },
+            title = { Text(tr("اختر العميل")) },
             text = {
                 if (customers.isEmpty()) {
                     EmptyState(
                         icon = Icons.Filled.People,
-                        title = "لا يوجد عملاء",
-                        message = "أضف عميلاً من تبويب العملاء أولاً."
+                        title = tr("لا يوجد عملاء"),
+                        message = tr("أضف عميلاً من تبويب العملاء أولاً.")
                     )
                 } else {
                     LazyColumn(
@@ -676,7 +728,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                                     if (selectedCustomerId == customer.id) {
                                         Icon(
                                             Icons.Filled.CheckCircle,
-                                            contentDescription = "مختار",
+                                            contentDescription = tr("مختار"),
                                             tint = MzColors.Success
                                         )
                                     }
@@ -688,7 +740,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = { showCustomerPicker = false }) {
-                    Text("إغلاق")
+                    Text(tr("إغلاق"))
                 }
             }
         )
@@ -696,7 +748,12 @@ fun CashierScreen(viewModel: CashierViewModel) {
 
     invoiceText?.let { text ->
         AlertDialog(
-            onDismissRequest = { invoiceText = null },
+            onDismissRequest = {
+                invoiceText = null
+                invoicePrintSale = null
+                invoicePrintItems = emptyList()
+                invoiceCustomerName = null
+            },
             icon = {
                 Box(
                     modifier = Modifier
@@ -715,30 +772,58 @@ fun CashierScreen(viewModel: CashierViewModel) {
             },
             title = {
                 Text(
-                    "تم البيع بنجاح",
+                    tr("تم البيع بنجاح"),
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center
                 )
             },
             text = {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text,
-                        modifier = Modifier.padding(14.dp),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text,
+                            modifier = Modifier.padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            )
                         )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    PrimaryButton(
+                        text = tr("طباعة الفاتورة"),
+                        onClick = {
+                            invoicePrintSale?.let { sale ->
+                                InvoicePrinter.print(
+                                    context = context,
+                                    shopName = shopName,
+                                    phone = shopPhone,
+                                    logoPath = shopLogoPath,
+                                    currency = baseCurrency,
+                                    sale = sale,
+                                    items = invoicePrintItems,
+                                    customerName = invoiceCustomerName
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = invoicePrintSale != null,
+                        icon = Icons.Filled.Print
                     )
                 }
             },
             confirmButton = {
                 PrimaryButton(
-                    text = "بيع جديد",
-                    onClick = { invoiceText = null },
+                    text = tr("بيع جديد"),
+                    onClick = {
+                        invoiceText = null
+                        invoicePrintSale = null
+                        invoicePrintItems = emptyList()
+                        invoiceCustomerName = null
+                    },
                     icon = Icons.Filled.Add
                 )
             },
@@ -749,13 +834,13 @@ fun CashierScreen(viewModel: CashierViewModel) {
                             Context.CLIPBOARD_SERVICE
                         ) as ClipboardManager
                         clipboard.setPrimaryClip(
-                            ClipData.newPlainText("فاتورة", text)
+                            ClipData.newPlainText(tr("فاتورة"), text)
                         )
-                        viewModel.showMessage("تم نسخ الفاتورة")
+                        viewModel.showMessage(tr("تم نسخ الفاتورة"))
                     }) {
                         Icon(Icons.Filled.ContentCopy, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("نسخ")
+                        Text(tr("نسخ"))
                     }
                     TextButton(onClick = {
                         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -763,12 +848,12 @@ fun CashierScreen(viewModel: CashierViewModel) {
                             putExtra(Intent.EXTRA_TEXT, text)
                         }
                         context.startActivity(
-                            Intent.createChooser(intent, "مشاركة الفاتورة")
+                            Intent.createChooser(intent, tr("مشاركة الفاتورة"))
                         )
                     }) {
                         Icon(Icons.Filled.Share, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("مشاركة")
+                        Text(tr("مشاركة"))
                     }
                 }
             }
@@ -873,7 +958,7 @@ private fun ProductGridCard(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Filled.Add,
-                                contentDescription = "إضافة ${product.name} للسلة",
+                                contentDescription = trf("إضافة %s للسلة", product.name),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -929,9 +1014,9 @@ private fun ProductGridCard(
             Spacer(modifier = Modifier.height(8.dp))
             StatusPill(
                 text = when {
-                    outOfStock -> "نفد من المخزون"
-                    lowStock -> "قرب النفاد • ${product.stock}"
-                    else -> "متوفر • ${product.stock}"
+                    outOfStock -> tr("نفد من المخزون")
+                    lowStock -> trf("قرب النفاد • %s", product.stock)
+                    else -> trf("متوفر • %s", product.stock)
                 },
                 color = when {
                     outOfStock -> MzColors.Danger
@@ -994,7 +1079,7 @@ private fun CartSummaryBar(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (itemCount == 0) "السلة فارغة" else "إجمالي السلة",
+                    if (itemCount == 0) tr("السلة فارغة") else tr("إجمالي السلة"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1007,7 +1092,7 @@ private fun CartSummaryBar(
                 )
             }
             PrimaryButton(
-                text = "الدفع",
+                text = tr("الدفع"),
                 onClick = onCheckout,
                 enabled = itemCount > 0,
                 icon = Icons.Filled.Payments

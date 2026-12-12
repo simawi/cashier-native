@@ -1,5 +1,8 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,8 +95,8 @@ fun ExpensesScreen(
     if (currentUser?.isManager != true) {
         EmptyState(
             icon = Icons.Filled.Lock,
-            title = "المصروفات للمدير فقط",
-            message = "هذه الشاشة غير متاحة لحساب الموظف."
+            title = tr("المصروفات للمدير فقط"),
+            message = tr("هذه الشاشة غير متاحة لحساب الموظف.")
         )
         return
     }
@@ -152,7 +155,7 @@ fun ExpensesScreen(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("مصروف جديد")
+                Text(tr("مصروف جديد"))
             }
         }
     ) { padding ->
@@ -168,11 +171,11 @@ fun ExpensesScreen(
         ) {
             item {
                 ScreenHeader(
-                    title = "المصروفات",
-                    subtitle = "تسجيل ومتابعة مصروفات تشغيل المحل",
+                    title = tr("المصروفات"),
+                    subtitle = tr("تسجيل ومتابعة مصروفات تشغيل المحل"),
                     trailing = {
                         StatusPill(
-                            text = "${expenses.size} مصروف",
+                            text = trf("%s مصروف", expenses.size),
                             color = Color(0xFFEA580C),
                             icon = Icons.Filled.ReceiptLong
                         )
@@ -182,21 +185,21 @@ fun ExpensesScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatCard(
-                        label = "مصروفات اليوم",
+                        label = tr("مصروفات اليوم"),
                         minor = todayTotalMinor,
                         currency = baseCurrency,
                         icon = Icons.Filled.Today,
                         color = Color(0xFFEA580C),
-                        subtitle = "منذ بداية اليوم",
+                        subtitle = tr("منذ بداية اليوم"),
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
-                        label = "مصروفات الشهر",
+                        label = tr("مصروفات الشهر"),
                         minor = monthTotalMinor,
                         currency = baseCurrency,
                         icon = Icons.Filled.CalendarMonth,
                         color = MzColors.Primary,
-                        subtitle = "منذ بداية الشهر",
+                        subtitle = tr("منذ بداية الشهر"),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -205,14 +208,14 @@ fun ExpensesScreen(
                 SearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "ابحث في المصروفات أو الفئات…"
+                    placeholder = tr("ابحث في المصروفات أو الفئات…")
                 )
                 if (categories.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             ExpenseCategoryChip(
-                                label = "كل الفئات",
+                                label = tr("كل الفئات"),
                                 selected = selectedCategory == null,
                                 onClick = { selectedCategory = null }
                             )
@@ -240,9 +243,9 @@ fun ExpensesScreen(
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.ReceiptLong,
-                            title = "لا توجد مصروفات بعد",
-                            message = "سجّل أول مصروف لمتابعة تكاليف تشغيل المحل.",
-                            actionLabel = "إضافة مصروف",
+                            title = tr("لا توجد مصروفات بعد"),
+                            message = tr("سجّل أول مصروف لمتابعة تكاليف تشغيل المحل."),
+                            actionLabel = tr("إضافة مصروف"),
                             onAction = { showAdd = true }
                         )
                     }
@@ -252,8 +255,8 @@ fun ExpensesScreen(
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyState(
                             icon = Icons.Filled.ReceiptLong,
-                            title = "لا توجد مصروفات مطابقة",
-                            message = "غيّر كلمة البحث أو الفئة المختارة."
+                            title = tr("لا توجد مصروفات مطابقة"),
+                            message = tr("غيّر كلمة البحث أو الفئة المختارة.")
                         )
                     }
                 }
@@ -299,9 +302,9 @@ fun ExpensesScreen(
                     )
                 }
             },
-            title = { Text("حذف المصروف") },
+            title = { Text(tr("حذف المصروف")) },
             text = {
-                Text("هل تريد حذف \"${expense.title}\" نهائياً من سجل المصروفات؟")
+                Text(trf("هل تريد حذف \"%s\" نهائياً من سجل المصروفات؟", expense.title))
             },
             confirmButton = {
                 TextButton(
@@ -310,11 +313,11 @@ fun ExpensesScreen(
                         toDelete = null
                     }
                 ) {
-                    Text("حذف نهائياً", color = MzColors.Danger)
+                    Text(tr("حذف نهائياً"), color = MzColors.Danger)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { toDelete = null }) { Text("إلغاء") }
+                TextButton(onClick = { toDelete = null }) { Text(tr("إلغاء")) }
             }
         )
     }
@@ -350,8 +353,19 @@ private fun ExpenseCard(
     currency: CurrencyInfo,
     onDelete: () -> Unit
 ) {
-    val dateText = remember(expense.createdAt) {
-        SimpleDateFormat("EEEE، d MMMM yyyy", Locale("ar"))
+    val dateText = remember(expense.createdAt, com.moaz.cashier.ui.AppLanguage.current) {
+        SimpleDateFormat(
+            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                "EEEE، d MMMM yyyy"
+            } else {
+                "EEEE, d MMMM yyyy"
+            },
+            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                Locale("ar")
+            } else {
+                Locale.ENGLISH
+            }
+        )
             .format(Date(expense.createdAt))
     }
     AppCard(
@@ -401,7 +415,7 @@ private fun ExpenseCard(
             Spacer(modifier = Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    "المبلغ",
+                    tr("المبلغ"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -419,7 +433,7 @@ private fun ExpenseCard(
                 ) {
                     Icon(
                         Icons.Filled.Delete,
-                        contentDescription = "حذف ${expense.title}",
+                        contentDescription = trf("حذف %s", expense.title),
                         tint = MzColors.Danger
                     )
                 }
@@ -467,11 +481,11 @@ private fun AddExpenseSheet(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        "إضافة مصروف جديد",
+                        tr("إضافة مصروف جديد"),
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        "سجّل مصروف تشغيل المحل بدقة",
+                        tr("سجّل مصروف تشغيل المحل بدقة"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -481,15 +495,15 @@ private fun AddExpenseSheet(
             AppTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = "عنوان المصروف",
-                placeholder = "مثال: إيجار المحل",
+                label = tr("عنوان المصروف"),
+                placeholder = tr("مثال: إيجار المحل"),
                 leadingIcon = Icons.Filled.ReceiptLong,
-                isError = error == "اكتب عنوان المصروف"
+                isError = error == tr("اكتب عنوان المصروف")
             )
             AppTextField(
                 value = amount,
                 onValueChange = { amount = it },
-                label = "المبلغ (${currency.symbol})",
+                label = trf("المبلغ (%s)", currency.symbol),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal
@@ -498,8 +512,8 @@ private fun AddExpenseSheet(
             AppTextField(
                 value = category,
                 onValueChange = { category = it },
-                label = "الفئة",
-                placeholder = "مثال: إيجار، كهرباء، نقل",
+                label = tr("الفئة"),
+                placeholder = tr("مثال: إيجار، كهرباء، نقل"),
                 leadingIcon = Icons.Filled.Category
             )
             if (categories.isNotEmpty()) {
@@ -516,7 +530,7 @@ private fun AddExpenseSheet(
             AppTextField(
                 value = note,
                 onValueChange = { note = it },
-                label = "ملاحظة (اختياري)",
+                label = tr("ملاحظة (اختياري)"),
                 singleLine = false
             )
 
@@ -537,18 +551,18 @@ private fun AddExpenseSheet(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton(
-                    text = "إلغاء",
+                    text = tr("إلغاء"),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
-                    text = "حفظ المصروف",
+                    text = tr("حفظ المصروف"),
                     onClick = {
                         val amountMinor = MoneyMath.parse(amount, currency.digits)
                         when {
-                            title.isBlank() -> error = "اكتب عنوان المصروف"
+                            title.isBlank() -> error = tr("اكتب عنوان المصروف")
                             amountMinor == null || amountMinor <= 0 ->
-                                error = "أدخل مبلغاً صحيحاً أكبر من صفر"
+                                error = tr("أدخل مبلغاً صحيحاً أكبر من صفر")
                             else -> onSave(
                                 Expense(
                                     title = title.trim(),

@@ -4,7 +4,7 @@ package com.moaz.cashier.sync
  * Minimal JSON writer/parser for the sync layer. Hand-rolled so the sync
  * payloads do not depend on org.json (absent from JVM unit tests) and no new
  * dependency is added. Supports objects, arrays, strings, numbers, booleans
- * and null — everything the Supabase REST payloads need.
+ * and null — everything the sync payloads need.
  */
 object JsonUtil {
 

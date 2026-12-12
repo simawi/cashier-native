@@ -152,9 +152,10 @@ data class User(
 /**
  * Offline-first sync outbox: every local change that should reach the cloud
  * is recorded here first, in the same transaction as the change itself.
- * The SyncEngine pushes pending rows when Supabase is configured and the
- * device is online; until then the app is fully offline and sales are
- * never blocked by sync.
+ * The SyncEngine pushes pending rows to Cloud Firestore
+ * (shops/{ownerUid}/...) when the owner is signed in and the device is
+ * online; until then the app is fully offline and sales are never
+ * blocked by sync.
  */
 @Entity(tableName = "sync_queue")
 data class SyncQueueEntry(
@@ -206,8 +207,9 @@ object SettingKeys {
     const val SHOP_NAME = "shop_name"
     const val PHONE = "phone"
     const val BASE_CURRENCY = "base_currency"
-    const val SUPABASE_URL = "supabase_url"
-    const val SUPABASE_ANON_KEY = "supabase_anon_key"
+    const val SHOP_LOGO_PATH = "shop_logo_path"
+    const val LANGUAGE = "language"
+    const val SYNC_ENABLED = "sync_enabled"
     const val LAST_SYNC_AT = "last_sync_at"
 }
 
