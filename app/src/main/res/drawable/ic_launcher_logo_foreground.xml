@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Official Cashier logo (wide, on black) inset into the adaptive-icon
+     safe zone, keeping its 16:9 aspect. Background layer is black so the
+     logo's own black background blends seamlessly. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/file_000000007d488211985af202f3499654"
+    android:insetLeft="17%"
+    android:insetRight="17%"
+    android:insetTop="31%"
+    android:insetBottom="31%" />
