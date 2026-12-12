@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Optional cloud sync (Supabase). The app works fully offline
+         when sync is not configured. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".CashierApp"
         android:allowBackup="true"

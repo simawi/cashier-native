@@ -2,22 +2,14 @@ package com.moaz.cashier.util
 
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.data.SaleItem
+import com.moaz.cashier.money.CurrencyInfo
+import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.money.SaleCalculator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Formats money with 2 decimals and formats a printable Arabic invoice. */
-object Money {
-    fun format(amount: Double, currency: String): String {
-        val value = if (amount == amount.toLong().toDouble()) {
-            amount.toLong().toString()
-        } else {
-            "%,.2f".format(amount)
-        }
-        return "$value $currency"
-    }
-}
-
+/** Formats a printable/shareable Arabic invoice. Amounts are minor units. */
 object InvoiceFormatter {
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
@@ -31,12 +23,13 @@ object InvoiceFormatter {
 
     fun format(
         shopName: String,
-        currency: String,
+        currency: CurrencyInfo,
         phone: String,
         sale: Sale,
         items: List<SaleItem>,
         customerName: String?
     ): String {
+        fun money(minor: Long): String = MoneyMath.format(minor, currency)
         val sb = StringBuilder()
         sb.appendLine("====================")
         sb.appendLine(shopName)
@@ -46,26 +39,28 @@ object InvoiceFormatter {
         sb.appendLine("التاريخ: ${dateFormat.format(Date(sale.createdAt))}")
         sb.appendLine("العميل: ${customerName ?: "زبون عابر"}")
         sb.appendLine("طريقة الدفع: ${paymentMethodLabel(sale.paymentMethod)}")
+        if (sale.soldByName.isNotBlank()) sb.appendLine("البائع: ${sale.soldByName}")
         sb.appendLine("--------------------")
         for (item in items) {
             sb.appendLine(
                 "${item.productName} × ${item.quantity} = " +
-                    Money.format(item.price * item.quantity, currency)
+                    money(SaleCalculator.lineTotal(item.priceMinor, item.quantity))
             )
         }
         sb.appendLine("--------------------")
-        sb.appendLine("المجموع الفرعي: ${Money.format(sale.subtotal, currency)}")
-        if (sale.discount > 0) {
-            sb.appendLine("الخصم: ${Money.format(sale.discount, currency)}")
+        sb.appendLine("المجموع الفرعي: ${money(sale.subtotalMinor)}")
+        if (sale.discountMinor > 0) {
+            sb.appendLine("الخصم: ${money(sale.discountMinor)}")
         }
-        sb.appendLine("الإجمالي: ${Money.format(sale.total, currency)}")
-        sb.appendLine("المدفوع: ${Money.format(sale.paid, currency)}")
-        val change = (sale.paid - sale.total).coerceAtLeast(0.0)
+        sb.appendLine("الإجمالي: ${money(sale.totalMinor)}")
+        sb.appendLine("المدفوع: ${money(sale.paidMinor)}")
+        val change = SaleCalculator.change(sale.paidMinor, sale.totalMinor)
         if (sale.paymentMethod == "cash" && change > 0) {
-            sb.appendLine("الباقي للزبون: ${Money.format(change, currency)}")
+            sb.appendLine("الباقي للزبون: ${money(change)}")
         }
-        if (sale.paymentMethod == "credit" && sale.total > sale.paid) {
-            sb.appendLine("المتبقي ديناً: ${Money.format(sale.total - sale.paid, currency)}")
+        val remaining = SaleCalculator.remaining(sale.totalMinor, sale.paidMinor)
+        if (sale.paymentMethod == "credit" && remaining > 0) {
+            sb.appendLine("المتبقي ديناً: ${money(remaining)}")
         }
         sb.appendLine("====================")
         sb.appendLine("شكراً لزيارتكم")

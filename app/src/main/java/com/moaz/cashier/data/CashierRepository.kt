@@ -1,82 +1,187 @@
 package com.moaz.cashier.data
 
 import androidx.room.withTransaction
+import com.moaz.cashier.money.CurrencyInfo
+import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.money.SaleCalculator
+import com.moaz.cashier.sync.JsonUtil
+import com.moaz.cashier.sync.SyncEngine
+import com.moaz.cashier.sync.SyncResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 /**
  * Single access point for all data operations. A completed sale is written
- * inside one Room transaction: the sale row, its items, and the stock
- * decrement either all succeed or all fail together.
+ * inside one Room transaction: the sale row, its items, the stock decrement
+ * and the sync-outbox entries either all succeed or all fail together.
+ *
+ * Offline-first: every mutation also records a sync_queue outbox entry in
+ * the same transaction. Nothing here touches the network, so sales are
+ * never blocked by connectivity. Users (PIN hashes) are never synced.
  */
 class CashierRepository(private val db: AppDatabase) {
+
+    private val syncEngine = SyncEngine(db)
+
+    // ---- Sync outbox helpers ----
+    private suspend fun enqueue(
+        entityType: String,
+        entityId: Long,
+        operation: String,
+        payload: String
+    ) {
+        db.syncQueueDao().insert(
+            SyncQueueEntry(
+                entityType = entityType,
+                entityId = entityId,
+                operation = operation,
+                payload = payload
+            )
+        )
+    }
+
+    private suspend fun enqueueUpsert(entityType: String, entityId: Long, payload: String) =
+        enqueue(entityType, entityId, SyncOps.UPSERT, payload)
+
+    private suspend fun enqueueDelete(entityType: String, entityId: Long) =
+        enqueue(entityType, entityId, SyncOps.DELETE, JsonUtil.obj(listOf("id" to entityId)))
+
+    val pendingSyncCount: Flow<Int> = db.syncQueueDao().pendingCount()
+
+    suspend fun syncNow(): SyncResult = syncEngine.syncNow()
 
     // ---- Products ----
     val products: Flow<List<Product>> = db.productDao().getAll()
     fun searchProducts(q: String): Flow<List<Product>> = db.productDao().search(q)
     val lowStockProducts: Flow<List<Product>> = db.productDao().getLowStock()
 
-    suspend fun saveProduct(product: Product): Long = db.productDao().upsert(product)
-    suspend fun deleteProduct(product: Product) = db.productDao().delete(product)
+    suspend fun saveProduct(product: Product): Long {
+        var id = product.id
+        db.withTransaction {
+            id = db.productDao().upsert(product)
+            enqueueUpsert("products", id, productPayload(product.copy(id = id)))
+        }
+        return id
+    }
+
+    suspend fun deleteProduct(product: Product) {
+        db.withTransaction {
+            db.productDao().delete(product)
+            enqueueDelete("products", product.id)
+        }
+    }
 
     // ---- Customers ----
     val customers: Flow<List<Customer>> = db.customerDao().getAll()
 
-    suspend fun saveCustomer(customer: Customer): Long = db.customerDao().upsert(customer)
-    suspend fun deleteCustomer(customer: Customer) = db.customerDao().delete(customer)
+    suspend fun saveCustomer(customer: Customer): Long {
+        var id = customer.id
+        db.withTransaction {
+            id = db.customerDao().upsert(customer)
+            enqueueUpsert("customers", id, customerPayload(customer.copy(id = id)))
+        }
+        return id
+    }
+
+    suspend fun deleteCustomer(customer: Customer) {
+        db.withTransaction {
+            db.customerDao().delete(customer)
+            enqueueDelete("customers", customer.id)
+        }
+    }
+
     suspend fun getCustomer(id: Long): Customer? = db.customerDao().getById(id)
 
-    suspend fun customerDebt(customerId: Long): Double {
+    suspend fun customerDebt(customerId: Long): Long {
         val credit = db.saleDao().creditBalanceForCustomer(customerId)
         val paid = db.paymentDao().totalByCustomer(customerId)
-        return (credit - paid).coerceAtLeast(0.0)
+        return SaleCalculator.debtAfterPayment(credit, paid)
+    }
+
+    /** Total outstanding customer debt across all customers (minor units). */
+    suspend fun totalOutstandingDebt(): Long {
+        val credits = db.saleDao().creditBalancesByCustomer()
+        val payments = db.paymentDao().totalsByCustomer()
+            .associate { it.customerId to it.totalMinor }
+        return credits.sumOf { credit ->
+            SaleCalculator.debtAfterPayment(
+                credit.balanceMinor,
+                payments[credit.customerId] ?: 0L
+            )
+        }
     }
 
     fun paymentsForCustomer(customerId: Long): Flow<List<Payment>> =
         db.paymentDao().getByCustomer(customerId)
 
-    suspend fun recordPayment(payment: Payment): Long = db.paymentDao().insert(payment)
+    suspend fun recordPayment(payment: Payment): Long {
+        var id = payment.id
+        db.withTransaction {
+            id = db.paymentDao().upsert(payment)
+            enqueueUpsert("payments", id, paymentPayload(payment.copy(id = id)))
+        }
+        return id
+    }
 
     // ---- Sales ----
     val sales: Flow<List<Sale>> = db.saleDao().getAllDesc()
 
     /**
-     * Completes a sale: inserts the sale + items and decrements stock,
-     * all in one transaction. Returns the new sale id, or -1 on failure.
+     * Completes a sale in minor units: inserts the sale + items, decrements
+     * stock and records sync outbox entries, all in one transaction.
+     * Returns the new sale id, or -1 on failure.
      */
     suspend fun completeSale(
         lines: List<CartLine>,
         customerId: Long?,
         paymentMethod: String,
-        discount: Double,
-        paid: Double
+        discountMinor: Long,
+        paidMinor: Long,
+        currencyCode: String,
+        soldByName: String
     ): Long {
-        val subtotal = lines.sumOf { it.product.price * it.quantity }
-        val total = (subtotal - discount).coerceAtLeast(0.0)
+        val subtotal = SaleCalculator.subtotal(
+            lines.map { it.product.priceMinor to it.quantity }
+        )
+        val total = SaleCalculator.total(subtotal, discountMinor)
         val sale = Sale(
             customerId = customerId,
             paymentMethod = paymentMethod,
-            subtotal = subtotal,
-            discount = discount,
-            total = total,
-            paid = paid.coerceAtMost(total),
+            subtotalMinor = subtotal,
+            discountMinor = discountMinor.coerceIn(0L, subtotal),
+            totalMinor = total,
+            paidMinor = paidMinor.coerceIn(0L, total),
+            currencyCode = currencyCode,
+            soldByName = soldByName,
             createdAt = System.currentTimeMillis()
         )
         var saleId = -1L
         db.withTransaction {
             saleId = db.saleDao().insertSale(sale)
+            val storedSale = sale.copy(id = saleId)
             val items = lines.map {
                 SaleItem(
                     saleId = saleId,
                     productId = it.product.id,
                     productName = it.product.name,
-                    price = it.product.price,
-                    cost = it.product.cost,
+                    priceMinor = it.product.priceMinor,
+                    costMinor = it.product.costMinor,
                     quantity = it.quantity
                 )
             }
             db.saleDao().insertItems(items)
             lines.forEach { db.productDao().decrementStock(it.product.id, it.quantity) }
+            enqueueUpsert("sales", saleId, salePayload(storedSale))
+            // Items get local ids from Room; re-read them for exact payloads.
+            db.saleDao().getItemsForSale(saleId).forEach { item ->
+                enqueueUpsert("sale_items", item.id, saleItemPayload(item))
+            }
+            // Stock changed: queue the updated product rows too.
+            lines.forEach { line ->
+                db.productDao().getById(line.product.id)?.let { updated ->
+                    enqueueUpsert("products", updated.id, productPayload(updated))
+                }
+            }
         }
         return saleId
     }
@@ -85,22 +190,42 @@ class CashierRepository(private val db: AppDatabase) {
         return db.saleDao().getById(saleId) to db.saleDao().getItemsForSale(saleId)
     }
 
-    suspend fun voidSale(saleId: Long) = db.saleDao().voidSale(saleId)
+    suspend fun voidSale(saleId: Long) {
+        db.withTransaction {
+            db.saleDao().voidSale(saleId)
+            db.saleDao().getById(saleId)?.let { sale ->
+                enqueueUpsert("sales", sale.id, salePayload(sale))
+            }
+        }
+    }
 
     // ---- Expenses ----
     val expenses: Flow<List<Expense>> = db.expenseDao().getAllDesc()
 
-    suspend fun addExpense(expense: Expense): Long = db.expenseDao().insert(expense)
-    suspend fun deleteExpense(expense: Expense) = db.expenseDao().delete(expense)
+    suspend fun addExpense(expense: Expense): Long {
+        var id = expense.id
+        db.withTransaction {
+            id = db.expenseDao().upsert(expense)
+            enqueueUpsert("expenses", id, expensePayload(expense.copy(id = id)))
+        }
+        return id
+    }
 
-    // ---- Reports ----
-    suspend fun totalSalesBetween(from: Long, to: Long): Double =
+    suspend fun deleteExpense(expense: Expense) {
+        db.withTransaction {
+            db.expenseDao().delete(expense)
+            enqueueDelete("expenses", expense.id)
+        }
+    }
+
+    // ---- Reports (all minor units) ----
+    suspend fun totalSalesBetween(from: Long, to: Long): Long =
         db.saleDao().totalSalesBetween(from, to)
 
-    suspend fun totalProfitBetween(from: Long, to: Long): Double =
+    suspend fun totalProfitBetween(from: Long, to: Long): Long =
         db.saleDao().totalProfitBetween(from, to)
 
-    suspend fun totalExpensesBetween(from: Long, to: Long): Double =
+    suspend fun totalExpensesBetween(from: Long, to: Long): Long =
         db.expenseDao().totalBetween(from, to)
 
     suspend fun topSellersBetween(from: Long, to: Long): List<TopSeller> =
@@ -108,6 +233,53 @@ class CashierRepository(private val db: AppDatabase) {
 
     suspend fun salesBetween(from: Long, to: Long): List<Sale> =
         db.saleDao().getBetween(from, to)
+
+    // ---- Currencies ----
+    val currencies: Flow<List<CurrencyRate>> = db.currencyDao().getAll()
+
+    /** Seeds the currency table if it is somehow empty (defensive). */
+    suspend fun ensureCurrenciesSeeded() {
+        if (db.currencyDao().count() == 0) {
+            db.currencyDao().insertIgnore(CurrencySeed.ROWS)
+        }
+    }
+
+    suspend fun saveCurrency(currency: CurrencyRate) {
+        db.withTransaction {
+            db.currencyDao().upsert(currency)
+            enqueueUpsert("currencies", 0L, currencyPayload(currency))
+        }
+    }
+
+    /**
+     * Changes the base currency: rates are recomputed relative to the new
+     * base and the choice is saved in settings. Historical amounts keep
+     * their stored minor units (they are not converted) — the manager is
+     * warned about this in Settings and the README.
+     */
+    suspend fun setBaseCurrency(newBaseCode: String) {
+        val current = db.currencyDao().getAllOnce()
+        if (current.none { it.code == newBaseCode }) return
+        val rebased = MoneyMath.rebaseRates(current.map { it.toInfo() }, newBaseCode)
+        db.withTransaction {
+            rebased.forEach { info ->
+                val sortOrder = current.first { it.code == info.code }.sortOrder
+                val row = CurrencyRate.fromInfo(info, sortOrder)
+                db.currencyDao().upsert(row)
+                enqueueUpsert("currencies", 0L, currencyPayload(row))
+            }
+            db.settingDao().upsert(Setting(SettingKeys.BASE_CURRENCY, newBaseCode))
+        }
+    }
+
+    // ---- Users (never synced: PIN hashes stay on the device) ----
+    val users: Flow<List<User>> = db.userDao().getAll()
+
+    suspend fun userCount(): Int = db.userDao().count()
+
+    suspend fun createUser(user: User): Long = db.userDao().insert(user)
+
+    suspend fun updateUser(user: User) = db.userDao().update(user)
 
     // ---- Settings ----
     fun settingsFlow(): Flow<Map<String, String>> =
@@ -121,6 +293,7 @@ class CashierRepository(private val db: AppDatabase) {
 
     // ---- Demo data / wipe ----
     suspend fun loadDemoData() {
+        // Demo rows are intentionally NOT queued for sync.
         db.withTransaction {
             DemoData.customers.forEach { db.customerDao().upsert(it) }
             DemoData.expenses.forEach { db.expenseDao().insert(it) }
@@ -131,13 +304,74 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun clearAllData() {
         db.withTransaction {
             // Delete via raw queries through the database helper.
-            db.openHelper.writableDatabase.execSQL("DELETE FROM sale_items")
-            db.openHelper.writableDatabase.execSQL("DELETE FROM sales")
-            db.openHelper.writableDatabase.execSQL("DELETE FROM payments")
-            db.openHelper.writableDatabase.execSQL("DELETE FROM expenses")
-            db.openHelper.writableDatabase.execSQL("DELETE FROM customers")
-            db.openHelper.writableDatabase.execSQL("DELETE FROM products")
-            // Settings (shop name / currency / phone) are kept.
+            val sql = db.openHelper.writableDatabase
+            sql.execSQL("DELETE FROM sale_items")
+            sql.execSQL("DELETE FROM sales")
+            sql.execSQL("DELETE FROM payments")
+            sql.execSQL("DELETE FROM expenses")
+            sql.execSQL("DELETE FROM customers")
+            sql.execSQL("DELETE FROM products")
+            sql.execSQL("DELETE FROM sync_queue")
+            // Settings, currencies and users (manager login) are kept.
         }
     }
+
+    // ---- Sync payloads (JSON, minor units) ----
+    private fun productPayload(p: Product): String = JsonUtil.obj(
+        listOf(
+            "id" to p.id, "name" to p.name, "barcode" to p.barcode,
+            "category" to p.category, "costMinor" to p.costMinor,
+            "priceMinor" to p.priceMinor, "stock" to p.stock,
+            "lowStockThreshold" to p.lowStockThreshold
+        )
+    )
+
+    private fun customerPayload(c: Customer): String = JsonUtil.obj(
+        listOf(
+            "id" to c.id, "name" to c.name, "phone" to c.phone, "note" to c.note
+        )
+    )
+
+    private fun salePayload(s: Sale): String = JsonUtil.obj(
+        listOf(
+            "id" to s.id, "customerId" to s.customerId,
+            "paymentMethod" to s.paymentMethod,
+            "subtotalMinor" to s.subtotalMinor, "discountMinor" to s.discountMinor,
+            "totalMinor" to s.totalMinor, "paidMinor" to s.paidMinor,
+            "currencyCode" to s.currencyCode, "soldByName" to s.soldByName,
+            "voided" to s.voided, "createdAt" to s.createdAt
+        )
+    )
+
+    private fun saleItemPayload(i: SaleItem): String = JsonUtil.obj(
+        listOf(
+            "id" to i.id, "saleId" to i.saleId, "productId" to i.productId,
+            "productName" to i.productName, "priceMinor" to i.priceMinor,
+            "costMinor" to i.costMinor, "quantity" to i.quantity
+        )
+    )
+
+    private fun expensePayload(e: Expense): String = JsonUtil.obj(
+        listOf(
+            "id" to e.id, "title" to e.title, "category" to e.category,
+            "amountMinor" to e.amountMinor, "note" to e.note,
+            "createdAt" to e.createdAt
+        )
+    )
+
+    private fun paymentPayload(p: Payment): String = JsonUtil.obj(
+        listOf(
+            "id" to p.id, "customerId" to p.customerId,
+            "amountMinor" to p.amountMinor, "note" to p.note,
+            "createdAt" to p.createdAt
+        )
+    )
+
+    private fun currencyPayload(c: CurrencyRate): String = JsonUtil.obj(
+        listOf(
+            "code" to c.code, "nameAr" to c.nameAr, "symbol" to c.symbol,
+            "digits" to c.digits, "rateMicros" to c.rateMicros,
+            "isBase" to c.isBase, "sortOrder" to c.sortOrder
+        )
+    )
 }

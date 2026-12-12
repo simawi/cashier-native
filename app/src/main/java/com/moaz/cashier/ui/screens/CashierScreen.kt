@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,11 +20,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -47,8 +48,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.money.SaleCalculator
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.util.Money
+import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.MoneyText
+import com.moaz.cashier.ui.components.PrimaryButton
+import com.moaz.cashier.ui.theme.MoneyLargeStyle
+import com.moaz.cashier.ui.theme.MzColors
 import kotlinx.coroutines.launch
 
 @Composable
@@ -58,12 +65,14 @@ fun CashierScreen(viewModel: CashierViewModel) {
     val products by viewModel.products.collectAsState()
     val customers by viewModel.customers.collectAsState()
     val cart by viewModel.cart.collectAsState()
-    val discount by viewModel.discount.collectAsState()
-    val currency by viewModel.currency.collectAsState()
+    val baseCurrency by viewModel.baseCurrency.collectAsState()
+    val currencies by viewModel.currencies.collectAsState()
+    val displayCurrencyCode by viewModel.displayCurrencyCode.collectAsState()
 
     var query by remember { mutableStateOf("") }
     var method by remember { mutableStateOf("cash") }
     var paidText by remember { mutableStateOf("") }
+    var discountText by remember { mutableStateOf("") }
     var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
     var invoiceText by remember { mutableStateOf<String?>(null) }
     var showCustomerPicker by remember { mutableStateOf(false) }
@@ -72,10 +81,12 @@ fun CashierScreen(viewModel: CashierViewModel) {
     val filtered = if (query.isBlank()) products else products.filter {
         it.name.contains(query, ignoreCase = true) || it.barcode.contains(query)
     }
-    val subtotal = viewModel.cartSubtotal()
-    val total = viewModel.cartTotal()
-    val paid = paidText.toDoubleOrNull() ?: 0.0
-    val change = (paid - total).coerceAtLeast(0.0)
+    val subtotalMinor = viewModel.cartSubtotalMinor()
+    val totalMinor = viewModel.cartTotalMinor()
+    val paidMinor = MoneyMath.parse(paidText, baseCurrency.digits) ?: 0L
+    val changeMinor = SaleCalculator.change(paidMinor, totalMinor)
+    val displayCurrency = currencies.firstOrNull { it.code == displayCurrencyCode }
+        ?: baseCurrency
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         OutlinedTextField(
@@ -88,36 +99,48 @@ fun CashierScreen(viewModel: CashierViewModel) {
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        LazyColumn(modifier = Modifier.weight(1f)) {
-            items(filtered, key = { it.id }) { product ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+        if (products.isEmpty()) {
+            EmptyState(
+                icon = Icons.Filled.Inventory,
+                message = "لا توجد منتجات بعد — أضف أول منتج من تبويب المنتجات",
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(filtered, key = { it.id }) { product ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(product.name, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${Money.format(product.price, currency)}  •  المخزون: ${product.stock}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        IconButton(
-                            onClick = { viewModel.addToCart(product) },
-                            enabled = product.stock > 0
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "أضف للسلة")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(product.name, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    MoneyText(product.priceMinor, baseCurrency)
+                                    Text(
+                                        "  •  المخزون: ${product.stock}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { viewModel.addToCart(product) },
+                                enabled = product.stock > 0,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "أضف للسلة")
+                            }
                         }
                     }
                 }
-            }
-            if (filtered.isEmpty()) {
-                item { Text("لا توجد منتجات مطابقة", modifier = Modifier.padding(8.dp)) }
+                if (filtered.isEmpty()) {
+                    item { Text("لا توجد منتجات مطابقة", modifier = Modifier.padding(8.dp)) }
+                }
             }
         }
 
@@ -139,17 +162,26 @@ fun CashierScreen(viewModel: CashierViewModel) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "${line.product.name} × ${line.quantity}",
+                                line.product.name,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = { viewModel.changeQuantity(line.product.id, -1) }) {
+                            IconButton(
+                                onClick = { viewModel.changeQuantity(line.product.id, -1) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(Icons.Filled.Remove, contentDescription = "ناقص")
                             }
-                            Text("${line.quantity}")
-                            IconButton(onClick = { viewModel.changeQuantity(line.product.id, 1) }) {
+                            Text("${line.quantity}", fontWeight = FontWeight.Bold)
+                            IconButton(
+                                onClick = { viewModel.changeQuantity(line.product.id, 1) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(Icons.Filled.Add, contentDescription = "زائد")
                             }
-                            Text(Money.format(line.product.price * line.quantity, currency))
+                            MoneyText(
+                                SaleCalculator.lineTotal(line.product.priceMinor, line.quantity),
+                                baseCurrency
+                            )
                         }
                     }
                 }
@@ -158,39 +190,69 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("المجموع الفرعي")
-                    Text(Money.format(subtotal, currency), fontWeight = FontWeight.Bold)
+                    MoneyText(subtotalMinor, baseCurrency)
                 }
                 OutlinedTextField(
-                    value = if (discount == 0.0) "" else discount.toString(),
-                    onValueChange = { viewModel.setDiscount(it.toDoubleOrNull() ?: 0.0) },
+                    value = discountText,
+                    onValueChange = {
+                        discountText = it
+                        viewModel.setDiscountMinor(
+                            MoneyMath.parse(it, baseCurrency.digits) ?: 0L
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("الخصم") },
+                    label = { Text("الخصم (${baseCurrency.symbol})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("الإجمالي", fontWeight = FontWeight.Bold)
-                    Text(
-                        Money.format(total, currency),
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    MoneyText(totalMinor, baseCurrency, style = MoneyLargeStyle)
+                }
+                // Quick conversion display (spec 4.2): total in another currency.
+                if (currencies.size > 1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        currencies.forEach { currency ->
+                            FilterChip(
+                                selected = displayCurrency.code == currency.code,
+                                onClick = { viewModel.setDisplayCurrency(currency.code) },
+                                label = { Text(currency.code) }
+                            )
+                        }
+                    }
+                    if (displayCurrency.code != baseCurrency.code) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("الإجمالي بـ${displayCurrency.nameAr}")
+                            MoneyText(
+                                MoneyMath.convert(totalMinor, baseCurrency, displayCurrency),
+                                displayCurrency
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("cash" to "نقدي", "transfer" to "تحويل", "credit" to "دين").forEach { (value, label) ->
-                        FilterChip(
-                            selected = method == value,
-                            onClick = { method = value },
-                            label = { Text(label) }
-                        )
-                    }
+                    listOf("cash" to "نقدي", "transfer" to "تحويل", "credit" to "دين")
+                        .forEach { (value, label) ->
+                            FilterChip(
+                                selected = method == value,
+                                onClick = { method = value },
+                                label = { Text(label) }
+                            )
+                        }
                 }
                 if (method == "credit") {
-                    OutlinedButton(onClick = { showCustomerPicker = true }) {
+                    OutlinedButton(
+                        onClick = { showCustomerPicker = true },
+                        modifier = Modifier.height(48.dp)
+                    ) {
                         val name = customers.firstOrNull { it.id == selectedCustomerId }?.name
                         Text(name ?: "اختر العميل (للدين)")
                     }
@@ -199,38 +261,47 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     value = paidText,
                     onValueChange = { paidText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("المدفوع") },
+                    label = { Text("المستلم (${baseCurrency.symbol})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
-                if (method == "cash") {
+                if (method == "cash" && paidText.isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("الباقي للزبون")
-                        Text(Money.format(change, currency), fontWeight = FontWeight.Bold)
+                        Text("الباقي للزبون", fontWeight = FontWeight.Bold)
+                        MoneyText(
+                            changeMinor,
+                            baseCurrency,
+                            style = MoneyLargeStyle,
+                            color = MzColors.Success
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Button(
+                PrimaryButton(
+                    text = "إتمام البيع",
                     onClick = {
                         if (cart.isEmpty()) {
                             message = "السلة فارغة"
-                            return@Button
+                            return@PrimaryButton
                         }
                         if (method == "credit" && selectedCustomerId == null) {
                             message = "اختر العميل أولاً لبيع الدين"
-                            return@Button
+                            return@PrimaryButton
                         }
                         val paidAmount = when (method) {
-                            "credit" -> paid
-                            else -> paidText.toDoubleOrNull() ?: total
+                            "credit" -> paidMinor
+                            else -> if (paidText.isBlank()) totalMinor else paidMinor
                         }
                         viewModel.completeSale(selectedCustomerId, method, paidAmount) { saleId ->
                             if (saleId > 0) {
                                 paidText = ""
+                                discountText = ""
                                 selectedCustomerId = null
+                                message = null
                                 scope.launch {
                                     invoiceText = viewModel.buildInvoiceText(saleId)
                                 }
@@ -241,9 +312,7 @@ fun CashierScreen(viewModel: CashierViewModel) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = cart.isNotEmpty()
-                ) {
-                    Text("إتمام البيع")
-                }
+                )
                 message?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
@@ -275,35 +344,40 @@ fun CashierScreen(viewModel: CashierViewModel) {
         )
     }
 
-    // ---- Invoice dialog ----
+    // ---- Invoice dialog (success: share/copy, then new sale) ----
     invoiceText?.let { text ->
         AlertDialog(
             onDismissRequest = { invoiceText = null },
-            title = { Text("الفاتورة") },
+            title = { Text("تم البيع بنجاح ✓") },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = {
-                    val clipboard =
-                        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("فاتورة", text))
-                    invoiceText = null
-                }) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("نسخ الفاتورة")
+                TextButton(onClick = { invoiceText = null }) {
+                    Text("بيع جديد")
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, text)
+                Row {
+                    TextButton(onClick = {
+                        val clipboard =
+                            context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("فاتورة", text))
+                    }) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("نسخ")
                     }
-                    context.startActivity(Intent.createChooser(intent, "مشاركة الفاتورة"))
-                }) {
-                    Icon(Icons.Filled.Share, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("مشاركة")
+                    TextButton(onClick = {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "مشاركة الفاتورة"))
+                    }) {
+                        Icon(Icons.Filled.Share, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("مشاركة")
+                    }
                 }
             }
         )

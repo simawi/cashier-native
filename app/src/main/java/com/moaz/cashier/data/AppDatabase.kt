@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -13,9 +14,12 @@ import androidx.room.RoomDatabase
         SaleItem::class,
         Expense::class,
         Payment::class,
-        Setting::class
+        Setting::class,
+        CurrencyRate::class,
+        User::class,
+        SyncQueueEntry::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +29,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun expenseDao(): ExpenseDao
     abstract fun paymentDao(): PaymentDao
     abstract fun settingDao(): SettingDao
+    abstract fun currencyDao(): CurrencyDao
+    abstract fun userDao(): UserDao
+    abstract fun syncQueueDao(): SyncQueueDao
 
     companion object {
         @Volatile
@@ -37,7 +44,16 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "cashier.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    // Real migrations only — user data is never wiped by
+                    // an upgrade (no destructive fallback).
+                    .addMigrations(MIGRATION_1_2)
+                    .addCallback(object : Callback() {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            super.onCreate(db)
+                            // Seed the currency system on first install.
+                            CurrencySeed.insertSql().forEach { db.execSQL(it) }
+                        }
+                    })
                     .build()
                 INSTANCE = instance
                 instance

@@ -2,15 +2,19 @@ package com.moaz.cashier.ui.screens
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -37,13 +41,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.Payment
+import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.util.Money
+import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.MoneyText
+import com.moaz.cashier.ui.theme.MzColors
 
 @Composable
 fun CustomersScreen(viewModel: CashierViewModel) {
     val customers by viewModel.customers.collectAsState()
-    val currency by viewModel.currency.collectAsState()
+    val baseCurrency by viewModel.baseCurrency.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsState()
+    val isManager = currentUser?.isManager == true
     var showAdd by remember { mutableStateOf(false) }
     var paying by remember { mutableStateOf<Customer?>(null) }
     var toDelete by remember { mutableStateOf<Customer?>(null) }
@@ -57,11 +66,16 @@ fun CustomersScreen(viewModel: CashierViewModel) {
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
             if (customers.isEmpty()) {
-                Text("لا يوجد عملاء بعد")
+                EmptyState(
+                    icon = Icons.Filled.People,
+                    message = "لا يوجد عملاء بعد — أضف أول عميل",
+                    actionLabel = "إضافة عميل",
+                    onAction = { showAdd = true }
+                )
             }
             LazyColumn {
                 items(customers, key = { it.id }) { customer ->
-                    val debt by produceState(initialValue = 0.0, customer.id) {
+                    val debtMinor by produceState(initialValue = 0L, customer.id) {
                         value = viewModel.customerDebt(customer.id)
                     }
                     Card(
@@ -82,18 +96,32 @@ fun CustomersScreen(viewModel: CashierViewModel) {
                                 if (customer.note.isNotBlank()) {
                                     Text(customer.note, style = MaterialTheme.typography.bodySmall)
                                 }
-                                Text(
-                                    "الدين: ${Money.format(debt, currency)}",
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (debt > 0) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("الدين: ", fontWeight = FontWeight.Bold)
+                                    MoneyText(
+                                        debtMinor,
+                                        baseCurrency,
+                                        color = if (debtMinor > 0) {
+                                            MzColors.Danger
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
                             }
-                            if (debt > 0) {
-                                Button(onClick = { paying = customer }) { Text("تسجيل دفعة") }
+                            if (debtMinor > 0) {
+                                Button(
+                                    onClick = { paying = customer },
+                                    modifier = Modifier.height(48.dp)
+                                ) { Text("تسجيل دفعة") }
                             }
-                            IconButton(onClick = { toDelete = customer }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "حذف")
+                            if (isManager) {
+                                IconButton(
+                                    onClick = { toDelete = customer },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "حذف")
+                                }
                             }
                         }
                     }
@@ -106,6 +134,7 @@ fun CustomersScreen(viewModel: CashierViewModel) {
         var name by remember { mutableStateOf("") }
         var phone by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showAdd = false },
             title = { Text("إضافة عميل") },
@@ -114,12 +143,22 @@ fun CustomersScreen(viewModel: CashierViewModel) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم العميل") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("ملاحظة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    error?.let {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    if (name.isBlank()) return@Button
-                    viewModel.saveCustomer(Customer(name = name.trim(), phone = phone.trim(), note = note.trim()))
+                    if (name.isBlank()) {
+                        error = "اكتب اسم العميل"
+                        return@Button
+                    }
+                    viewModel.saveCustomer(
+                        Customer(name = name.trim(), phone = phone.trim(), note = note.trim())
+                    )
+                    viewModel.showMessage("تمت إضافة العميل")
                     showAdd = false
                 }) { Text("حفظ") }
             },
@@ -131,25 +170,36 @@ fun CustomersScreen(viewModel: CashierViewModel) {
 
     paying?.let { customer ->
         var amount by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { paying = null },
             title = { Text("تسجيل دفعة — ${customer.name}") },
             text = {
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    label = { Text("المبلغ") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column {
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = it },
+                        label = { Text("المبلغ (${baseCurrency.symbol})") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    error?.let {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                }
             },
             confirmButton = {
                 Button(onClick = {
-                    val value = amount.toDoubleOrNull() ?: 0.0
-                    if (value > 0) {
-                        viewModel.recordPayment(Payment(customerId = customer.id, amount = value))
+                    val valueMinor = MoneyMath.parse(amount, baseCurrency.digits)
+                    if (valueMinor == null || valueMinor <= 0) {
+                        error = "أدخل مبلغاً صحيحاً أكبر من صفر"
+                        return@Button
                     }
+                    viewModel.recordPayment(
+                        Payment(customerId = customer.id, amountMinor = valueMinor)
+                    )
                     paying = null
                 }) { Text("حفظ الدفعة") }
             },

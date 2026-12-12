@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -20,27 +23,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.moaz.cashier.money.CurrencyInfo
+import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.CashierViewModel
-import com.moaz.cashier.util.Money
+import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.MoneyText
+import com.moaz.cashier.ui.theme.MzColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Reports — manager only (spec 4.6). Amounts in minor units. */
 @Composable
 fun ReportsScreen(viewModel: CashierViewModel) {
+    val currentUser by viewModel.currentUser.collectAsState()
+    if (currentUser?.isManager != true) {
+        EmptyState(
+            icon = Icons.Filled.Lock,
+            message = "التقارير للمدير فقط"
+        )
+        return
+    }
+
     val report by viewModel.report.collectAsState()
     val period by viewModel.reportPeriod.collectAsState()
-    val currency by viewModel.currency.collectAsState()
+    val baseCurrency by viewModel.baseCurrency.collectAsState()
+    val currencies by viewModel.currencies.collectAsState()
+    var displayCode by remember { mutableStateOf<String?>(null) }
+    val displayCurrency = currencies.firstOrNull { it.code == displayCode }
+        ?: baseCurrency
     val dayFormat = SimpleDateFormat("dd/MM", Locale.getDefault())
 
     LaunchedEffect(period) {
         viewModel.loadReport(period)
     }
+
+    fun convert(minor: Long): Long =
+        MoneyMath.convert(minor, baseCurrency, displayCurrency)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(12.dp),
@@ -65,18 +92,34 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 )
             }
         }
+        if (currencies.size > 1) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("العرض بـ", modifier = Modifier.padding(top = 10.dp))
+                    currencies.forEach { currency ->
+                        FilterChip(
+                            selected = displayCurrency.code == currency.code,
+                            onClick = { displayCode = currency.code },
+                            label = { Text(currency.code) }
+                        )
+                    }
+                }
+            }
+        }
 
         report?.let { data ->
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatCard(
                         label = "المبيعات",
-                        value = Money.format(data.salesTotal, currency),
+                        minor = convert(data.salesTotalMinor),
+                        currency = displayCurrency,
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
                         label = "الربح",
-                        value = Money.format(data.profit, currency),
+                        minor = convert(data.profitMinor),
+                        currency = displayCurrency,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -85,18 +128,30 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatCard(
                         label = "المصروفات",
-                        value = Money.format(data.expensesTotal, currency),
+                        minor = convert(data.expensesTotalMinor),
+                        currency = displayCurrency,
                         modifier = Modifier.weight(1f)
                     )
                     StatCard(
                         label = "الصافي",
-                        value = Money.format(
-                            data.salesTotal - data.expensesTotal,
-                            currency
-                        ),
+                        minor = convert(data.salesTotalMinor - data.expensesTotalMinor),
+                        currency = displayCurrency,
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+            item {
+                StatCard(
+                    label = "الديون المستحقة على العملاء",
+                    minor = convert(data.outstandingDebtMinor),
+                    currency = displayCurrency,
+                    modifier = Modifier.fillMaxWidth(),
+                    valueColor = if (data.outstandingDebtMinor > 0) {
+                        MzColors.Danger
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
             }
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -127,7 +182,12 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 Text("الأكثر مبيعاً", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             }
             if (data.topSellers.isEmpty()) {
-                item { Text("لا توجد مبيعات بعد") }
+                item {
+                    EmptyState(
+                        icon = Icons.Filled.BarChart,
+                        message = "لا توجد مبيعات بعد في هذه الفترة"
+                    )
+                }
             } else {
                 items(data.topSellers) { seller ->
                     Card(
@@ -141,7 +201,10 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(seller.productName, fontWeight = FontWeight.Bold)
-                            Text("× ${seller.totalQty}  •  ${Money.format(seller.totalAmount, currency)}")
+                            Row {
+                                Text("× ${seller.totalQty}  •  ")
+                                MoneyText(convert(seller.totalAmountMinor), displayCurrency)
+                            }
                         }
                     }
                 }
@@ -153,7 +216,14 @@ fun ReportsScreen(viewModel: CashierViewModel) {
 }
 
 @Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
+private fun StatCard(
+    label: String,
+    minor: Long,
+    currency: CurrencyInfo,
+    modifier: Modifier = Modifier,
+    valueColor: androidx.compose.ui.graphics.Color =
+        MaterialTheme.colorScheme.onSurface
+) {
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(
@@ -162,23 +232,23 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(label, style = MaterialTheme.typography.bodySmall)
-            Text(value, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            MoneyText(minor, currency, color = valueColor)
         }
     }
 }
 
 @Composable
 private fun SalesBarChart(
-    daily: List<Pair<Long, Double>>,
+    daily: List<Pair<Long, Long>>,
     modifier: Modifier = Modifier
 ) {
-    val barColor = MaterialTheme.colorScheme.primary
-    val max = (daily.maxOfOrNull { it.second } ?: 0.0).coerceAtLeast(1.0)
+    val barColor = MzColors.Accent
+    val max = (daily.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
     Canvas(modifier = modifier) {
         val barWidth = size.width / (daily.size * 1.6f)
         val gap = size.width / daily.size
         daily.forEachIndexed { index, (_, total) ->
-            val barHeight = (total / max * size.height).toFloat()
+            val barHeight = (total.toFloat() / max.toFloat() * size.height)
             val x = index * gap + (gap - barWidth) / 2f
             drawRect(
                 color = barColor,

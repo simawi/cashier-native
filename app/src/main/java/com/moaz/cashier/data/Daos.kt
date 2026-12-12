@@ -73,8 +73,14 @@ interface SaleDao {
     @Query("SELECT * FROM sale_items WHERE saleId = :saleId")
     suspend fun getItemsForSale(saleId: Long): List<SaleItem>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSale(sale: Sale): Long
+
     @Insert
     suspend fun insertSale(sale: Sale): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItems(items: List<SaleItem>)
 
     @Insert
     suspend fun insertItems(items: List<SaleItem>)
@@ -83,21 +89,21 @@ interface SaleDao {
     suspend fun voidSale(id: Long)
 
     @Query(
-        "SELECT COALESCE(SUM(total), 0) FROM sales " +
+        "SELECT COALESCE(SUM(totalMinor), 0) FROM sales " +
             "WHERE createdAt BETWEEN :from AND :to AND voided = 0"
     )
-    suspend fun totalSalesBetween(from: Long, to: Long): Double
+    suspend fun totalSalesBetween(from: Long, to: Long): Long
 
     @Query(
-        "SELECT COALESCE(SUM((price - cost) * quantity), 0) FROM sale_items " +
+        "SELECT COALESCE(SUM((priceMinor - costMinor) * quantity), 0) FROM sale_items " +
             "INNER JOIN sales ON sale_items.saleId = sales.id " +
             "WHERE sales.createdAt BETWEEN :from AND :to AND sales.voided = 0"
     )
-    suspend fun totalProfitBetween(from: Long, to: Long): Double
+    suspend fun totalProfitBetween(from: Long, to: Long): Long
 
     @Query(
         "SELECT productName, SUM(quantity) AS totalQty, " +
-            "SUM(price * quantity) AS totalAmount FROM sale_items " +
+            "SUM(priceMinor * quantity) AS totalAmountMinor FROM sale_items " +
             "INNER JOIN sales ON sale_items.saleId = sales.id " +
             "WHERE sales.createdAt BETWEEN :from AND :to AND sales.voided = 0 " +
             "GROUP BY productName ORDER BY totalQty DESC LIMIT 10"
@@ -105,10 +111,18 @@ interface SaleDao {
     suspend fun topSellersBetween(from: Long, to: Long): List<TopSeller>
 
     @Query(
-        "SELECT COALESCE(SUM(total - paid), 0) FROM sales " +
+        "SELECT COALESCE(SUM(totalMinor - paidMinor), 0) FROM sales " +
             "WHERE customerId = :customerId AND paymentMethod = 'credit' AND voided = 0"
     )
-    suspend fun creditBalanceForCustomer(customerId: Long): Double
+    suspend fun creditBalanceForCustomer(customerId: Long): Long
+
+    @Query(
+        "SELECT customerId AS customerId, " +
+            "COALESCE(SUM(totalMinor - paidMinor), 0) AS balanceMinor FROM sales " +
+            "WHERE customerId IS NOT NULL AND paymentMethod = 'credit' AND voided = 0 " +
+            "GROUP BY customerId"
+    )
+    suspend fun creditBalancesByCustomer(): List<CustomerCredit>
 }
 
 @Dao
@@ -117,10 +131,13 @@ interface ExpenseDao {
     fun getAllDesc(): Flow<List<Expense>>
 
     @Query(
-        "SELECT COALESCE(SUM(amount), 0) FROM expenses " +
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM expenses " +
             "WHERE createdAt BETWEEN :from AND :to"
     )
-    suspend fun totalBetween(from: Long, to: Long): Double
+    suspend fun totalBetween(from: Long, to: Long): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(expense: Expense): Long
 
     @Insert
     suspend fun insert(expense: Expense): Long
@@ -134,8 +151,18 @@ interface PaymentDao {
     @Query("SELECT * FROM payments WHERE customerId = :customerId ORDER BY createdAt DESC")
     fun getByCustomer(customerId: Long): Flow<List<Payment>>
 
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE customerId = :customerId")
-    suspend fun totalByCustomer(customerId: Long): Double
+    @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM payments WHERE customerId = :customerId")
+    suspend fun totalByCustomer(customerId: Long): Long
+
+    @Query(
+        "SELECT customerId AS customerId, " +
+            "COALESCE(SUM(amountMinor), 0) AS totalMinor FROM payments " +
+            "GROUP BY customerId"
+    )
+    suspend fun totalsByCustomer(): List<CustomerPaymentsTotal>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(payment: Payment): Long
 
     @Insert
     suspend fun insert(payment: Payment): Long
@@ -154,4 +181,63 @@ interface SettingDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(setting: Setting)
+}
+
+@Dao
+interface CurrencyDao {
+    @Query("SELECT * FROM currencies ORDER BY sortOrder ASC, code ASC")
+    fun getAll(): Flow<List<CurrencyRate>>
+
+    @Query("SELECT * FROM currencies ORDER BY sortOrder ASC, code ASC")
+    suspend fun getAllOnce(): List<CurrencyRate>
+
+    @Query("SELECT COUNT(*) FROM currencies")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(currency: CurrencyRate)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(currencies: List<CurrencyRate>)
+}
+
+@Dao
+interface UserDao {
+    @Query("SELECT * FROM users ORDER BY role ASC, name ASC")
+    fun getAll(): Flow<List<User>>
+
+    @Query("SELECT * FROM users WHERE id = :id")
+    suspend fun getById(id: Long): User?
+
+    @Query("SELECT COUNT(*) FROM users")
+    suspend fun count(): Int
+
+    @Insert
+    suspend fun insert(user: User): Long
+
+    @Update
+    suspend fun update(user: User)
+}
+
+@Dao
+interface SyncQueueDao {
+    @Insert
+    suspend fun insert(entry: SyncQueueEntry): Long
+
+    @Query("SELECT * FROM sync_queue WHERE syncedAt IS NULL ORDER BY createdAt ASC, id ASC LIMIT :limit")
+    suspend fun pending(limit: Int): List<SyncQueueEntry>
+
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE syncedAt IS NULL")
+    fun pendingCount(): Flow<Int>
+
+    @Query("UPDATE sync_queue SET syncedAt = :syncedAt, lastError = '' WHERE id = :id")
+    suspend fun markSynced(id: Long, syncedAt: Long)
+
+    @Query(
+        "UPDATE sync_queue SET attempts = attempts + 1, lastError = :error WHERE id = :id"
+    )
+    suspend fun recordFailure(id: Long, error: String)
+
+    @Query("DELETE FROM sync_queue WHERE syncedAt IS NOT NULL AND syncedAt < :before")
+    suspend fun deleteSyncedBefore(before: Long)
 }

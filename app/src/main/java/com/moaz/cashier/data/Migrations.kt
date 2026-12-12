@@ -1,0 +1,164 @@
+package com.moaz.cashier.data
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/**
+ * Database migrations. User data is never wiped by an upgrade: every schema
+ * change ships with a real migration (no destructive fallback).
+ *
+ * Version history:
+ *  - v1: 7 tables, money stored as Double major units.
+ *  - v2: money stored as Long minor units (*Minor columns), plus new
+ *        currencies / users / sync_queue tables and sale audit columns
+ *        (currencyCode, soldByName).
+ */
+
+/** Seed rows for the currencies table (rates are editable defaults). */
+object CurrencySeed {
+    // rateMicros = base (SDG) major units per 1 major unit, x1,000,000.
+    // USD uses the shop's working rate (1 USD = 11,000 SDG); EGP/SAR/AED are
+    // approximations derived from it. The manager edits them in Settings.
+    val ROWS = listOf(
+        CurrencyRate("SDG", "جنيه سوداني", "ج.س", 2, 1_000_000L, true, 0),
+        CurrencyRate("USD", "دولار أمريكي", "$", 2, 11_000_000_000L, false, 1),
+        CurrencyRate("EGP", "جنيه مصري", "ج.م", 2, 220_000_000L, false, 2),
+        CurrencyRate("SAR", "ريال سعودي", "ر.س", 2, 2_933_330_000L, false, 3),
+        CurrencyRate("AED", "درهم إماراتي", "د.إ", 2, 2_995_170_000L, false, 4)
+    )
+
+    fun insertSql(): List<String> = ROWS.map { c ->
+        "INSERT OR IGNORE INTO currencies " +
+            "(code, nameAr, symbol, digits, rateMicros, isBase, sortOrder) VALUES " +
+            "('${c.code}', '${c.nameAr}', '${c.symbol}', ${c.digits}, " +
+            "${c.rateMicros}, ${if (c.isBase) 1 else 0}, ${c.sortOrder})"
+    }
+}
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Old Double amounts were major units of SDG with 2 decimal digits,
+        // so minor units = ROUND(amount * 100). ROUND is half-away-from-zero
+        // in SQLite, matching the app's half-up rule for positive amounts.
+
+        // ---- products: cost/price Double -> costMinor/priceMinor Long ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `products_new` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, `barcode` TEXT NOT NULL, " +
+                "`category` TEXT NOT NULL, `costMinor` INTEGER NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, `stock` INTEGER NOT NULL, " +
+                "`lowStockThreshold` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "INSERT INTO products_new " +
+                "(id, name, barcode, category, costMinor, priceMinor, stock, lowStockThreshold) " +
+                "SELECT id, name, barcode, category, " +
+                "CAST(ROUND(cost * 100) AS INTEGER), " +
+                "CAST(ROUND(price * 100) AS INTEGER), " +
+                "stock, lowStockThreshold FROM products"
+        )
+        db.execSQL("DROP TABLE products")
+        db.execSQL("ALTER TABLE products_new RENAME TO products")
+
+        // ---- sales: money Long + currencyCode + soldByName ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sales_new` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`customerId` INTEGER, `paymentMethod` TEXT NOT NULL, " +
+                "`subtotalMinor` INTEGER NOT NULL, `discountMinor` INTEGER NOT NULL, " +
+                "`totalMinor` INTEGER NOT NULL, `paidMinor` INTEGER NOT NULL, " +
+                "`currencyCode` TEXT NOT NULL, `soldByName` TEXT NOT NULL, " +
+                "`voided` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "INSERT INTO sales_new " +
+                "(id, customerId, paymentMethod, subtotalMinor, discountMinor, " +
+                "totalMinor, paidMinor, currencyCode, soldByName, voided, createdAt) " +
+                "SELECT id, customerId, paymentMethod, " +
+                "CAST(ROUND(subtotal * 100) AS INTEGER), " +
+                "CAST(ROUND(discount * 100) AS INTEGER), " +
+                "CAST(ROUND(total * 100) AS INTEGER), " +
+                "CAST(ROUND(paid * 100) AS INTEGER), " +
+                "'SDG', '', voided, createdAt FROM sales"
+        )
+        db.execSQL("DROP TABLE sales")
+        db.execSQL("ALTER TABLE sales_new RENAME TO sales")
+
+        // ---- sale_items ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sale_items_new` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`saleId` INTEGER NOT NULL, `productId` INTEGER NOT NULL, " +
+                "`productName` TEXT NOT NULL, `priceMinor` INTEGER NOT NULL, " +
+                "`costMinor` INTEGER NOT NULL, `quantity` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "INSERT INTO sale_items_new " +
+                "(id, saleId, productId, productName, priceMinor, costMinor, quantity) " +
+                "SELECT id, saleId, productId, productName, " +
+                "CAST(ROUND(price * 100) AS INTEGER), " +
+                "CAST(ROUND(cost * 100) AS INTEGER), quantity FROM sale_items"
+        )
+        db.execSQL("DROP TABLE sale_items")
+        db.execSQL("ALTER TABLE sale_items_new RENAME TO sale_items")
+
+        // ---- expenses ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `expenses_new` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`title` TEXT NOT NULL, `category` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `note` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "INSERT INTO expenses_new (id, title, category, amountMinor, note, createdAt) " +
+                "SELECT id, title, category, CAST(ROUND(amount * 100) AS INTEGER), " +
+                "note, createdAt FROM expenses"
+        )
+        db.execSQL("DROP TABLE expenses")
+        db.execSQL("ALTER TABLE expenses_new RENAME TO expenses")
+
+        // ---- payments ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `payments_new` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`customerId` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
+                "`note` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "INSERT INTO payments_new (id, customerId, amountMinor, note, createdAt) " +
+                "SELECT id, customerId, CAST(ROUND(amount * 100) AS INTEGER), " +
+                "note, createdAt FROM payments"
+        )
+        db.execSQL("DROP TABLE payments")
+        db.execSQL("ALTER TABLE payments_new RENAME TO payments")
+
+        // ---- new tables: currencies, users, sync_queue ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `currencies` (" +
+                "`code` TEXT NOT NULL, `nameAr` TEXT NOT NULL, " +
+                "`symbol` TEXT NOT NULL, `digits` INTEGER NOT NULL, " +
+                "`rateMicros` INTEGER NOT NULL, `isBase` INTEGER NOT NULL, " +
+                "`sortOrder` INTEGER NOT NULL, PRIMARY KEY(`code`))"
+        )
+        CurrencySeed.insertSql().forEach { db.execSQL(it) }
+
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `users` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, `role` TEXT NOT NULL, " +
+                "`pinHash` TEXT NOT NULL, `pinSalt` TEXT NOT NULL, " +
+                "`active` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_queue` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`entityType` TEXT NOT NULL, `entityId` INTEGER NOT NULL, " +
+                "`operation` TEXT NOT NULL, `payload` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `syncedAt` INTEGER, " +
+                "`attempts` INTEGER NOT NULL, `lastError` TEXT NOT NULL)"
+        )
+    }
+}
