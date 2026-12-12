@@ -659,6 +659,7 @@ object Translations {
         "نقداً (%s)" to "Cash (%s)",
         "واتساب تذكير" to "WhatsApp reminder",
         "وجّه الكاميرا نحو الباركود" to "Point the camera at the barcode",
+        "الكشاف" to "Torch",
         "وردية %s" to "Shift %s",
         "وردية مفتوحة — %s" to "Open shift — %s",
         "وزّع الإجمالي على طرق الدفع" to "Split the total across payment methods",

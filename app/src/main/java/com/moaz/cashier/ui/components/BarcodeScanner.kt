@@ -4,28 +4,36 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,7 +43,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
@@ -53,10 +64,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Camera barcode scanner dialog (v1.6.0): CameraX preview + ML Kit
- * on-device detection. Handles the runtime camera permission gracefully
- * and always offers manual entry as a fallback. Calls [onScanned] once
- * with the first decoded value, then closes.
+ * Full-screen camera barcode scanner (v1.9.2): the camera preview
+ * fills the whole screen edge-to-edge with no card, frame or borders —
+ * owner instruction «ماعايز حواف خلي الكاميرا تفتح كما هي».
+ * Only a minimal overlay sits on top: close button, torch toggle and
+ * a hint pill. CameraX preview + ML Kit on-device detection; calls
+ * [onScanned] once with the first decoded value, then closes.
  */
 @Composable
 fun BarcodeScannerDialog(
@@ -72,6 +85,7 @@ fun BarcodeScannerDialog(
         )
     }
     var permissionDenied by remember { mutableStateOf(false) }
+    var torchOn by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -82,98 +96,130 @@ fun BarcodeScannerDialog(
         if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
     }
 
-    // Custom Dialog + Surface instead of AlertDialog: the stock dialog
-    // clipped the Arabic title at the top and the hint at the edge on
-    // narrow RTL screens. Explicit padding, a capped width and a
-    // scrollable column keep title, preview and hint fully visible in
-    // portrait, landscape and at large font scales.
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+        Box(
             modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 24.dp)
-                .widthIn(max = 560.dp)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .background(Color.Black)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp)
-            ) {
-                Text(
-                    tr("مسح الباركود بالكاميرا"),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        lineHeight = 32.sp
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Start
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                when {
-                    hasPermission -> {
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            // Shorter preview in landscape / split-screen
-                            // so the hint and cancel stay on screen.
-                            val previewHeight = (maxWidth * 0.82f)
-                                .coerceIn(200.dp, 320.dp)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(previewHeight)
-                            ) {
-                                CameraPreview(onScanned = { value ->
-                                    onScanned(value)
-                                    onDismiss()
-                                })
-                            }
+            when {
+                hasPermission -> {
+                    CameraPreview(
+                        torchOn = torchOn,
+                        onScanned = { value ->
+                            onScanned(value)
+                            onDismiss()
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
+                    )
+
+                    // Subtle scan frame in the centre.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth(0.78f)
+                            .height(180.dp)
+                            .border(
+                                width = 2.dp,
+                                color = Color.White.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                    )
+
+                    // Hint pill at the bottom.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 36.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
                         Text(
                             tr("وجّه الكاميرا نحو الباركود"),
+                            color = Color.White,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 lineHeight = 24.sp
                             ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 2.dp),
-                            textAlign = TextAlign.Start
-                        )
-                    }
-                    permissionDenied -> {
-                        Text(
-                            tr("بدون إذن الكاميرا ما بنقدر نمسح — اكتب الباركود يدوياً أو فعّل الإذن من إعدادات الهاتف."),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                lineHeight = 24.sp
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    else -> {
-                        Text(
-                            tr("جارٍ طلب إذن الكاميرا…"),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                lineHeight = 24.sp
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(28.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(tr("إلغاء"))
+                        Text(
+                            if (permissionDenied) {
+                                tr("بدون إذن الكاميرا ما بنقدر نمسح — اكتب الباركود يدوياً أو فعّل الإذن من إعدادات الهاتف.")
+                            } else {
+                                tr("جارٍ طلب إذن الكاميرا…")
+                            },
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                lineHeight = 28.sp
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        TextButton(onClick = onDismiss) {
+                            Text(tr("إلغاء"), color = Color.White)
+                        }
                     }
+                }
+            }
+
+            // Top overlay: close + torch on translucent dark circles.
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = tr("إلغاء"),
+                        tint = Color.White
+                    )
+                }
+                if (hasPermission) {
+                    IconButton(
+                        onClick = { torchOn = !torchOn },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                    ) {
+                        Icon(
+                            if (torchOn) Icons.Filled.FlashOn
+                            else Icons.Filled.FlashOff,
+                            contentDescription = tr("الكشاف"),
+                            tint = if (torchOn) Color(0xFFFFD54F)
+                            else Color.White
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.size(48.dp))
                 }
             }
         }
@@ -181,12 +227,16 @@ fun BarcodeScannerDialog(
 }
 
 @Composable
-private fun CameraPreview(onScanned: (String) -> Unit) {
+private fun CameraPreview(
+    torchOn: Boolean,
+    onScanned: (String) -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val delivered = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember { BarcodeScanning.getClient() }
+    var camera by remember { mutableStateOf<Camera?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -195,10 +245,19 @@ private fun CameraPreview(onScanned: (String) -> Unit) {
         }
     }
 
+    LaunchedEffect(torchOn, camera) {
+        val cam = camera ?: return@LaunchedEffect
+        if (cam.cameraInfo.hasFlashUnit()) {
+            cam.cameraControl.enableTorch(torchOn)
+        }
+    }
+
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
-            val previewView = PreviewView(ctx)
+            val previewView = PreviewView(ctx).apply {
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+            }
             val providerFuture = ProcessCameraProvider.getInstance(ctx)
             providerFuture.addListener({
                 try {
@@ -219,15 +278,15 @@ private fun CameraPreview(onScanned: (String) -> Unit) {
                         }
                     }
                     provider.unbindAll()
-                    provider.bindToLifecycle(
+                    camera = provider.bindToLifecycle(
                         lifecycleOwner,
                         CameraSelector.DEFAULT_BACK_CAMERA,
                         preview,
                         analysis
                     )
                 } catch (e: Exception) {
-                    // No camera / bind failure: dialog stays, user cancels
-                    // and types the barcode manually.
+                    // No camera / bind failure: scanner stays, user
+                    // closes it and types the barcode manually.
                 }
             }, ContextCompat.getMainExecutor(ctx))
             previewView
