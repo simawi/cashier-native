@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">CASHIER by MZ</string>
+    <string name="app_name">CASHIER</string>
     <string name="s001"> • مفعّل</string>
     <string name="s002"> • موقوف</string>
     <string name="s003">%1$s بانتظار المزامنة</string>
@@ -239,7 +239,7 @@
     <string name="s236">جارٍ الإنشاء…</string>
     <string name="s237">جارٍ المزامنة</string>
     <string name="s238">جارٍ المزامنة…</string>
-    <string name="s239">جارٍ تجهيز CASHIER by MZ…</string>
+    <string name="s239">جارٍ تجهيز CASHIER…</string>
     <string name="s240">جاهز لأول عملية بيع</string>
     <string name="s241">جرّب كلمة بحث أخرى أو غيّر الفئة المختارة.</string>
     <string name="s242">حتصبح %1$s هي العملة الأساسية، </string>
@@ -298,7 +298,7 @@
     <string name="s295">سيتم فصل حساب %1$s عن هذا المحل ولن يقدر </string>
     <string name="s296">سيتم مسح كل المنتجات والمبيعات والعملاء والمصروفات والدفعات نهائياً. </string>
     <string name="s297">سيُسدد الدين بالكامل</string>
-    <string name="s298">شعار CASHIER by MZ</string>
+    <string name="s298">شعار CASHIER</string>
     <string name="s299">شعار المحل</string>
     <string name="s300">صافي الفترة</string>
     <string name="s301">صافي اليوم</string>
@@ -518,7 +518,7 @@
     <string name="s515">المتبقي للتوزيع</string>
     <string name="s516">المتوقع %1$s — المعدود %2$s — الفرق %3$s</string>
     <string name="s517">المدفوع</string>
-    <string name="s518">الملف ليس نسخة احتياطية صالحة من CASHIER by MZ</string>
+    <string name="s518">الملف ليس نسخة احتياطية صالحة من CASHIER</string>
     <string name="s519">النسخ الاحتياطي والتصدير</string>
     <string name="s520">الورديات الأخيرة</string>
     <string name="s521">الوردية</string>

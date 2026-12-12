@@ -26,7 +26,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="CASHIER by MZ"
+        android:label="CASHIER"
         android:supportsRtl="true"
         android:theme="@style/Theme.Cashier"
         tools:targetApi="34">
@@ -34,7 +34,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="CASHIER by MZ"
+            android:label="CASHIER"
             android:theme="@style/Theme.Cashier">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

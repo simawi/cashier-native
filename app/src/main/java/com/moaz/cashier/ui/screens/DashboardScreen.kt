@@ -739,7 +739,7 @@ private fun DashboardHero(
                     )
                 }
                 StatusPill(
-                    text = "CASHIER by MZ",
+                    text = "CASHIER",
                     color = MzColors.CardSurface,
                     onDarkBackground = true
                 )

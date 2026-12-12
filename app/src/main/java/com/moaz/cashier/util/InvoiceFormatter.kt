@@ -157,7 +157,7 @@ object InvoiceFormatter {
 
         sb.appendLine(RULE)
         sb.appendLine(tr("شكراً لزيارتكم"))
-        sb.appendLine("CASHIER by MZ")
+        sb.appendLine("CASHIER")
         return sb.toString()
     }
 }

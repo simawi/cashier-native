@@ -410,7 +410,7 @@ object InvoicePrinter {
             sb.append("<span class=\"footer-phone\">&#9742; <span class=\"ltr\">")
                 .append(escapeHtml(phone)).append("</span></span>")
         }
-        sb.append("</td><td class=\"footer-brand\">CASHIER by MZ</td>")
+        sb.append("</td><td class=\"footer-brand\">CASHIER</td>")
         sb.append("</tr></table></div>")
     }
 

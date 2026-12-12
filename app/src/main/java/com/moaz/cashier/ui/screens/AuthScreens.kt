@@ -637,7 +637,7 @@ private fun AuthScaffoldColumn(
                                 painter = painterResource(
                                     R.drawable.file_000000007d488211985af202f3499654
                                 ),
-                                contentDescription = tr("شعار CASHIER by MZ"),
+                                contentDescription = tr("شعار CASHIER"),
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.widthIn(max = 238.dp).width(220.dp)
                             )
@@ -654,7 +654,7 @@ private fun AuthScaffoldColumn(
                         )
                         Spacer(modifier = Modifier.height(5.dp))
                         Text(
-                            text = "CASHIER by MZ",
+                            text = "CASHIER",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.85f),
                             textAlign = TextAlign.Center

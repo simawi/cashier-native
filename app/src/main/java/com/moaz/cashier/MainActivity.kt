@@ -407,7 +407,7 @@ class MainActivity : ComponentActivity() {
                                                                 .file_000000007d488211985af202f3499654
                                                         ),
                                                         contentDescription =
-                                                            tr("شعار CASHIER by MZ"),
+                                                            tr("شعار CASHIER"),
                                                         contentScale = ContentScale.Fit,
                                                         modifier = Modifier.width(52.dp)
                                                     )
@@ -880,7 +880,7 @@ private fun LoadingScreen() {
                     painter = painterResource(
                         R.drawable.file_000000007d488211985af202f3499654
                     ),
-                    contentDescription = tr("شعار CASHIER by MZ"),
+                    contentDescription = tr("شعار CASHIER"),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .widthIn(max = 240.dp)
@@ -893,7 +893,7 @@ private fun LoadingScreen() {
             )
             Spacer(modifier = Modifier.height(MzSpacing.md))
             Text(
-                tr("جارٍ تجهيز CASHIER by MZ…"),
+                tr("جارٍ تجهيز CASHIER…"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center

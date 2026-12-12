@@ -704,7 +704,7 @@ object ReceiptRenderer {
             if (phone.isNotBlank()) {
                 lines.add(tr("هاتف") + ": " + phone to metaSize)
             }
-            lines.add("CASHIER by MZ" to bodySize)
+            lines.add("CASHIER" to bodySize)
             val layouts = lines.map { (text, size) ->
                 staticLayout(
                     text,

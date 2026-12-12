@@ -704,7 +704,7 @@ private fun InvoiceFooter(phone: String) {
             Spacer(modifier = Modifier.width(14.dp))
         }
         Text(
-            text = "CASHIER by MZ",
+            text = "CASHIER",
             style = MaterialTheme.typography.labelLarge.copy(
                 letterSpacing = 2.sp
             ),

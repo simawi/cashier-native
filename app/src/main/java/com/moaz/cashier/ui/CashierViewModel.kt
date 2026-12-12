@@ -2351,7 +2351,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             com.moaz.cashier.util.BackupManager.parseOrThrow(text)
         } catch (e: Exception) {
             showRepoError(
-                e, tr("الملف ليس نسخة احتياطية صالحة من CASHIER by MZ")
+                e, tr("الملف ليس نسخة احتياطية صالحة من CASHIER")
             )
             onDone(false)
             return

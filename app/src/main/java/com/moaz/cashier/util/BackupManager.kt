@@ -318,7 +318,7 @@ object BackupManager {
             fail("الملف ليس JSON صالحاً")
         }
         if (root.optString("format") != FORMAT) {
-            fail("ليس نسخة احتياطية من CASHIER by MZ")
+            fail("ليس نسخة احتياطية من CASHIER")
         }
         if (!root.has("version")) fail("رقم إصدار النسخة مفقود")
         val version = root.optInt("version", -1)
