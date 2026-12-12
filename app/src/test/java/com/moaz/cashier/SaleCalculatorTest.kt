@@ -103,6 +103,16 @@ class SaleCalculatorTest {
             3_000L,
             SaleCalculator.promoDiscount("fixed", 5_000L, 100_000L, 97_000L)
         )
+        // Half-up only, no double rounding: 10% of 150 = 15 exactly,
+        // and 10% of 155 = 15.5 -> 16.
+        assertEquals(
+            15L,
+            SaleCalculator.promoDiscount("percent", 1000L, 150L, 0L)
+        )
+        assertEquals(
+            16L,
+            SaleCalculator.promoDiscount("percent", 1000L, 155L, 0L)
+        )
         // Unknown type / non-positive value grant nothing.
         assertEquals(
             0L,

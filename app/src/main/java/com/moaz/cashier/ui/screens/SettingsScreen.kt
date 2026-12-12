@@ -2,6 +2,7 @@ package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.displayName
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.ui.trf
 
 import android.util.Patterns
@@ -49,7 +50,9 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.People
@@ -108,6 +111,7 @@ import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppTextField
+import com.moaz.cashier.ui.components.BusinessTypeSelector
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.ExportChoiceHost
 import com.moaz.cashier.ui.components.ExportRequest
@@ -169,6 +173,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val lastSyncAt by viewModel.lastSyncAt.collectAsState()
     val shopLogoPath by viewModel.shopLogoPath.collectAsState()
     val language by viewModel.language.collectAsState()
+    val businessType by viewModel.businessType.collectAsState()
+    val businessPreset by viewModel.businessPreset.collectAsState()
     val auditLog by viewModel.auditLog.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -226,6 +232,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     var phoneValue by remember(phone) { mutableStateOf(phone) }
 
     var showAddEmployee by rememberSaveable { mutableStateOf(false) }
+    var showLinkEmployee by rememberSaveable { mutableStateOf(false) }
+    val pendingInvites by viewModel.pendingInvites.collectAsState()
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var removeEmployeeFor by remember { mutableStateOf<User?>(null) }
     var showClearStep1 by remember { mutableStateOf(false) }
@@ -369,6 +377,35 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     onClick = { viewModel.saveSettings(name, phoneValue) },
                     modifier = Modifier.fillMaxWidth(),
                     icon = Icons.Filled.Save
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    tr("نوع النشاط"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    tr("يضبط تصنيفات مقترحة وخيارات افتراضية لنشاطك، دون حذف أي بيانات موجودة."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                BusinessTypeSelector(
+                    selectedId = businessType.ifBlank {
+                        com.moaz.cashier.data.BusinessTypes.GENERAL
+                    },
+                    onSelect = { viewModel.saveBusinessType(it) }
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    trf(
+                        "التصنيفات المقترحة: %s",
+                        businessPreset.suggestedCategories
+                            .joinToString("، ") { tr(it) }
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -543,7 +580,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Employees & permissions ----
     val settingsEmployees: @Composable () -> Unit = {
-            SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل ينشئها المدير من داخل التطبيق"), icon = Icons.Filled.People, color = MaterialTheme.colorScheme.secondary) {
+            SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل — يدخل الموظف من أي هاتف ويجد المحل"), icon = Icons.Filled.People, color = MaterialTheme.colorScheme.secondary) {
                 Text(
                     trf("%s حساب", users.size),
                     style = MaterialTheme.typography.bodySmall,
@@ -619,6 +656,51 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     }
                     }
                 }
+                if (pendingInvites.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        tr("دعوات ربط بانتظار دخول الموظف:"),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    pendingInvites.forEach { invite ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    invite.name,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    invite.email,
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    viewModel.cancelEmployeeInvite(
+                                        invite
+                                    )
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    tr("إلغاء الدعوة"),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showAddEmployee = true },
@@ -628,10 +710,31 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(tr("إنشاء حساب موظف"))
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showLinkEmployee = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                ) {
+                    Icon(Icons.Filled.Link, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("ربط حساب موجود بالإيميل"))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.refreshEmployeesFromCloud() },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                ) {
+                    Icon(Icons.Filled.Sync, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(tr("تحديث قائمة الموظفين من السحابة"))
+                }
                 Text(
                     tr("يستطيع الموظف البيع وعرض المنتجات والعملاء وتسجيل الدفعات، ") +
                         tr("ولا يستطيع فتح التقارير والمصروفات والإعدادات ولا تعديل الأسعار. ") +
-                        tr("نسيان كلمة السر يُستعاد برابط يصل إيميله."),
+                        tr("نسيان كلمة السر يُستعاد برابط يصل إيميله. ") +
+                        tr("يدخل الموظف بحسابه من أي هاتف فيجد المحل تلقائياً، ") +
+                        tr("وتتم مزامنة مبيعاته مع المحل. يتطلب ذلك نشر قواعد ") +
+                        tr("Firestore الجديدة مرة واحدة (موجودة في ملف README)."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -691,6 +794,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Text(
                     tr("تُحفظ بيانات المحل سحابياً تحت حساب المدير، فإذا فُقد الهاتف ") +
                         tr("أو استُبدل أمكن استرجاعها بتسجيل الدخول بالبريد الإلكتروني نفسه. ") +
+                        tr("الموظفون المرتبطون يزامنون نفس بيانات المحل من هواتفهم. ") +
                         tr("لا يوجد أي رابط أو مفتاح تُدخله — حسابك هو الإعداد كله."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1829,7 +1933,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                   } catch (e: Exception) {
                                     viewModel.showMessage(
                                         e.message?.takeIf { it.isNotBlank() }
-                                            ?.let { tr(it) }
+                                            ?.let { trRepo(it) }
                                             ?: tr("تعذّر حفظ إعدادات الميزان — حاول مجدداً")
                                     )
                                   }
@@ -2015,7 +2119,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 } catch (e: Exception) {
                                     viewModel.showMessage(
                                         e.message?.takeIf { it.isNotBlank() }
-                                            ?.let { tr(it) }
+                                            ?.let { trRepo(it) }
                                             ?: tr("تعذّر حفظ كود العرض — حاول مجدداً")
                                     )
                                     return@launch
@@ -2056,7 +2160,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                             viewModel.showMessage(
                                                 e.message
                                                     ?.takeIf { it.isNotBlank() }
-                                                    ?.let { tr(it) }
+                                                    ?.let { trRepo(it) }
                                                     ?: tr("تعذّر حذف كود العرض — حاول مجدداً")
                                             )
                                             return@launch
@@ -2086,6 +2190,176 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
         // ---- About (discreet developer info) ----
+    val settingsLoyalty: @Composable () -> Unit = {
+            val loyalty by viewModel.loyaltySettings.collectAsState()
+            var loyaltyEnabled by remember(loyalty) {
+                mutableStateOf(loyalty.enabled)
+            }
+            var earnAmountText by remember(loyalty, baseCurrency) {
+                mutableStateOf(
+                    if (loyalty.earnAmountMinor > 0) {
+                        MoneyMath.formatPlain(
+                            loyalty.earnAmountMinor,
+                            baseCurrency.digits
+                        )
+                    } else {
+                        ""
+                    }
+                )
+            }
+            var earnPointsText by remember(loyalty) {
+                mutableStateOf(
+                    if (loyalty.earnPoints > 0) {
+                        loyalty.earnPoints.toString()
+                    } else {
+                        ""
+                    }
+                )
+            }
+            var pointValueText by remember(loyalty, baseCurrency) {
+                mutableStateOf(
+                    if (loyalty.pointValueMinor > 0) {
+                        MoneyMath.formatPlain(
+                            loyalty.pointValueMinor,
+                            baseCurrency.digits
+                        )
+                    } else {
+                        ""
+                    }
+                )
+            }
+            var loyaltyError by remember { mutableStateOf<String?>(null) }
+            SettingsSection(
+                title = tr("نقاط الولاء"),
+                subtitle = tr("يكسب العميل نقاطاً مع كل شراء ويستبدلها خصماً"),
+                icon = Icons.Filled.Stars,
+                color = MzColors.Accent
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            tr("تفعيل نقاط الولاء"),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            tr("عند الإيقاف لا تُكسب نقاط جديدة ولا تُستبدل، ويبقى رصيد العملاء محفوظاً."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = loyaltyEnabled,
+                        onCheckedChange = { loyaltyEnabled = it }
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = earnAmountText,
+                    onValueChange = { earnAmountText = it },
+                    label = {
+                        Text(
+                            trf(
+                                "مبلغ الكسب (%s)",
+                                baseCurrency.displayName()
+                            )
+                        )
+                    },
+                    placeholder = { Text("100") },
+                    singleLine = true,
+                    enabled = loyaltyEnabled,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = earnPointsText,
+                    onValueChange = { earnPointsText = it },
+                    label = { Text(tr("النقاط المكتسبة مقابل المبلغ")) },
+                    placeholder = { Text("1") },
+                    singleLine = true,
+                    enabled = loyaltyEnabled,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = pointValueText,
+                    onValueChange = { pointValueText = it },
+                    label = {
+                        Text(
+                            trf(
+                                "قيمة النقطة عند الاستبدال (%s)",
+                                baseCurrency.displayName()
+                            )
+                        )
+                    },
+                    placeholder = { Text("1") },
+                    singleLine = true,
+                    enabled = loyaltyEnabled,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    tr("مثال: مبلغ كسب 100 ونقاط 1 وقيمة نقطة 1 يعني نقطة لكل 100 من قيمة الفاتورة النهائية، ") +
+                        tr("وكل نقطة تساوي 1 خصماً عند الاستبدال. الكسب تناسبي مع التقريب لأسفل، ") +
+                        tr("والاستبدال لا يتجاوز رصيد العميل ولا مبلغ الفاتورة، والمرتجعات تخصم النقاط المكتسبة تناسبياً."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                loyaltyError?.let {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                PrimaryButton(
+                    text = tr("حفظ إعدادات نقاط الولاء"),
+                    icon = Icons.Filled.Save,
+                    onClick = {
+                        val earnAmount = MoneyMath.parse(
+                            earnAmountText, baseCurrency.digits
+                        )
+                        val earnPoints = earnPointsText.trim()
+                            .toLongOrNull()
+                        val pointValue = MoneyMath.parse(
+                            pointValueText, baseCurrency.digits
+                        )
+                        if (loyaltyEnabled &&
+                            (earnAmount == null || earnAmount <= 0 ||
+                                earnPoints == null || earnPoints <= 0 ||
+                                pointValue == null || pointValue <= 0)
+                        ) {
+                            loyaltyError = tr(
+                                "أدخل مبلغ كسب ونقاطاً وقيمة نقطة أكبر من صفر"
+                            )
+                        } else {
+                            loyaltyError = null
+                            viewModel.saveLoyaltySettings(
+                                enabled = loyaltyEnabled,
+                                earnAmountMinor = earnAmount ?: 0L,
+                                earnPoints = earnPoints ?: 0L,
+                                pointValueMinor = pointValue ?: 0L
+                            ) { message -> loyaltyError = message }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
     val settingsAbout: @Composable () -> Unit = {
             AboutSection()
         }
@@ -2168,8 +2442,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     Column(modifier = Modifier.weight(1f)) {
                         settingsScale()
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
                         settingsPromos()
+                        settingsLoyalty()
                     }
                 }
             }
@@ -2186,6 +2464,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             item { settingsPrinters() }
             item { settingsScale() }
             item { settingsPromos() }
+            item { settingsLoyalty() }
             item { settingsAudit() }
             item { settingsAbout() }
         }
@@ -2383,6 +2662,107 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         )
     }
 
+    // ---- Link existing employee account dialog ----
+    if (showLinkEmployee) {
+        var linkName by rememberSaveable { mutableStateOf("") }
+        var linkEmail by rememberSaveable { mutableStateOf("") }
+        var linking by remember { mutableStateOf(false) }
+        var linkError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            modifier = Modifier.imePadding(),
+            shape = RoundedCornerShape(MzRadius.xl),
+            onDismissRequest = { if (!linking) showLinkEmployee = false },
+            title = { Text(tr("ربط حساب موجود")) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 520.dp)
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        tr("إن كان للموظف حساب مسجل مسبقاً، اربط إيميله هنا. ") +
+                            tr("عند تسجيل دخوله بهذا الإيميل من أي هاتف سيجد المحل ") +
+                            tr("تلقائياً بصلاحية موظف. لا حاجة لكلمة سر جديدة."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = linkName,
+                        onValueChange = { linkName = it },
+                        label = { Text(tr("اسم الموظف")) },
+                        singleLine = true,
+                        enabled = !linking,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = linkEmail,
+                        onValueChange = { linkEmail = it },
+                        label = { Text(tr("إيميل الموظف")) },
+                        placeholder = { Text("name@example.com") },
+                        singleLine = true,
+                        enabled = !linking,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            autoCorrect = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    linkError?.let {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            linkName.isBlank() ->
+                                linkError = tr("اكتب اسم الموظف")
+                            !Patterns.EMAIL_ADDRESS
+                                .matcher(linkEmail.trim()).matches() ->
+                                linkError = tr("صيغة الإيميل غير صحيحة")
+                            else -> {
+                                linking = true
+                                linkError = null
+                                viewModel.linkExistingEmployee(
+                                    linkName, linkEmail
+                                ) { message ->
+                                    linking = false
+                                    if (message == null) {
+                                        showLinkEmployee = false
+                                    } else {
+                                        linkError = message
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    enabled = !linking
+                ) {
+                    Text(
+                        if (linking) tr("جارٍ الربط…")
+                        else tr("ربط الحساب")
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLinkEmployee = false },
+                    enabled = !linking
+                ) { Text(tr("إلغاء")) }
+            }
+        )
+    }
+
     // ---- Remove employee confirm ----
     removeEmployeeFor?.let { user ->
         AlertDialog(
@@ -2392,8 +2772,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             text = {
                 Text(
                     trf("سيتم فصل حساب %s عن هذا المحل ولن يستطيع ", user.email) +
-                        tr("يدخل التطبيق على هذا الجهاز. حسابه بالإيميل نفسه ") +
-                        tr("لن يُحذف. هل أنت متأكد؟")
+                        tr("الدخول من أي هاتف بعد تحققه التالي عبر الإنترنت. ") +
+                        tr("حسابه بالإيميل نفسه لن يُحذف. هل أنت متأكد؟")
                 )
             },
             confirmButton = {
@@ -2553,6 +2933,13 @@ private fun auditActionLabel(action: String): String = when (action) {
     "EMPLOYEE_DISABLE" -> tr("إيقاف موظف")
     "EMPLOYEE_ENABLE" -> tr("تفعيل موظف")
     "EMPLOYEE_REMOVE" -> tr("إزالة موظف")
+    "EMPLOYEE_LINK" -> tr("ربط حساب موظف")
+    "STOCKTAKE_SAVE" -> tr("حفظ جرد")
+    "STOCKTAKE_APPLY" -> tr("اعتماد جرد")
+    "LOYALTY_EARN" -> tr("كسب نقاط ولاء")
+    "LOYALTY_REDEEM" -> tr("استبدال نقاط ولاء")
+    "LOYALTY_RETURN" -> tr("تسوية نقاط ولاء")
+    "LOYALTY_SETTINGS" -> tr("إعدادات نقاط الولاء")
     "CLEAR_DATA" -> tr("مسح البيانات")
     "BACKUP_EXPORT" -> tr("تصدير نسخة احتياطية")
     "BACKUP_RESTORE" -> tr("استعادة نسخة احتياطية")

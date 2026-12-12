@@ -32,7 +32,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Print
@@ -54,7 +57,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,12 +69,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moaz.cashier.data.Expiry
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.CalculatorDialog
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.LoadingSkeleton
@@ -99,7 +106,9 @@ enum class DashboardAction {
     OPEN_EXPENSES,
     OPEN_REPORTS,
     OPEN_SALES_HISTORY,
-    OPEN_SHIFT
+    OPEN_SHIFT,
+    OPEN_STOCKTAKE,
+    OPEN_EXPIRY
 }
 
 /**
@@ -123,6 +132,7 @@ fun DashboardScreen(
     val lowStock by viewModel.lowStockProducts.collectAsState()
     val report by viewModel.report.collectAsState()
     val reportPeriod by viewModel.reportPeriod.collectAsState()
+    var showCalculator by remember { mutableStateOf(false) }
 
     val user = currentUser
     if (user == null) {
@@ -322,6 +332,28 @@ fun DashboardScreen(
                         color = MzColors.Accent,
                         modifier = modifier,
                         onClick = { onAction(DashboardAction.OPEN_SALES_HISTORY) }
+                    )
+                },
+                { modifier ->
+                    QuickActionCard(
+                        title = tr("الحاسبة"),
+                        subtitle = tr("حساب سريع"),
+                        icon = Icons.Filled.Calculate,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = modifier,
+                        onClick = { showCalculator = true }
+                    )
+                },
+                { modifier ->
+                    QuickActionCard(
+                        title = tr("جرد المخزون"),
+                        subtitle = tr("عدّ الكميات والفروقات"),
+                        icon = Icons.Filled.FactCheck,
+                        color = MzColors.Warning,
+                        modifier = modifier,
+                        onClick = {
+                            onAction(DashboardAction.OPEN_STOCKTAKE)
+                        }
                     )
                 },
                 { modifier ->
@@ -607,6 +639,103 @@ fun DashboardScreen(
             }
         }
 
+        // Expiry alert: expired or expiring within 30 days.
+        val expiryNow = System.currentTimeMillis()
+        val expiryAlerts = products
+            .filter { Expiry.needsAlert(it.expiryDate, expiryNow) }
+            .sortedBy { it.expiryDate }
+        if (expiryAlerts.isNotEmpty()) {
+            val expiredCount = expiryAlerts.count {
+                Expiry.isExpired(it.expiryDate, expiryNow)
+            }
+            item {
+                AppCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme
+                        .errorContainer.copy(alpha = 0.55f),
+                    onClick = { onAction(DashboardAction.OPEN_EXPIRY) }
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(
+                                icon = Icons.Filled.EventBusy,
+                                color = if (expiredCount > 0) {
+                                    MzColors.Danger
+                                } else {
+                                    MzColors.Warning
+                                },
+                                size = 44.dp
+                            )
+                            Spacer(modifier = Modifier.size(MzSpacing.md))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    tr("تنبيه صلاحية"),
+                                    style = MaterialTheme.typography
+                                        .titleMedium
+                                )
+                                Text(
+                                    trf(
+                                        "%s منتج منتهي الصلاحية أو ينتهي خلال 30 يوماً",
+                                        expiryAlerts.size
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
+                            }
+                            StatusPill(
+                                text = tr("مراجعة"),
+                                color = MzColors.Warning
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(MzSpacing.md))
+                        expiryAlerts.take(3).forEach { product ->
+                            val expiry = product.expiryDate ?: 0L
+                            val days = Expiry.daysUntil(
+                                expiry, expiryNow
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                InitialAvatar(product.name, size = 38.dp)
+                                Spacer(modifier = Modifier.size(MzSpacing.sm))
+                                Text(
+                                    product.name,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography
+                                        .titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                StatusPill(
+                                    text = when {
+                                        days < 0L -> trf(
+                                            "منتهية منذ %s يوم",
+                                            -days
+                                        )
+                                        days == 0L -> tr("تنتهي اليوم")
+                                        else -> trf(
+                                            "تنتهي خلال %s يوم",
+                                            days
+                                        )
+                                    },
+                                    color = if (days < 0L) {
+                                        MzColors.Danger
+                                    } else {
+                                        MzColors.Warning
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (!chartBesideRecent) {
             item {
                 RecentSalesHeader(
@@ -630,6 +759,13 @@ fun DashboardScreen(
             }
         }
     }
+    }
+
+    if (showCalculator) {
+        CalculatorDialog(
+            onDismiss = { showCalculator = false },
+            onMessage = { viewModel.showMessage(it) }
+        )
     }
 }
 

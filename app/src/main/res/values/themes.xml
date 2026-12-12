@@ -5,7 +5,14 @@
              the branded splash (v1.10.13) instead of flashing
              white before Compose draws. -->
         <item name="android:windowBackground">#000000</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <!-- Edge-to-edge: transparent system bars from the first
+             frame (no grey strip); the app background/top bar draw
+             underneath. Light (white) bar icons initially because
+             the first frame is the black splash; CashierTheme then
+             sets icon contrast per app theme. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

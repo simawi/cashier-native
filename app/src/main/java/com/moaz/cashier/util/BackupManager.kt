@@ -21,6 +21,8 @@ import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.data.SaleReturn
 import com.moaz.cashier.data.SaleReturnItem
 import com.moaz.cashier.data.Shift
+import com.moaz.cashier.data.Stocktake
+import com.moaz.cashier.data.StocktakeItem
 import com.moaz.cashier.data.Supplier
 import com.moaz.cashier.data.SupplierPayment
 import org.json.JSONArray
@@ -34,7 +36,10 @@ import org.json.JSONObject
  * Format v2 adds the v1.9 tables (variants, add-ons, promo codes,
  * suppliers, purchases, supplier payments), held carts and the audit
  * log, plus the soldByWeight/scaleCode, promo and variant/weight sale
- * fields. Version 1 files still parse (those tables restore empty).
+ * fields. Format v3 (v1.10.15) adds product expiryDate, customer
+ * loyaltyPoints, sale/return loyalty fields and stocktake sessions.
+ * Version 1 and 2 files still parse (new fields restore as
+ * null/zero/empty).
  * Parsing is strict: a malformed file throws an Arabic
  * [IllegalArgumentException] from [parseOrThrow] before anything is
  * deleted; [parse] keeps the old null-on-invalid contract.
@@ -42,7 +47,7 @@ import org.json.JSONObject
 object BackupManager {
 
     const val FORMAT = "cashier-by-mz-backup"
-    const val FORMAT_VERSION = 2
+    const val FORMAT_VERSION = 3
 
     fun export(data: BackupData, shopName: String): String {
         val root = JSONObject()
@@ -59,14 +64,16 @@ object BackupManager {
                     .put("stock", p.stock)
                     .put("lowStockThreshold", p.lowStockThreshold)
                     .put("soldByWeight", p.soldByWeight)
-                    .put("scaleCode", p.scaleCode))
+                    .put("scaleCode", p.scaleCode)
+                    .put("expiryDate", p.expiryDate ?: JSONObject.NULL))
             }
         })
         root.put("customers", JSONArray().apply {
             data.customers.forEach { c ->
                 put(JSONObject()
                     .put("id", c.id).put("name", c.name)
-                    .put("phone", c.phone).put("note", c.note))
+                    .put("phone", c.phone).put("note", c.note)
+                    .put("loyaltyPoints", c.loyaltyPoints))
             }
         })
         root.put("sales", JSONArray().apply {
@@ -87,6 +94,9 @@ object BackupManager {
                     .put("soldByName", s.soldByName)
                     .put("promoCode", s.promoCode)
                     .put("promoDiscountMinor", s.promoDiscountMinor)
+                    .put("loyaltyDiscountMinor", s.loyaltyDiscountMinor)
+                    .put("loyaltyPointsRedeemed", s.loyaltyPointsRedeemed)
+                    .put("loyaltyPointsEarned", s.loyaltyPointsEarned)
                     .put("voided", s.voided)
                     .put("createdAt", s.createdAt))
             }
@@ -138,6 +148,8 @@ object BackupManager {
                     .put("reason", r.reason)
                     .put("createdByName", r.createdByName)
                     .put("shiftId", r.shiftId ?: JSONObject.NULL)
+                    .put("loyaltyPointsDeducted", r.loyaltyPointsDeducted)
+                    .put("loyaltyPointsRestored", r.loyaltyPointsRestored)
                     .put("createdAt", r.createdAt))
             }
         })
@@ -275,6 +287,27 @@ object BackupManager {
                     .put("createdAt", a.createdAt))
             }
         })
+        root.put("stocktakes", JSONArray().apply {
+            data.stocktakes.forEach { t ->
+                put(JSONObject()
+                    .put("id", t.id)
+                    .put("createdByName", t.createdByName)
+                    .put("note", t.note)
+                    .put("createdAt", t.createdAt)
+                    .put("appliedAt", t.appliedAt ?: JSONObject.NULL)
+                    .put("appliedByName", t.appliedByName))
+            }
+        })
+        root.put("stocktakeItems", JSONArray().apply {
+            data.stocktakeItems.forEach { i ->
+                put(JSONObject()
+                    .put("id", i.id).put("stocktakeId", i.stocktakeId)
+                    .put("productId", i.productId)
+                    .put("productName", i.productName)
+                    .put("expectedQty", i.expectedQty)
+                    .put("countedQty", i.countedQty))
+            }
+        })
         root.put("currencies", JSONArray().apply {
             data.currencies.forEach { c ->
                 put(JSONObject()
@@ -335,7 +368,12 @@ object BackupManager {
             "purchaseItems", "supplierPayments", "heldCarts",
             "heldCartItems", "auditLog"
         )
-        val requiredKeys = if (version >= 2) coreKeys + v2Keys else coreKeys
+        val v3Keys = listOf("stocktakes", "stocktakeItems")
+        val requiredKeys = when {
+            version >= 3 -> coreKeys + v2Keys + v3Keys
+            version >= 2 -> coreKeys + v2Keys
+            else -> coreKeys
+        }
         for (key in requiredKeys) {
             if (root.optJSONArray(key) == null) {
                 fail("قسم «$key» مفقود أو غير صالح")
@@ -365,13 +403,15 @@ object BackupManager {
                     stock = o.optInt("stock"),
                     lowStockThreshold = o.optInt("lowStockThreshold", 5),
                     soldByWeight = o.optBoolean("soldByWeight"),
-                    scaleCode = o.optString("scaleCode")
+                    scaleCode = o.optString("scaleCode"),
+                    expiryDate = o.longOrNull("expiryDate")
                 )
             },
             customers = objects("customers").map { o ->
                 Customer(
                     id = o.optLong("id"), name = o.optString("name"),
-                    phone = o.optString("phone"), note = o.optString("note")
+                    phone = o.optString("phone"), note = o.optString("note"),
+                    loyaltyPoints = o.optLong("loyaltyPoints")
                 )
             },
             sales = objects("sales").map { o ->
@@ -391,6 +431,10 @@ object BackupManager {
                     soldByName = o.optString("soldByName"),
                     promoCode = o.optString("promoCode"),
                     promoDiscountMinor = o.optLong("promoDiscountMinor"),
+                    loyaltyDiscountMinor = o.optLong("loyaltyDiscountMinor"),
+                    loyaltyPointsRedeemed =
+                        o.optLong("loyaltyPointsRedeemed"),
+                    loyaltyPointsEarned = o.optLong("loyaltyPointsEarned"),
                     voided = o.optBoolean("voided"),
                     createdAt = o.optLong("createdAt")
                 )
@@ -439,6 +483,10 @@ object BackupManager {
                     reason = o.optString("reason"),
                     createdByName = o.optString("createdByName"),
                     shiftId = o.longOrNull("shiftId"),
+                    loyaltyPointsDeducted =
+                        o.optLong("loyaltyPointsDeducted"),
+                    loyaltyPointsRestored =
+                        o.optLong("loyaltyPointsRestored"),
                     createdAt = o.optLong("createdAt")
                 )
             },
@@ -571,6 +619,26 @@ object BackupManager {
                     action = o.optString("action"),
                     details = o.optString("details"),
                     createdAt = o.optLong("createdAt")
+                )
+            },
+            stocktakes = objects("stocktakes").map { o ->
+                Stocktake(
+                    id = o.optLong("id"),
+                    createdByName = o.optString("createdByName"),
+                    note = o.optString("note"),
+                    createdAt = o.optLong("createdAt"),
+                    appliedAt = o.longOrNull("appliedAt"),
+                    appliedByName = o.optString("appliedByName")
+                )
+            },
+            stocktakeItems = objects("stocktakeItems").map { o ->
+                StocktakeItem(
+                    id = o.optLong("id"),
+                    stocktakeId = o.optLong("stocktakeId"),
+                    productId = o.optLong("productId"),
+                    productName = o.optString("productName"),
+                    expectedQty = o.optInt("expectedQty"),
+                    countedQty = o.optInt("countedQty")
                 )
             },
             currencies = objects("currencies").map { o ->

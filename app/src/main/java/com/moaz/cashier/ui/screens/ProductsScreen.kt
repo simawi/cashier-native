@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.ui.trf
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,7 +44,9 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
@@ -92,8 +95,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.moaz.cashier.CashierApp
 import com.moaz.cashier.data.CashierRepository
+import com.moaz.cashier.data.Expiry
 import com.moaz.cashier.data.Product
 import com.moaz.cashier.data.ProductAddon
 import com.moaz.cashier.data.ProductVariant
@@ -129,14 +134,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class ProductFilter { ALL, LOW_STOCK, OUT_OF_STOCK }
+private enum class ProductFilter {
+    ALL, LOW_STOCK, OUT_OF_STOCK, EXPIRING_SOON, EXPIRED
+}
 
 /** Products and inventory, with manager-only editing preserved. */
 @Composable
 fun ProductsScreen(
     viewModel: CashierViewModel,
     openEditorSignal: Int = 0,
-    onOpenEditorConsumed: () -> Unit = {}
+    onOpenEditorConsumed: () -> Unit = {},
+    onOpenStocktake: () -> Unit = {},
+    openExpirySignal: Int = 0,
+    onOpenExpiryConsumed: () -> Unit = {}
 ) {
     val products by viewModel.products.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
@@ -215,6 +225,12 @@ fun ProductsScreen(
     var showEditor by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Product?>(null) }
 
+    LaunchedEffect(openExpirySignal) {
+        if (openExpirySignal > 0) {
+            filter = ProductFilter.EXPIRING_SOON
+            onOpenExpiryConsumed()
+        }
+    }
     LaunchedEffect(openEditorSignal, isManager) {
         if (openEditorSignal > 0) {
             if (isManager) {
@@ -262,12 +278,17 @@ fun ProductsScreen(
             }
         }
     }
+    val nowMillis = System.currentTimeMillis()
     fun matchesStock(product: Product, stockFilter: ProductFilter): Boolean =
         when (stockFilter) {
             ProductFilter.ALL -> true
             ProductFilter.LOW_STOCK ->
                 product.stock in 1..product.lowStockThreshold
             ProductFilter.OUT_OF_STOCK -> product.stock <= 0
+            ProductFilter.EXPIRING_SOON ->
+                Expiry.isExpiringSoon(product.expiryDate, nowMillis)
+            ProductFilter.EXPIRED ->
+                Expiry.isExpired(product.expiryDate, nowMillis)
         }
     // Facet counts: stock chips count within search+category, category
     // chips count within search+stock filter, so every chip number is
@@ -491,6 +512,42 @@ fun ProductsScreen(
                 }
             }
             item {
+                AppCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        horizontal = 16.dp, vertical = 14.dp
+                    )
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(
+                            icon = Icons.Filled.FactCheck,
+                            color = cashierAccentTextColor(),
+                            size = 44.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr("جرد المخزون"),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                tr("عدّ الكميات الفعلية وقارنها بالمخزون المسجل، ثم يعتمد المدير الفروقات."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onOpenStocktake,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(tr("بدء الجرد"), maxLines = 1)
+                        }
+                    }
+                }
+            }
+            item {
                 SearchField(
                     value = query,
                     onValueChange = { query = it },
@@ -529,6 +586,43 @@ fun ProductsScreen(
                             ),
                             selected = filter == ProductFilter.OUT_OF_STOCK,
                             onClick = { filter = ProductFilter.OUT_OF_STOCK }
+                        )
+                    }
+                    item {
+                        ProductFilterChip(
+                            label = trf(
+                                "قرب الانتهاء (%s)",
+                                cashierGrouped(
+                                    stockFacetBase.count {
+                                        Expiry.isExpiringSoon(
+                                            it.expiryDate, nowMillis
+                                        )
+                                    }
+                                )
+                            ),
+                            selected =
+                                filter == ProductFilter.EXPIRING_SOON,
+                            onClick = {
+                                filter = ProductFilter.EXPIRING_SOON
+                            }
+                        )
+                    }
+                    item {
+                        ProductFilterChip(
+                            label = trf(
+                                "منتهية الصلاحية (%s)",
+                                cashierGrouped(
+                                    stockFacetBase.count {
+                                        Expiry.isExpired(
+                                            it.expiryDate, nowMillis
+                                        )
+                                    }
+                                )
+                            ),
+                            selected = filter == ProductFilter.EXPIRED,
+                            onClick = {
+                                filter = ProductFilter.EXPIRED
+                            }
                         )
                     }
                     items(categories, key = { it }) { category ->
@@ -712,7 +806,7 @@ fun ProductsScreen(
                         )
                         preview.warnings.take(10).forEach { warning ->
                             Text(
-                                "• " + warning,
+                                "• " + trRepo(warning),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -761,7 +855,7 @@ fun ProductsScreen(
                             } catch (e: Exception) {
                                 viewModel.showMessage(
                                     e.message?.takeIf { it.isNotBlank() }
-                                        ?.let { tr(it) }
+                                        ?.let { trRepo(it) }
                                         ?: tr("فشل الاستيراد — لم تتغير المنتجات")
                                 )
                             } finally {
@@ -815,7 +909,7 @@ fun ProductsScreen(
                         )
                         report.messages.take(15).forEach { message ->
                             Text(
-                                "• " + message,
+                                "• " + trRepo(message),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1083,6 +1177,41 @@ private fun ProductListCard(
                         icon = Icons.Filled.Scale
                     )
                 }
+                product.expiryDate?.let { expiry ->
+                    val days = Expiry.daysUntil(
+                        expiry, System.currentTimeMillis()
+                    )
+                    StatusPill(
+                        text = when {
+                            days < 0L -> trf(
+                                "منتهية الصلاحية منذ %s يوم (%s)",
+                                cashierGrouped(-days),
+                                Expiry.format(expiry)
+                            )
+                            days == 0L -> trf(
+                                "تنتهي اليوم (%s)",
+                                Expiry.format(expiry)
+                            )
+                            days <= Expiry.EXPIRING_SOON_DAYS -> trf(
+                                "تنتهي خلال %s يوم (%s)",
+                                cashierGrouped(days),
+                                Expiry.format(expiry)
+                            )
+                            else -> trf(
+                                "الصلاحية حتى %s",
+                                Expiry.format(expiry)
+                            )
+                        },
+                        color = when {
+                            days < 0L -> cashierDangerColor()
+                            days <= Expiry.EXPIRING_SOON_DAYS ->
+                                cashierWarningColor()
+                            else ->
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        icon = Icons.Filled.EventBusy
+                    )
+                }
             }
             if (isManager) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1123,7 +1252,7 @@ private fun ProductListCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ProductEditorSheet(
     product: Product?,
@@ -1133,6 +1262,9 @@ private fun ProductEditorSheet(
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
+    val businessPreset by viewModel.businessPreset.collectAsState()
+    val suggestedCategories by viewModel.suggestedCategories
+        .collectAsState()
     var name by rememberSaveable(product?.id) { mutableStateOf(product?.name ?: "") }
     var barcode by rememberSaveable(product?.id) { mutableStateOf(product?.barcode ?: "") }
     var category by rememberSaveable(product?.id) { mutableStateOf(product?.category ?: "") }
@@ -1153,10 +1285,18 @@ private fun ProductEditorSheet(
         mutableStateOf(product?.lowStockThreshold?.toString() ?: "5")
     }
     var soldByWeight by rememberSaveable(product?.id) {
-        mutableStateOf(product?.soldByWeight ?: false)
+        // Business preset default (grocery: sold by weight on).
+        mutableStateOf(
+            product?.soldByWeight ?: businessPreset.weightDefault
+        )
     }
     var scaleCode by rememberSaveable(product?.id) {
         mutableStateOf(product?.scaleCode ?: "")
+    }
+    var expiryText by rememberSaveable(product?.id) {
+        mutableStateOf(
+            product?.expiryDate?.let { Expiry.format(it) } ?: ""
+        )
     }
     var error by remember { mutableStateOf<String?>(null) }
     var showScanner by remember { mutableStateOf(false) }
@@ -1240,6 +1380,44 @@ private fun ProductEditorSheet(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+            if (suggestedCategories.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    suggestedCategories.forEach { suggested ->
+                        FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            selected = category == suggested,
+                            onClick = { category = suggested },
+                            label = { Text(tr(suggested)) }
+                        )
+                    }
+                }
+            }
+            Text(
+                trf(
+                    "الوحدة الافتراضية لنشاطك: %s",
+                    tr(businessPreset.defaultUnitAr)
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (businessPreset.expiryTracking) {
+                Text(
+                    tr("تتبّع تاريخ الصلاحية مفعّل لنشاطك — راجع تواريخ الانتهاء عند الاستلام والجرد."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (businessPreset.variantsEmphasis) {
+                Text(
+                    tr("نشاطك يعتمد على المتغيرات — أضف المقاسات والألوان كمتغيرات بعد حفظ المنتج."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppTextField(
                     value = cost,
@@ -1298,6 +1476,39 @@ private fun ProductEditorSheet(
                         tr("حد التنبيه يجب أن يكون رقماً صحيحاً لا يقل عن صفر"),
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            // ---- Expiry date (v1.10.15) ----
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                AppTextField(
+                    value = expiryText,
+                    onValueChange = { expiryText = it },
+                    label = tr("تاريخ انتهاء الصلاحية (اختياري)"),
+                    placeholder = tr("مثال: 2026-12-31"),
+                    leadingIcon = Icons.Filled.EventBusy,
+                    supportingText = tr(
+                        "بصيغة سنة-شهر-يوم. يظهر تنبيه قبل الانتهاء بـ30 يوماً وعند انتهاء الصلاحية."
+                    ),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        autoCorrect = false,
+                        imeAction = ImeAction.Next
+                    ),
+                    isError = error ==
+                        tr("تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 2026-12-31"),
+                    modifier = Modifier.weight(1f)
+                )
+                if (expiryText.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = { expiryText = "" },
+                        modifier = Modifier.heightIn(min = 52.dp)
+                    ) {
+                        Text(tr("مسح التاريخ"), maxLines = 1)
+                    }
+                }
             }
 
             // ---- Sold by weight / scale barcode (v1.9.0) ----
@@ -1418,6 +1629,9 @@ private fun ProductEditorSheet(
                                 error = tr("حد التنبيه يجب أن يكون رقماً صحيحاً لا يقل عن صفر")
                             soldByWeight && scaleCode.isBlank() ->
                                 error = tr("اكتب كود الميزان للمنتج الموزون")
+                            expiryText.isNotBlank() &&
+                                Expiry.parse(expiryText) == null ->
+                                error = tr("تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 2026-12-31")
                             else -> onSave(
                                 (product ?: Product(name = name)).copy(
                                     name = name.trim(),
@@ -1432,6 +1646,13 @@ private fun ProductEditorSheet(
                                         scaleCode.trim()
                                     } else {
                                         ""
+                                    },
+                                    expiryDate = if (
+                                        expiryText.isBlank()
+                                    ) {
+                                        null
+                                    } else {
+                                        Expiry.parse(expiryText)
                                     }
                                 )
                             )
@@ -1680,7 +1901,7 @@ private fun VariantsSection(
                         } catch (e: Exception) {
                             viewModel.showMessage(
                                 e.message?.takeIf { it.isNotBlank() }
-                                    ?.let { tr(it) }
+                                    ?.let { trRepo(it) }
                                     ?: tr("تعذّر حفظ المتغير — حاول مجدداً")
                             )
                             return@launch
@@ -1719,7 +1940,7 @@ private fun VariantsSection(
                                 } catch (e: Exception) {
                                     viewModel.showMessage(
                                         e.message?.takeIf { it.isNotBlank() }
-                                            ?.let { tr(it) }
+                                            ?.let { trRepo(it) }
                                             ?: tr("تعذّر حذف المتغير — حاول مجدداً")
                                     )
                                     return@launch
@@ -1779,6 +2000,7 @@ private fun VariantEditorDialog(
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
+        properties = DialogProperties(decorFitsSystemWindows = false),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -2029,7 +2251,7 @@ private fun AddonsSection(
                         } catch (e: Exception) {
                             viewModel.showMessage(
                                 e.message?.takeIf { it.isNotBlank() }
-                                    ?.let { tr(it) }
+                                    ?.let { trRepo(it) }
                                     ?: tr("تعذّر حفظ الإضافة — حاول مجدداً")
                             )
                             return@launch
@@ -2063,7 +2285,7 @@ private fun AddonsSection(
                                 } catch (e: Exception) {
                                     viewModel.showMessage(
                                         e.message?.takeIf { it.isNotBlank() }
-                                            ?.let { tr(it) }
+                                            ?.let { trRepo(it) }
                                             ?: tr("تعذّر حذف الإضافة — حاول مجدداً")
                                     )
                                     return@launch
@@ -2111,6 +2333,7 @@ private fun AddonEditorDialog(
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
+        properties = DialogProperties(decorFitsSystemWindows = false),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -2118,7 +2341,12 @@ private fun AddonEditorDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 AppTextField(
                     value = name,
                     onValueChange = { name = it },

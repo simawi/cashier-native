@@ -7,6 +7,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
@@ -169,7 +170,15 @@ class FirebaseAuthManager(
     suspend fun reloadAndCheckVerified(): Result<Boolean> = authCall {
         val user = auth.currentUser
             ?: throw IllegalStateException(tr("لا يوجد حساب مسجل الدخول"))
-        user.reload().await()
+        try {
+            user.reload().await()
+        } catch (e: FirebaseAuthInvalidUserException) {
+            // Account deleted/disabled server-side: the local session
+            // is dead — sign out so the gate resolves to SignedOut
+            // instead of trapping the user in the app.
+            auth.signOut()
+            throw e
+        }
         auth.currentUser?.isEmailVerified == true
     }
 
@@ -179,7 +188,11 @@ class FirebaseAuthManager(
      * deleted account) without ever blocking offline entry. Returns true
      * if the reload completed, false when offline/timed out/no session —
      * in which case the caller keeps using the local gate decision.
-     * Never signs the user out on failure.
+     * The ONE failure that signs out is
+     * [FirebaseAuthInvalidUserException] (account deleted/disabled
+     * server-side): the session can never work again, so sign out
+     * and return true so the caller re-resolves the gate. Every
+     * other error (offline, timeout) keeps offline entry.
      */
     suspend fun reloadQuietly(): Boolean {
         val user = auth.currentUser ?: return false
@@ -190,6 +203,9 @@ class FirebaseAuthManager(
             } ?: false
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseAuthInvalidUserException) {
+            auth.signOut()
+            true
         } catch (e: Exception) {
             false
         }

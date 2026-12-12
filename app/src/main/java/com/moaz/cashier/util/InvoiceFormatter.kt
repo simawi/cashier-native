@@ -49,7 +49,8 @@ object InvoiceFormatter {
         phone: String,
         sale: Sale,
         items: List<SaleItem>,
-        customerName: String?
+        customerName: String?,
+        customerPointsBalance: Long? = null
     ): String {
         fun money(minor: Long): String = MoneyMath.format(minor, currency)
         // Per-call formatter (SimpleDateFormat is not thread-safe)
@@ -116,8 +117,13 @@ object InvoiceFormatter {
 
         val totalRows = mutableListOf<Pair<String, String>>()
         totalRows += tr("المجموع الفرعي") to money(sale.subtotalMinor)
-        if (sale.discountMinor > 0) {
-            totalRows += tr("الخصم") to money(-sale.discountMinor)
+        // discountMinor is the total (manual + promo + loyalty);
+        // the manual line is only the remainder.
+        val manualDiscountMinor = (sale.discountMinor -
+            sale.promoDiscountMinor - sale.loyaltyDiscountMinor)
+            .coerceAtLeast(0L)
+        if (manualDiscountMinor > 0) {
+            totalRows += tr("الخصم") to money(-manualDiscountMinor)
         }
         if (sale.promoCode.isNotBlank() || sale.promoDiscountMinor > 0) {
             val label = if (sale.promoCode.isNotBlank()) {
@@ -126,6 +132,12 @@ object InvoiceFormatter {
                 tr("خصم الكود")
             }
             totalRows += label to money(-sale.promoDiscountMinor)
+        }
+        if (sale.loyaltyDiscountMinor > 0) {
+            totalRows += trf(
+                "خصم نقاط الولاء (%s نقطة)",
+                sale.loyaltyPointsRedeemed
+            ) to money(-sale.loyaltyDiscountMinor)
         }
         totalRows += tr("الإجمالي") to money(sale.totalMinor)
         totalRows += tr("المدفوع") to money(sale.paidMinor)
@@ -152,6 +164,18 @@ object InvoiceFormatter {
                 sale.paymentMethod == "split" || sale.creditMinor > 0)
         ) {
             totalRows += tr("المتبقي ديناً") to money(remaining)
+        }
+        if (sale.loyaltyPointsEarned > 0) {
+            totalRows += tr("نقاط ولاء مكتسبة") to
+                trf("%s نقطة", sale.loyaltyPointsEarned)
+        }
+        if (customerPointsBalance != null &&
+            (sale.loyaltyPointsEarned > 0 ||
+                sale.loyaltyPointsRedeemed > 0 ||
+                customerPointsBalance > 0)
+        ) {
+            totalRows += tr("رصيد نقاط الولاء") to
+                trf("%s نقطة", customerPointsBalance)
         }
         sb.appendRows(totalRows)
 

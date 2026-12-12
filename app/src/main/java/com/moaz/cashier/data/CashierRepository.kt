@@ -79,7 +79,7 @@ class CashierRepository(private val db: AppDatabase) {
                     .getByBarcode(cleaned.barcode)
                 if (clash != null || variantClash != null) {
                     throw IllegalStateException(
-                        "الباركود ${cleaned.barcode} مستخدم لمنتج آخر"
+                        "الباركود %s مستخدم لمنتج آخر\u0001" + cleaned.barcode
                     )
                 }
             }
@@ -93,7 +93,7 @@ class CashierRepository(private val db: AppDatabase) {
                 }
                 if (clash) {
                     throw IllegalStateException(
-                        "كود الميزان ${cleaned.scaleCode} مستخدم لمنتج آخر"
+                        "كود الميزان %s مستخدم لمنتج آخر\u0001" + cleaned.scaleCode
                     )
                 }
             }
@@ -123,8 +123,24 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun saveCustomer(customer: Customer): Long {
         var id = customer.id
         db.withTransaction {
-            id = db.customerDao().upsert(customer)
-            enqueueUpsert("customers", id, customerPayload(customer.copy(id = id)))
+            // Editing a customer must never wipe their loyalty
+            // balance: the editor does not own the points field, so
+            // an update always keeps the stored balance (points only
+            // move through sales, returns and voids).
+            val stored = if (customer.id != 0L) {
+                db.customerDao().getById(customer.id)
+            } else {
+                null
+            }
+            val toSave = if (stored != null) {
+                customer.copy(loyaltyPoints = stored.loyaltyPoints)
+            } else {
+                customer.copy(
+                    loyaltyPoints = customer.loyaltyPoints.coerceAtLeast(0L)
+                )
+            }
+            id = db.customerDao().upsert(toSave)
+            enqueueUpsert("customers", id, customerPayload(toSave.copy(id = id)))
         }
         return id
     }
@@ -138,6 +154,13 @@ class CashierRepository(private val db: AppDatabase) {
         if (customerDebt(customer.id) > 0L) {
             throw IllegalStateException(
                 "لا يمكن حذف عميل عليه دين مستحق — سدّد الدين أولاً"
+            )
+        }
+        val storedPoints =
+            db.customerDao().getById(customer.id)?.loyaltyPoints ?: 0L
+        if (storedPoints > 0L) {
+            throw IllegalStateException(
+                "لا يمكن حذف عميل لديه نقاط ولاء — استبدل النقاط أو أبقِ العميل"
             )
         }
         db.withTransaction {
@@ -181,6 +204,20 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun recordPayment(payment: Payment): Long {
         var id = payment.id
         db.withTransaction {
+            // Re-check the debt cap inside the transaction: the UI
+            // check can race another payment/return. Editing an
+            // existing payment adds its old amount back to the cap.
+            val oldAmount = if (payment.id != 0L) {
+                db.paymentDao().getById(payment.id)?.amountMinor ?: 0L
+            } else {
+                0L
+            }
+            val cap = customerDebt(payment.customerId) + oldAmount
+            if (payment.amountMinor > cap) {
+                throw IllegalStateException(
+                    "المبلغ أكبر من الدين المتبقي — راجع المبلغ"
+                )
+            }
             id = db.paymentDao().upsert(payment)
             enqueueUpsert("payments", id, paymentPayload(payment.copy(id = id)))
         }
@@ -219,7 +256,8 @@ class CashierRepository(private val db: AppDatabase) {
         creditMinor: Long = -1L,
         shiftId: Long? = null,
         promoCode: String = "",
-        promoDiscountMinor: Long = 0L
+        promoDiscountMinor: Long = 0L,
+        loyaltyPointsRedeemed: Long = 0L
     ): Long {
         if (lines.isEmpty()) return -1L
         if (lines.any { it.quantity <= 0 }) {
@@ -267,8 +305,62 @@ class CashierRepository(private val db: AppDatabase) {
                 // A discount without a code cannot be honoured.
                 throw IllegalStateException("كود الخصم غير موجود")
             }
-            val effectiveDiscount = manualDiscount + effectivePromoDiscount
+            // --- Loyalty redemption, re-validated in-transaction ---
+            // The customer row and the loyalty settings are re-read
+            // here, so a stale balance or a settings change since
+            // checkout opened can never over-redeem. Redeeming
+            // requires a customer; the discount is capped by the
+            // balance and by the amount still due after the manual
+            // and promo discounts.
+            val loyaltySettings = loyaltySettings()
+            val loyaltyCustomer = customerId?.let {
+                db.customerDao().getById(it)
+            }
+            var effectiveLoyaltyPoints = 0L
+            var effectiveLoyaltyDiscount = 0L
+            if (loyaltyPointsRedeemed > 0L) {
+                if (loyaltyCustomer == null) {
+                    throw IllegalStateException(
+                        "اختر العميل أولاً لاستبدال نقاط الولاء"
+                    )
+                }
+                if (!loyaltySettings.canRedeem) {
+                    throw IllegalStateException(
+                        "نقاط الولاء غير مفعّلة في الإعدادات"
+                    )
+                }
+                val dueBeforeLoyalty = SaleCalculator.total(
+                    subtotal, manualDiscount + effectivePromoDiscount
+                )
+                effectiveLoyaltyPoints = minOf(
+                    loyaltyPointsRedeemed,
+                    LoyaltyMath.maxRedeemablePoints(
+                        loyaltySettings,
+                        loyaltyCustomer.loyaltyPoints,
+                        dueBeforeLoyalty
+                    )
+                )
+                if (effectiveLoyaltyPoints <= 0L) {
+                    throw IllegalStateException(
+                        "رصيد نقاط العميل لا يكفي للاستبدال"
+                    )
+                }
+                effectiveLoyaltyDiscount =
+                    LoyaltyMath.redeemDiscountMinor(
+                        loyaltySettings,
+                        effectiveLoyaltyPoints,
+                        dueBeforeLoyalty
+                    )
+            }
+            val effectiveDiscount = manualDiscount +
+                effectivePromoDiscount + effectiveLoyaltyDiscount
             val total = SaleCalculator.total(subtotal, effectiveDiscount)
+            // Points are earned on the final total, with a customer.
+            val loyaltyPointsEarned = if (loyaltyCustomer != null) {
+                LoyaltyMath.earnedPoints(loyaltySettings, total)
+            } else {
+                0L
+            }
 
             // --- Stock revalidation, aggregated across lines ---
             val variantQty = mutableMapOf<Long, Int>()
@@ -288,9 +380,11 @@ class CashierRepository(private val db: AppDatabase) {
                 if (variant.stock < needed) {
                     val owner = db.productDao().getById(variant.productId)
                     throw IllegalStateException(
-                        "المخزون غير كافٍ: ${owner?.name ?: ""} " +
-                            "(${variant.name}) — المتاح ${variant.stock} " +
-                            "والمطلوب $needed"
+                        "المخزون غير كافٍ: %s (%s) — المتاح %s والمطلوب %s" +
+                            "\u0001" + (owner?.name ?: "") +
+                            "\u0001" + variant.name +
+                            "\u0001" + variant.stock +
+                            "\u0001" + needed
                     )
                 }
             }
@@ -299,8 +393,10 @@ class CashierRepository(private val db: AppDatabase) {
                     ?: throw IllegalStateException("منتج غير موجود في المخزون")
                 if (product.stock < needed) {
                     throw IllegalStateException(
-                        "المخزون غير كافٍ: ${product.name} — " +
-                            "المتاح ${product.stock} والمطلوب $needed"
+                        "المخزون غير كافٍ: %s — المتاح %s والمطلوب %s" +
+                            "\u0001" + product.name +
+                            "\u0001" + product.stock +
+                            "\u0001" + needed
                     )
                 }
             }
@@ -331,6 +427,10 @@ class CashierRepository(private val db: AppDatabase) {
                 promoCode = storedPromoCode,
                 promoDiscountMinor = effectivePromoDiscount
                     .coerceIn(0L, subtotal),
+                loyaltyDiscountMinor = effectiveLoyaltyDiscount
+                    .coerceIn(0L, subtotal),
+                loyaltyPointsRedeemed = effectiveLoyaltyPoints,
+                loyaltyPointsEarned = loyaltyPointsEarned,
                 totalMinor = total,
                 paidMinor = (cash + transfer).coerceIn(0L, total),
                 cashPaidMinor = cash,
@@ -392,6 +492,45 @@ class CashierRepository(private val db: AppDatabase) {
             if (storedPromoCode.isNotEmpty()) {
                 db.promoDao().incrementUsed(storedPromoCode)
             }
+            // Loyalty balance moves in the same transaction as the
+            // sale: -redeemed +earned, never below zero, queued for
+            // sync and written to the audit log.
+            if (loyaltyCustomer != null &&
+                (effectiveLoyaltyPoints > 0L || loyaltyPointsEarned > 0L)
+            ) {
+                val updatedCustomer = loyaltyCustomer.copy(
+                    loyaltyPoints = (loyaltyCustomer.loyaltyPoints -
+                        effectiveLoyaltyPoints + loyaltyPointsEarned)
+                        .coerceAtLeast(0L)
+                )
+                db.customerDao().upsert(updatedCustomer)
+                enqueueUpsert(
+                    "customers", updatedCustomer.id,
+                    customerPayload(updatedCustomer)
+                )
+                if (effectiveLoyaltyPoints > 0L) {
+                    db.auditLogDao().insert(
+                        AuditLogEntry(
+                            userName = soldByName,
+                            action = AuditActions.LOYALTY_REDEEM,
+                            details = loyaltyCustomer.name + ": -" +
+                                effectiveLoyaltyPoints +
+                                " (#" + saleId + ")"
+                        )
+                    )
+                }
+                if (loyaltyPointsEarned > 0L) {
+                    db.auditLogDao().insert(
+                        AuditLogEntry(
+                            userName = soldByName,
+                            action = AuditActions.LOYALTY_EARN,
+                            details = loyaltyCustomer.name + ": +" +
+                                loyaltyPointsEarned +
+                                " (#" + saleId + ")"
+                        )
+                    )
+                }
+            }
             enqueueUpsert("sales", saleId, salePayload(storedSale))
             // Items get local ids from Room; re-read them for exact payloads.
             db.saleDao().getItemsForSale(saleId).forEach { item ->
@@ -442,6 +581,19 @@ class CashierRepository(private val db: AppDatabase) {
                     "لا يمكن إلغاء فاتورة لها مرتجعات مسجلة"
                 )
             }
+            // A credit sale whose debt was (partly) collected later
+            // must not be voided: voiding would erase the credit the
+            // payments were collected against.
+            val voidCustomerId = sale.customerId
+            if (voidCustomerId != null && sale.creditMinor > 0L &&
+                db.paymentDao().countByCustomerAfter(
+                    voidCustomerId, sale.createdAt
+                ) > 0
+            ) {
+                throw IllegalStateException(
+                    "لا يمكن إلغاء فاتورة سُدّد جزء من دينها — توجد دفعات لاحقة"
+                )
+            }
             val touchedProducts = mutableSetOf<Long>()
             val touchedVariants = mutableSetOf<Long>()
             for (item in db.saleDao().getItemsForSale(saleId)) {
@@ -460,6 +612,38 @@ class CashierRepository(private val db: AppDatabase) {
                 }
             }
             db.saleDao().voidSale(saleId)
+            // Loyalty reversal: earned points are clawed back and
+            // redeemed points given back (void is only allowed with
+            // no returns, so this is the full adjustment). The
+            // balance never goes below zero.
+            val voidCustomer = sale.customerId?.let {
+                db.customerDao().getById(it)
+            }
+            if (voidCustomer != null &&
+                (sale.loyaltyPointsEarned > 0L ||
+                    sale.loyaltyPointsRedeemed > 0L)
+            ) {
+                val updatedCustomer = voidCustomer.copy(
+                    loyaltyPoints = (voidCustomer.loyaltyPoints -
+                        sale.loyaltyPointsEarned +
+                        sale.loyaltyPointsRedeemed).coerceAtLeast(0L)
+                )
+                db.customerDao().upsert(updatedCustomer)
+                enqueueUpsert(
+                    "customers", updatedCustomer.id,
+                    customerPayload(updatedCustomer)
+                )
+                db.auditLogDao().insert(
+                    AuditLogEntry(
+                        userName = sale.soldByName,
+                        action = AuditActions.LOYALTY_RETURN,
+                        details = voidCustomer.name + ": " +
+                            (sale.loyaltyPointsRedeemed -
+                                sale.loyaltyPointsEarned) +
+                            " (#" + saleId + ")"
+                    )
+                )
+            }
             if (sale.promoCode.isNotBlank()) {
                 db.promoDao().decrementUsed(sale.promoCode.trim())
                 db.promoDao().getByCode(sale.promoCode.trim())?.let { promo ->
@@ -569,21 +753,78 @@ class CashierRepository(private val db: AppDatabase) {
                 enqueueUpsert("currencies", 0L, currencyPayload(row))
             }
             db.settingDao().upsert(Setting(SettingKeys.BASE_CURRENCY, newBaseCode))
+            enqueueSetting(SettingKeys.BASE_CURRENCY, newBaseCode)
         }
     }
 
-    // ---- Users (never synced: account mappings stay on the device) ----
+    // ---- Users (local mapping; cloud membership lives in
+    // memberships/{uid}, see auth/ShopMembership.kt) ----
     val users: Flow<List<User>> = db.userDao().getAll()
 
     suspend fun userByUid(uid: String): User? = db.userDao().getByUid(uid)
 
     suspend fun managerCount(): Int = db.userDao().countByRole(Roles.MANAGER)
 
-    suspend fun createUser(user: User) = db.userDao().insert(user)
+    /**
+     * Creates a user mapping; names must be unique after trimming /
+     * case-folding / collapsing spaces, so audit trails and shift
+     * ownership by name stay unambiguous.
+     */
+    suspend fun createUser(user: User) {
+        fun normalized(name: String): String =
+            name.trim().lowercase().replace(Regex("\\s+"), " ")
+        db.withTransaction {
+            val clash = db.userDao().getAllOnce().any {
+                it.uid != user.uid &&
+                    normalized(it.name) == normalized(user.name)
+            }
+            if (clash) {
+                throw IllegalStateException(
+                    "يوجد مستخدم بنفس الاسم %s — اختر اسماً مختلفاً" +
+                        "\u0001" + user.name.trim()
+                )
+            }
+            db.userDao().insert(user.copy(name = user.name.trim()))
+        }
+    }
 
     suspend fun updateUser(user: User) = db.userDao().update(user)
 
     suspend fun deleteUser(user: User) = db.userDao().delete(user)
+
+    /**
+     * Creates or updates the local mapping from a cloud membership
+     * (employee signing in on a new phone, or the manager refreshing
+     * the employee list from Firestore). Name uniqueness is kept by
+     * suffixing the email when another local user already has the
+     * membership name, so audit/shift ownership by name stays
+     * unambiguous instead of failing the sign-in.
+     */
+    suspend fun upsertUserFromMembership(user: User) {
+        fun normalized(name: String): String =
+            name.trim().lowercase().replace(Regex("\\s+"), " ")
+        db.withTransaction {
+            val existing = db.userDao().getByUid(user.uid)
+            val clash = db.userDao().getAllOnce().any {
+                it.uid != user.uid &&
+                    normalized(it.name) == normalized(user.name)
+            }
+            val safeName = if (clash) {
+                user.name.trim() + " (" + user.email.trim() + ")"
+            } else {
+                user.name.trim()
+            }
+            val toSave = user.copy(
+                name = safeName,
+                createdAt = existing?.createdAt ?: user.createdAt
+            )
+            if (existing == null) {
+                db.userDao().insert(toSave)
+            } else {
+                db.userDao().update(toSave)
+            }
+        }
+    }
 
     // ---- Settings ----
     fun settingsFlow(): Flow<Map<String, String>> =
@@ -592,8 +833,60 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun getSetting(key: String, default: String): String =
         db.settingDao().get(key) ?: default
 
-    suspend fun saveSetting(key: String, value: String) =
-        db.settingDao().upsert(Setting(key, value))
+    suspend fun saveSetting(key: String, value: String) {
+        db.withTransaction {
+            db.settingDao().upsert(Setting(key, value))
+            enqueueSetting(key, value)
+        }
+    }
+
+    /** Current loyalty configuration from the settings table. */
+    suspend fun loyaltySettings(): LoyaltySettings =
+        LoyaltySettings.fromSettings(
+            db.settingDao().getAllOnce().associate { it.key to it.value }
+        )
+
+    /**
+     * Shop-wide settings that sync to every device of the shop
+     * (v1.10.15): shop identity, business-type preset, loyalty and
+     * scale-barcode configuration, base currency. Device-local
+     * settings (language, theme, printer, logo path, last-sync,
+     * cleanup flags) are NEVER synced, so an employee phone keeps
+     * its own language/printer while sharing the shop's rules.
+     * Synced as shops/{ownerUid}/settings/{key} = {key, value}.
+     */
+    private suspend fun enqueueSetting(key: String, value: String) {
+        if (key !in SettingKeys.SYNCED_KEYS) return
+        enqueueUpsert(
+            "setting", 0L,
+            JsonUtil.obj(listOf("key" to key, "value" to value))
+        )
+    }
+
+    /**
+     * Applies a business-type preset: stores the type, its suggested
+     * categories (comma-joined) and option flags in settings.
+     * Existing shop data is never touched.
+     */
+    suspend fun applyBusinessPreset(preset: BusinessPreset) {
+        val values = listOf(
+            SettingKeys.BUSINESS_TYPE to preset.id,
+            SettingKeys.SUGGESTED_CATEGORIES to
+                preset.suggestedCategories.joinToString(","),
+            SettingKeys.EXPIRY_TRACKING to
+                if (preset.expiryTracking) "1" else "0",
+            SettingKeys.VARIANTS_EMPHASIS to
+                if (preset.variantsEmphasis) "1" else "0",
+            SettingKeys.WEIGHT_DEFAULT to
+                if (preset.weightDefault) "1" else "0"
+        )
+        db.withTransaction {
+            values.forEach { (key, value) ->
+                db.settingDao().upsert(Setting(key, value))
+                enqueueSetting(key, value)
+            }
+        }
+    }
 
     // ---- Demo data / wipe ----
     suspend fun loadDemoData() {
@@ -865,6 +1158,12 @@ class CashierRepository(private val db: AppDatabase) {
             db.purchaseDao().getAllPaymentsOnce().forEach {
                 enqueueDelete("supplier_payment", it.id)
             }
+            db.stocktakeDao().getAllOnce().forEach {
+                enqueueDelete("stocktake", it.id)
+            }
+            db.stocktakeDao().getAllItemsOnce().forEach {
+                enqueueDelete("stocktake_item", it.id)
+            }
             val sql = db.openHelper.writableDatabase
             listOf(
                 "sale_return_items", "sale_returns", "cash_movements",
@@ -872,7 +1171,8 @@ class CashierRepository(private val db: AppDatabase) {
                 "sale_items", "sales", "payments", "expenses",
                 "customers", "products", "purchase_items", "purchases",
                 "supplier_payments", "suppliers", "promo_codes",
-                "product_addons", "product_variants"
+                "product_addons", "product_variants",
+                "stocktake_items", "stocktakes"
                 // sync_queue is NOT cleared: the DELETE entries above
                 // (and any older pending entries) must still sync.
             ).forEach { sql.execSQL("DELETE FROM $it") }
@@ -956,17 +1256,69 @@ class CashierRepository(private val db: AppDatabase) {
             val total = proportional.coerceAtMost(
                 (freshSale.totalMinor - previousReturns).coerceAtLeast(0L)
             )
-            returnId = db.saleReturnDao().insert(
-                SaleReturn(
-                    saleId = freshSale.id,
-                    customerId = freshSale.customerId,
-                    totalMinor = total,
-                    refundMethod = refundMethod,
-                    reason = reason.trim(),
-                    createdByName = createdByName,
-                    shiftId = shiftId
-                )
+            // Split a debt refund at the customer's ACTUAL current
+            // debt (recomputed inside this transaction): the debt
+            // part can never exceed what is still owed, and any
+            // remainder is handed back in cash. A split is stored
+            // as two rows (debt + cash) whose totals sum to [total],
+            // so debt math, drawer cash and reports stay exact with
+            // no schema change. Items attach to the first row.
+            val debtPortion = if (
+                refundMethod == "debt" && freshSale.customerId != null
+            ) {
+                total.coerceAtMost(customerDebt(freshSale.customerId))
+            } else {
+                0L
+            }
+            val cashPortion = total - debtPortion
+            val portions = when {
+                total <= 0L -> listOf(refundMethod to total)
+                debtPortion > 0L && cashPortion > 0L ->
+                    listOf("debt" to debtPortion, "cash" to cashPortion)
+                debtPortion > 0L -> listOf("debt" to debtPortion)
+                else -> listOf("cash" to cashPortion)
+            }
+            // Loyalty adjustment for this return: earned points are
+            // clawed back and redeemed points given back, both
+            // proportional to the cumulative returned share of the
+            // sale total (see LoyaltyMath.proportionalAdjustment),
+            // so partial returns never over-adjust. The amounts ride
+            // on the first return row only when the refund splits.
+            val previousReturnRows =
+                db.saleReturnDao().getBySale(freshSale.id)
+            val loyaltyDeducted = LoyaltyMath.proportionalAdjustment(
+                originalPoints = freshSale.loyaltyPointsEarned,
+                saleTotalMinor = freshSale.totalMinor,
+                cumulativeReturnedMinor = previousReturns + total,
+                alreadyAdjusted = previousReturnRows
+                    .sumOf { it.loyaltyPointsDeducted }
             )
+            val loyaltyRestored = LoyaltyMath.proportionalAdjustment(
+                originalPoints = freshSale.loyaltyPointsRedeemed,
+                saleTotalMinor = freshSale.totalMinor,
+                cumulativeReturnedMinor = previousReturns + total,
+                alreadyAdjusted = previousReturnRows
+                    .sumOf { it.loyaltyPointsRestored }
+            )
+            val portionIds = mutableListOf<Long>()
+            portions.forEachIndexed { index, (method, amount) ->
+                portionIds += db.saleReturnDao().insert(
+                    SaleReturn(
+                        saleId = freshSale.id,
+                        customerId = freshSale.customerId,
+                        totalMinor = amount,
+                        refundMethod = method,
+                        reason = reason.trim(),
+                        createdByName = createdByName,
+                        shiftId = shiftId,
+                        loyaltyPointsDeducted =
+                            if (index == 0) loyaltyDeducted else 0L,
+                        loyaltyPointsRestored =
+                            if (index == 0) loyaltyRestored else 0L
+                    )
+                )
+            }
+            returnId = portionIds.first()
             val items = valid.map { (item, qty, restock) ->
                 SaleReturnItem(
                     returnId = returnId,
@@ -1010,11 +1362,43 @@ class CashierRepository(private val db: AppDatabase) {
                 }
             }
             db.saleReturnDao().getBySale(freshSale.id)
-                .firstOrNull { it.id == returnId }?.let { stored ->
-                    enqueueUpsert("sale_returns", stored.id, returnPayload(stored))
+                .filter { it.id in portionIds }
+                .forEach { stored ->
+                    enqueueUpsert(
+                        "sale_returns", stored.id, returnPayload(stored)
+                    )
                 }
             db.saleReturnDao().getItems(returnId).forEach { item ->
                 enqueueUpsert("sale_return_items", item.id, returnItemPayload(item))
+            }
+            // Apply the loyalty adjustment to the customer balance
+            // in the same transaction (never below zero), queue it
+            // for sync and audit it.
+            val returnCustomer = freshSale.customerId?.let {
+                db.customerDao().getById(it)
+            }
+            if (returnCustomer != null &&
+                (loyaltyDeducted > 0L || loyaltyRestored > 0L)
+            ) {
+                val updatedCustomer = returnCustomer.copy(
+                    loyaltyPoints = (returnCustomer.loyaltyPoints -
+                        loyaltyDeducted + loyaltyRestored)
+                        .coerceAtLeast(0L)
+                )
+                db.customerDao().upsert(updatedCustomer)
+                enqueueUpsert(
+                    "customers", updatedCustomer.id,
+                    customerPayload(updatedCustomer)
+                )
+                db.auditLogDao().insert(
+                    AuditLogEntry(
+                        userName = createdByName,
+                        action = AuditActions.LOYALTY_RETURN,
+                        details = returnCustomer.name + ": " +
+                            (loyaltyRestored - loyaltyDeducted) +
+                            " (#" + freshSale.id + ")"
+                    )
+                )
             }
         }
         return returnId
@@ -1027,14 +1411,20 @@ class CashierRepository(private val db: AppDatabase) {
         db.cashMovementDao().getByShift(shiftId)
 
     suspend fun openShift(user: User, openingCashMinor: Long): Long {
-        db.shiftDao().openShiftForUserOnce(user.uid)?.let { return it.id }
-        return db.shiftDao().insert(
-            Shift(
-                userUid = user.uid,
-                userName = user.name,
-                openingCashMinor = openingCashMinor.coerceAtLeast(0L)
+        // Check + insert in one transaction: a double tap / race can
+        // never open two shifts for the same user.
+        var id = -1L
+        db.withTransaction {
+            val existing = db.shiftDao().openShiftForUserOnce(user.uid)
+            id = existing?.id ?: db.shiftDao().insert(
+                Shift(
+                    userUid = user.uid,
+                    userName = user.name,
+                    openingCashMinor = openingCashMinor.coerceAtLeast(0L)
+                )
             )
-        )
+        }
+        return id
     }
 
     suspend fun addCashMovement(movement: CashMovement): Long =
@@ -1109,24 +1499,38 @@ class CashierRepository(private val db: AppDatabase) {
         )
     }
 
-    /** Closes the shift with the counted cash; returns the Z summary. */
+    /**
+     * Closes the shift with the counted cash; returns the Z summary.
+     * Re-reads the shift inside one transaction and refuses to close
+     * a shift that is not open (already closed / missing), so a
+     * double close can never overwrite the first Z figures.
+     */
     suspend fun closeShift(
         shift: Shift,
         countedCashMinor: Long,
         note: String
     ): ShiftSummary {
-        val closed = shift.copy(
-            closedAt = System.currentTimeMillis(),
-            countedCashMinor = countedCashMinor.coerceAtLeast(0L),
-            note = note.trim()
-        )
-        val summary = shiftSummary(closed)
-        val finalShift = closed.copy(
-            expectedCashMinor = summary.expectedCashMinor,
-            differenceMinor = closed.countedCashMinor!! - summary.expectedCashMinor
-        )
-        db.shiftDao().update(finalShift)
-        return summary.copy(shift = finalShift)
+        lateinit var result: ShiftSummary
+        db.withTransaction {
+            val fresh = db.shiftDao().getById(shift.id)
+            if (fresh == null || fresh.closedAt != null) {
+                throw IllegalStateException("الوردية مغلقة مسبقاً")
+            }
+            val closed = fresh.copy(
+                closedAt = System.currentTimeMillis(),
+                countedCashMinor = countedCashMinor.coerceAtLeast(0L),
+                note = note.trim()
+            )
+            val summary = shiftSummary(closed)
+            val finalShift = closed.copy(
+                expectedCashMinor = summary.expectedCashMinor,
+                differenceMinor =
+                    closed.countedCashMinor!! - summary.expectedCashMinor
+            )
+            db.shiftDao().update(finalShift)
+            result = summary.copy(shift = finalShift)
+        }
+        return result
     }
 
     // ---- Held carts (v1.6.0) ----
@@ -1198,6 +1602,166 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun productByBarcode(barcode: String): Product? =
         db.productDao().getByBarcode(barcode.trim())
 
+    // ---- Stocktake / inventory count (v1.10.15) ----
+    val stocktakes: Flow<List<Stocktake>> = db.stocktakeDao().getAll()
+
+    suspend fun stocktakeItems(stocktakeId: Long): List<StocktakeItem> =
+        db.stocktakeDao().getItems(stocktakeId)
+
+    /**
+     * Saves a stocktake draft: [counts] maps productId -> counted
+     * quantity for the products actually counted. The expected
+     * quantity is snapshotted from the database inside the same
+     * transaction, so the variance report is exact for the moment
+     * of saving. Passing [existingId] updates that draft (refused
+     * once applied). Returns the session id.
+     */
+    suspend fun saveStocktakeDraft(
+        existingId: Long?,
+        counts: Map<Long, Int>,
+        note: String,
+        createdByName: String
+    ): Long {
+        if (counts.isEmpty()) {
+            throw IllegalStateException(
+                "أدخل الكمية المعدودة لمنتج واحد على الأقل"
+            )
+        }
+        if (counts.values.any { it < 0 }) {
+            throw IllegalStateException(
+                "الكمية المعدودة لا يمكن أن تكون سالبة"
+            )
+        }
+        var sessionId = existingId ?: 0L
+        db.withTransaction {
+            val existing = existingId?.let {
+                db.stocktakeDao().getById(it)
+            }
+            if (existingId != null && existing == null) {
+                throw IllegalStateException("جلسة الجرد غير موجودة")
+            }
+            if (existing?.isApplied == true) {
+                throw IllegalStateException(
+                    "هذا الجرد مطبّق مسبقاً ولا يمكن تعديله"
+                )
+            }
+            val session = Stocktake(
+                id = existing?.id ?: 0L,
+                createdByName = existing?.createdByName
+                    ?.takeIf { it.isNotBlank() } ?: createdByName,
+                note = note.trim(),
+                createdAt = existing?.createdAt
+                    ?: System.currentTimeMillis()
+            )
+            sessionId = db.stocktakeDao().upsert(session)
+            val storedSession = session.copy(id = sessionId)
+            // Rebuild items from the fresh snapshot; old item rows
+            // are deleted locally and in the cloud queue.
+            val oldItems = db.stocktakeDao().getItems(sessionId)
+            db.stocktakeDao().deleteItems(sessionId)
+            oldItems.forEach { enqueueDelete("stocktake_item", it.id) }
+            val items = counts.entries.mapNotNull { (productId, counted) ->
+                val product = db.productDao().getById(productId)
+                    ?: return@mapNotNull null
+                StocktakeItem(
+                    stocktakeId = sessionId,
+                    productId = product.id,
+                    productName = product.name,
+                    expectedQty = product.stock,
+                    countedQty = counted
+                )
+            }
+            if (items.isEmpty()) {
+                throw IllegalStateException(
+                    "المنتجات المعدودة غير موجودة في المخزون"
+                )
+            }
+            db.stocktakeDao().upsertItems(items)
+            enqueueUpsert(
+                "stocktake", sessionId, stocktakePayload(storedSession)
+            )
+            db.stocktakeDao().getItems(sessionId).forEach { item ->
+                enqueueUpsert(
+                    "stocktake_item", item.id, stocktakeItemPayload(item)
+                )
+            }
+            db.auditLogDao().insert(
+                AuditLogEntry(
+                    userName = createdByName,
+                    action = AuditActions.STOCKTAKE_SAVE,
+                    details = "#" + sessionId + ": " + items.size +
+                        " (" + items.sumOf { it.variance } + ")"
+                )
+            )
+        }
+        return sessionId
+    }
+
+    /**
+     * Applies a stocktake draft (manager action, enforced by the
+     * caller): each item's variance is ADDED to the product's
+     * current stock (floored at zero), so sales recorded after the
+     * count are preserved. Product updates, the applied stamp, the
+     * sync queue and the audit entry commit together. Applying an
+     * already-applied session throws instead of double-adjusting.
+     * Returns (changedProducts, totalVarianceUnits).
+     */
+    suspend fun applyStocktake(
+        stocktakeId: Long,
+        appliedByName: String
+    ): Pair<Int, Int> {
+        var changed = 0
+        var totalVariance = 0
+        db.withTransaction {
+            val session = db.stocktakeDao().getById(stocktakeId)
+                ?: throw IllegalStateException("جلسة الجرد غير موجودة")
+            if (session.isApplied) {
+                throw IllegalStateException(
+                    "هذا الجرد مطبّق مسبقاً ولا يمكن تطبيقه مجدداً"
+                )
+            }
+            val items = db.stocktakeDao().getItems(stocktakeId)
+            if (items.isEmpty()) {
+                throw IllegalStateException(
+                    "لا توجد منتجات معدودة في جلسة الجرد"
+                )
+            }
+            for (item in items) {
+                totalVariance += item.variance
+                if (item.variance == 0) continue
+                val product = db.productDao().getById(item.productId)
+                    ?: continue
+                val newStock = (product.stock + item.variance)
+                    .coerceAtLeast(0)
+                if (newStock == product.stock) continue
+                db.productDao().setStock(product.id, newStock)
+                changed++
+                db.productDao().getById(product.id)?.let { updated ->
+                    enqueueUpsert(
+                        "products", updated.id, productPayload(updated)
+                    )
+                }
+            }
+            val applied = session.copy(
+                appliedAt = System.currentTimeMillis(),
+                appliedByName = appliedByName
+            )
+            db.stocktakeDao().upsert(applied)
+            enqueueUpsert(
+                "stocktake", applied.id, stocktakePayload(applied)
+            )
+            db.auditLogDao().insert(
+                AuditLogEntry(
+                    userName = appliedByName,
+                    action = AuditActions.STOCKTAKE_APPLY,
+                    details = "#" + stocktakeId + ": " + changed +
+                        " (" + totalVariance + ")"
+                )
+            )
+        }
+        return changed to totalVariance
+    }
+
     // ---- Variants / add-ons / promos / suppliers (v1.9.0) ----
     // These tables queue sync entries like the rest (entityTypes:
     // product_variant, product_addon, promo_code, supplier, purchase,
@@ -1242,7 +1806,7 @@ class CashierRepository(private val db: AppDatabase) {
                     .getByBarcode(cleaned.barcode)
                 if (clash != null || productClash != null) {
                     throw IllegalStateException(
-                        "الباركود ${cleaned.barcode} مستخدم لمنتج آخر"
+                        "الباركود %s مستخدم لمنتج آخر\u0001" + cleaned.barcode
                     )
                 }
             }
@@ -1291,7 +1855,7 @@ class CashierRepository(private val db: AppDatabase) {
             val clash = db.promoDao().getByCode(cleaned.code)
             if (clash != null && clash.id != cleaned.id) {
                 throw IllegalStateException(
-                    "كود الخصم ${cleaned.code} مستخدم مسبقاً"
+                    "كود الخصم %s مستخدم مسبقاً\u0001" + cleaned.code
                 )
             }
             id = db.promoDao().upsert(cleaned)
@@ -1469,15 +2033,15 @@ class CashierRepository(private val db: AppDatabase) {
                 when {
                     row.name.isBlank() -> {
                         skipped++
-                        note("Row $rowNo: empty name")
+                        note("السطر %s: الاسم فارغ\u0001" + rowNo)
                     }
                     row.priceMinor < 0 || row.costMinor < 0 -> {
                         skipped++
-                        note("Row $rowNo (${row.name}): negative price/cost")
+                        note("السطر %s (%s): سعر أو تكلفة سالبة\u0001" + rowNo + "\u0001" + row.name)
                     }
                     row.quantity < 0 -> {
                         skipped++
-                        note("Row $rowNo (${row.name}): negative quantity")
+                        note("السطر %s (%s): كمية سالبة\u0001" + rowNo + "\u0001" + row.name)
                     }
                     else -> {
                         val barcode = row.barcode.trim()
@@ -1521,7 +2085,7 @@ class CashierRepository(private val db: AppDatabase) {
             }
         }
         if (messages.size == 50 && skipped > 50) {
-            messages.add("... and more skipped rows")
+            messages.add("…والمزيد من الأسطر المتخطاة")
         }
         return ImportReport(added, updated, skipped, messages)
     }
@@ -1550,9 +2114,17 @@ class CashierRepository(private val db: AppDatabase) {
         db.purchaseDao().getAllPaymentsOnce()
     suspend fun allHeldCartsOnce() = db.heldCartDao().getAllOnce()
     suspend fun allHeldCartItemsOnce() = db.heldCartDao().getAllItemsOnce()
+    suspend fun allStocktakesOnce() = db.stocktakeDao().getAllOnce()
+    suspend fun allStocktakeItemsOnce() =
+        db.stocktakeDao().getAllItemsOnce()
 
-    /** Complete snapshot of every shop table, for backup export. */
-    suspend fun backupData(): BackupData = BackupData(
+    /**
+     * Complete snapshot of every shop table, for backup export.
+     * All reads run in ONE transaction so a concurrent sale cannot
+     * produce a torn snapshot (e.g. sale without its items).
+     */
+    suspend fun backupData(): BackupData = db.withTransaction {
+        BackupData(
         products = allProductsOnce(),
         customers = allCustomersOnce(),
         sales = allSalesOnce(),
@@ -1573,9 +2145,12 @@ class CashierRepository(private val db: AppDatabase) {
         purchaseItems = allPurchaseItemsOnce(),
         supplierPayments = allSupplierPaymentsOnce(),
         heldCarts = allHeldCartsOnce(),
-        heldCartItems = allHeldCartItemsOnce(),
-        auditLog = allAuditOnce()
-    )
+            heldCartItems = allHeldCartItemsOnce(),
+            auditLog = allAuditOnce(),
+            stocktakes = allStocktakesOnce(),
+            stocktakeItems = allStocktakeItemsOnce()
+        )
+    }
 
     /**
      * Replaces ALL shop data from a backup inside one transaction.
@@ -1611,6 +2186,10 @@ class CashierRepository(private val db: AppDatabase) {
                 "purchase_item" to db.purchaseDao().getAllItemsOnce()
                     .map { it.id },
                 "supplier_payment" to db.purchaseDao().getAllPaymentsOnce()
+                    .map { it.id },
+                "stocktake" to db.stocktakeDao().getAllOnce()
+                    .map { it.id },
+                "stocktake_item" to db.stocktakeDao().getAllItemsOnce()
                     .map { it.id }
             )
             val beforeCurrencyCodes =
@@ -1631,6 +2210,9 @@ class CashierRepository(private val db: AppDatabase) {
                 "purchase" to data.purchases.map { it.id }.toSet(),
                 "purchase_item" to data.purchaseItems.map { it.id }.toSet(),
                 "supplier_payment" to data.supplierPayments
+                    .map { it.id }.toSet(),
+                "stocktake" to data.stocktakes.map { it.id }.toSet(),
+                "stocktake_item" to data.stocktakeItems
                     .map { it.id }.toSet()
             )
 
@@ -1642,7 +2224,8 @@ class CashierRepository(private val db: AppDatabase) {
                 "sale_items", "sales", "payments", "expenses",
                 "customers", "purchase_items", "purchases",
                 "supplier_payments", "suppliers", "promo_codes",
-                "product_addons", "product_variants", "products"
+                "product_addons", "product_variants", "products",
+                "stocktake_items", "stocktakes"
             ).forEach { sql.execSQL("DELETE FROM $it") }
             // Settings/currencies are replaced, not merged.
             db.settingDao().deleteAll()
@@ -1678,6 +2261,10 @@ class CashierRepository(private val db: AppDatabase) {
                 db.heldCartDao().upsertItems(data.heldCartItems)
             }
             data.auditLog.forEach { db.auditLogDao().upsert(it) }
+            data.stocktakes.forEach { db.stocktakeDao().upsert(it) }
+            if (data.stocktakeItems.isNotEmpty()) {
+                db.stocktakeDao().upsertItems(data.stocktakeItems)
+            }
             data.currencies.forEach { db.currencyDao().upsert(it) }
             data.settings.forEach { (key, value) ->
                 db.settingDao().upsert(Setting(key, value))
@@ -1748,6 +2335,18 @@ class CashierRepository(private val db: AppDatabase) {
             data.currencies.forEach {
                 enqueueUpsert("currencies", 0L, currencyPayload(it))
             }
+            data.stocktakes.forEach {
+                enqueueUpsert("stocktake", it.id, stocktakePayload(it))
+            }
+            data.stocktakeItems.forEach {
+                enqueueUpsert(
+                    "stocktake_item", it.id, stocktakeItemPayload(it)
+                )
+            }
+            // Restored shop-wide settings sync to the other devices.
+            data.settings.forEach { (key, value) ->
+                enqueueSetting(key, value)
+            }
         }
     }
 
@@ -1756,7 +2355,10 @@ class CashierRepository(private val db: AppDatabase) {
             "id" to r.id, "saleId" to r.saleId, "customerId" to r.customerId,
             "totalMinor" to r.totalMinor, "refundMethod" to r.refundMethod,
             "reason" to r.reason, "createdByName" to r.createdByName,
-            "shiftId" to r.shiftId, "createdAt" to r.createdAt
+            "shiftId" to r.shiftId,
+            "loyaltyPointsDeducted" to r.loyaltyPointsDeducted,
+            "loyaltyPointsRestored" to r.loyaltyPointsRestored,
+            "createdAt" to r.createdAt
         )
     )
 
@@ -1776,13 +2378,15 @@ class CashierRepository(private val db: AppDatabase) {
             "category" to p.category, "costMinor" to p.costMinor,
             "priceMinor" to p.priceMinor, "stock" to p.stock,
             "lowStockThreshold" to p.lowStockThreshold,
-            "soldByWeight" to p.soldByWeight, "scaleCode" to p.scaleCode
+            "soldByWeight" to p.soldByWeight, "scaleCode" to p.scaleCode,
+            "expiryDate" to p.expiryDate
         )
     )
 
     private fun customerPayload(c: Customer): String = JsonUtil.obj(
         listOf(
-            "id" to c.id, "name" to c.name, "phone" to c.phone, "note" to c.note
+            "id" to c.id, "name" to c.name, "phone" to c.phone,
+            "note" to c.note, "loyaltyPoints" to c.loyaltyPoints
         )
     )
 
@@ -1797,6 +2401,9 @@ class CashierRepository(private val db: AppDatabase) {
             "creditMinor" to s.creditMinor, "shiftId" to s.shiftId,
             "promoCode" to s.promoCode,
             "promoDiscountMinor" to s.promoDiscountMinor,
+            "loyaltyDiscountMinor" to s.loyaltyDiscountMinor,
+            "loyaltyPointsRedeemed" to s.loyaltyPointsRedeemed,
+            "loyaltyPointsEarned" to s.loyaltyPointsEarned,
             "currencyCode" to s.currencyCode, "soldByName" to s.soldByName,
             "voided" to s.voided, "createdAt" to s.createdAt
         )
@@ -1888,6 +2495,26 @@ class CashierRepository(private val db: AppDatabase) {
             )
         )
 
+    private fun stocktakePayload(t: Stocktake): String = JsonUtil.obj(
+        listOf(
+            "id" to t.id, "createdByName" to t.createdByName,
+            "note" to t.note, "createdAt" to t.createdAt,
+            "appliedAt" to t.appliedAt,
+            "appliedByName" to t.appliedByName
+        )
+    )
+
+    private fun stocktakeItemPayload(i: StocktakeItem): String =
+        JsonUtil.obj(
+            listOf(
+                "id" to i.id, "stocktakeId" to i.stocktakeId,
+                "productId" to i.productId,
+                "productName" to i.productName,
+                "expectedQty" to i.expectedQty,
+                "countedQty" to i.countedQty
+            )
+        )
+
     private fun currencyPayload(c: CurrencyRate): String = JsonUtil.obj(
         listOf(
             "code" to c.code, "nameAr" to c.nameAr, "symbol" to c.symbol,
@@ -1925,6 +2552,8 @@ data class BackupData(
     val heldCarts: List<HeldCart> = emptyList(),
     val heldCartItems: List<HeldCartItem> = emptyList(),
     val auditLog: List<AuditLogEntry> = emptyList(),
+    val stocktakes: List<Stocktake> = emptyList(),
+    val stocktakeItems: List<StocktakeItem> = emptyList(),
     /** Shop logo image (base64), so restore brings the logo back too. */
     val shopLogoBase64: String? = null
 )
@@ -1973,6 +2602,8 @@ object BackupValidator {
         checkIds("الفواتير المعلقة", data.heldCarts.map { it.id })
         checkIds("بنود الفواتير المعلقة", data.heldCartItems.map { it.id })
         checkIds("سجل التدقيق", data.auditLog.map { it.id })
+        checkIds("جلسات الجرد", data.stocktakes.map { it.id })
+        checkIds("بنود الجرد", data.stocktakeItems.map { it.id })
 
         checkMoney(
             "المنتجات",
@@ -1984,7 +2615,9 @@ object BackupValidator {
                 listOf(
                     it.subtotalMinor, it.discountMinor, it.totalMinor,
                     it.paidMinor, it.cashPaidMinor, it.transferPaidMinor,
-                    it.creditMinor, it.promoDiscountMinor
+                    it.creditMinor, it.promoDiscountMinor,
+                    it.loyaltyDiscountMinor, it.loyaltyPointsRedeemed,
+                    it.loyaltyPointsEarned
                 )
             }
         )
@@ -2114,6 +2747,33 @@ object BackupValidator {
         }
         if (data.heldCartItems.any { it.heldCartId !in heldCartIds }) {
             fail("بند فاتورة معلقة يشير إلى فاتورة غير موجودة")
+        }
+        // Loyalty / expiry / stocktake sanity (v1.10.15).
+        if (data.customers.any { it.loyaltyPoints < 0L }) {
+            fail("نقاط ولاء سالبة في العملاء")
+        }
+        if (data.products.any {
+                it.expiryDate != null && it.expiryDate <= 0L
+            }
+        ) {
+            fail("تاريخ صلاحية غير صالح في المنتجات")
+        }
+        if (data.returns.any {
+                it.loyaltyPointsDeducted < 0L ||
+                    it.loyaltyPointsRestored < 0L
+            }
+        ) {
+            fail("نقاط ولاء سالبة في المرتجعات")
+        }
+        if (data.stocktakeItems.any {
+                it.expectedQty < 0 || it.countedQty < 0
+            }
+        ) {
+            fail("كمية سالبة في بنود الجرد")
+        }
+        val stocktakeIds = data.stocktakes.map { it.id }.toSet()
+        if (data.stocktakeItems.any { it.stocktakeId !in stocktakeIds }) {
+            fail("بند جرد يشير إلى جلسة جرد غير موجودة")
         }
     }
 }

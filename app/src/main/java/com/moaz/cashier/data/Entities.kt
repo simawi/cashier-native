@@ -26,7 +26,13 @@ data class Product(
     /** Sold by weight via scale barcodes (v1.9.0); priceMinor = price per kg. */
     val soldByWeight: Boolean = false,
     /** Item code embedded in scale barcodes for this product (v1.9.0). */
-    val scaleCode: String = ""
+    val scaleCode: String = "",
+    /**
+     * Expiry date (v1.10.15): epoch millis of the expiry day at
+     * 00:00 UTC, or null when the product has no tracked expiry.
+     * See data/Expiry.kt for parse/format/alert rules.
+     */
+    val expiryDate: Long? = null
 )
 
 @Entity(tableName = "customers")
@@ -34,7 +40,9 @@ data class Customer(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val phone: String = "",
-    val note: String = ""
+    val note: String = "",
+    /** Loyalty points balance (v1.10.15); never negative. */
+    val loyaltyPoints: Long = 0
 )
 
 @Entity(tableName = "sales")
@@ -62,6 +70,12 @@ data class Sale(
     val promoCode: String = "",
     /** Promo part of discountMinor, in minor units (v1.9.0). */
     val promoDiscountMinor: Long = 0,
+    /** Loyalty part of discountMinor, in minor units (v1.10.15). */
+    val loyaltyDiscountMinor: Long = 0,
+    /** Loyalty points redeemed on this sale (v1.10.15). */
+    val loyaltyPointsRedeemed: Long = 0,
+    /** Loyalty points earned by this sale (v1.10.15). */
+    val loyaltyPointsEarned: Long = 0,
     val voided: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
@@ -177,6 +191,15 @@ data class User(
     /** Roles.MANAGER | Roles.EMPLOYEE */
     val role: String = Roles.EMPLOYEE,
     val active: Boolean = true,
+    /**
+     * Shop owner (manager) Firebase UID this account belongs to
+     * (v1.10.15 membership). For the manager it is their own UID;
+     * "" on legacy rows created before membership existed (the
+     * manager's own row then means self, an employee row is
+     * backfilled when the manager next signs in on this device).
+     * Sync runs under shops/{ownerUid}/... for every role.
+     */
+    val ownerUid: String = "",
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val isManager: Boolean get() = role == Roles.MANAGER
@@ -283,6 +306,18 @@ object SettingKeys {
     const val BASE_CURRENCY = "base_currency"
     const val SHOP_LOGO_PATH = "shop_logo_path"
     const val LANGUAGE = "language"
+    // Business-type onboarding preset (v1.10.15), see BusinessType.kt.
+    const val BUSINESS_TYPE = "business_type"
+    const val SUGGESTED_CATEGORIES = "suggested_categories"
+    const val EXPIRY_TRACKING = "expiry_tracking" // "1" / "0"
+    const val VARIANTS_EMPHASIS = "variants_emphasis" // "1" / "0"
+    const val WEIGHT_DEFAULT = "weight_default" // "1" / "0"
+    // Loyalty points (v1.10.15). Amounts are base-currency minor
+    // units stored as decimal strings; see data/Loyalty.kt.
+    const val LOYALTY_ENABLED = "loyalty_enabled" // "1" / "0"
+    const val LOYALTY_EARN_AMOUNT_MINOR = "loyalty_earn_amount_minor"
+    const val LOYALTY_EARN_POINTS = "loyalty_earn_points"
+    const val LOYALTY_POINT_VALUE_MINOR = "loyalty_point_value_minor"
     const val SYNC_ENABLED = "sync_enabled"
     const val LAST_SYNC_AT = "last_sync_at"
     // Thermal printer (v1.8.0)
@@ -309,6 +344,22 @@ object SettingKeys {
     const val SCALE_CODE_LENGTH_DEFAULT = "5"
     const val SCALE_VALUE_TYPE_DEFAULT = "weight"
     const val SCALE_DECIMALS_DEFAULT = "3"
+
+    /**
+     * Settings shared by every device of the shop via Firestore
+     * sync (v1.10.15). Everything else (language, theme, printer,
+     * logo path, last-sync) stays device-local. The SyncEngine
+     * also uses this set to refuse pulled device-local keys.
+     */
+    val SYNCED_KEYS: Set<String> = setOf(
+        SHOP_NAME, PHONE, BASE_CURRENCY,
+        BUSINESS_TYPE, SUGGESTED_CATEGORIES, EXPIRY_TRACKING,
+        VARIANTS_EMPHASIS, WEIGHT_DEFAULT,
+        LOYALTY_ENABLED, LOYALTY_EARN_AMOUNT_MINOR,
+        LOYALTY_EARN_POINTS, LOYALTY_POINT_VALUE_MINOR,
+        SCALE_ENABLED, SCALE_PREFIXES, SCALE_CODE_LENGTH,
+        SCALE_VALUE_TYPE, SCALE_DECIMALS
+    )
 }
 
 object Defaults {
@@ -329,6 +380,10 @@ data class SaleReturn(
     val reason: String = "",
     val createdByName: String = "",
     val shiftId: Long? = null,
+    /** Earned points clawed back by this return (v1.10.15). */
+    val loyaltyPointsDeducted: Long = 0,
+    /** Redeemed points given back by this return (v1.10.15). */
+    val loyaltyPointsRestored: Long = 0,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -431,6 +486,13 @@ object AuditActions {
     const val SUPPLIER_PAYMENT = "SUPPLIER_PAYMENT"
     const val PURCHASE_RECEIVE = "PURCHASE_RECEIVE"
     const val PRODUCT_IMPORT = "PRODUCT_IMPORT"
+    const val EMPLOYEE_LINK = "EMPLOYEE_LINK"
+    const val STOCKTAKE_SAVE = "STOCKTAKE_SAVE"
+    const val STOCKTAKE_APPLY = "STOCKTAKE_APPLY"
+    const val LOYALTY_EARN = "LOYALTY_EARN"
+    const val LOYALTY_REDEEM = "LOYALTY_REDEEM"
+    const val LOYALTY_RETURN = "LOYALTY_RETURN"
+    const val LOYALTY_SETTINGS = "LOYALTY_SETTINGS"
 }
 
 /** Per-employee sales/profit report row (v1.6.0). */
@@ -530,3 +592,40 @@ data class SupplierPayment(
     val recordedByName: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
+
+/**
+ * One stocktake (inventory count) session (v1.10.15). A session is
+ * saved as a draft ([appliedAt] null) while counting, then applied
+ * once by the manager: each item's variance (counted - expected)
+ * is added to the product's current stock, so sales recorded after
+ * the count are preserved instead of being overwritten.
+ */
+@Entity(tableName = "stocktakes")
+data class Stocktake(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val createdByName: String = "",
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Null while the session is still a draft. */
+    val appliedAt: Long? = null,
+    val appliedByName: String = ""
+) {
+    val isApplied: Boolean get() = appliedAt != null
+}
+
+/** One counted product inside a [Stocktake] session (v1.10.15). */
+@Entity(tableName = "stocktake_items")
+data class StocktakeItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val stocktakeId: Long = 0,
+    val productId: Long = 0,
+    /** Product name snapshot at counting time. */
+    val productName: String = "",
+    /** Stock the system showed when the count was saved. */
+    val expectedQty: Int = 0,
+    /** Quantity actually counted on the shelf. */
+    val countedQty: Int = 0
+) {
+    /** counted - expected; negative = shortage, positive = surplus. */
+    val variance: Int get() = countedQty - expectedQty
+}

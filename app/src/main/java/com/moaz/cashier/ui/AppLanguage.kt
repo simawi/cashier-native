@@ -33,6 +33,22 @@ fun tr(arabic: String): String =
  * placeholders in order; the English translation may reorder them with
  * %1$s, %2$s … — both are filled from [args].
  */
+/**
+ * Translates a repository/importer message. Plain Arabic keys go
+ * through [tr]; templated messages are encoded by the data layer as
+ * "Arabic %s key\u0001arg1\u0001arg2" (the data layer has no UI
+ * language) and are decoded here through [trf], so e.g. a duplicate
+ * barcode error is fully translated including its argument slot.
+ */
+fun trRepo(message: String): String {
+    val parts = message.split('\u0001')
+    return if (parts.size > 1) {
+        trf(parts[0], *parts.drop(1).toTypedArray())
+    } else {
+        tr(message)
+    }
+}
+
 fun trf(arabicFormat: String, vararg args: Any?): String {
     val format = tr(arabicFormat)
     if (args.isEmpty()) return format

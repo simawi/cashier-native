@@ -50,7 +50,8 @@ object ReceiptRenderer {
         currency: CurrencyInfo,
         sale: Sale,
         items: List<SaleItem>,
-        customerName: String?
+        customerName: String?,
+        customerPointsBalance: Long? = null
     ): Bitmap {
         // Height grows with the item count (title wraps + addons +
         // amount row per item); Renderer also grows its canvas on
@@ -135,8 +136,11 @@ object ReceiptRenderer {
         }
         r.solidDivider()
         r.row(tr("المجموع الفرعي"), money(sale.subtotalMinor), leader = true)
-        if (sale.discountMinor > 0) {
-            r.row(tr("الخصم"), money(sale.discountMinor), leader = true)
+        val manualDiscountMinor = (sale.discountMinor -
+            sale.promoDiscountMinor - sale.loyaltyDiscountMinor)
+            .coerceAtLeast(0L)
+        if (manualDiscountMinor > 0) {
+            r.row(tr("الخصم"), money(manualDiscountMinor), leader = true)
         }
         if (sale.promoCode.isNotBlank() || sale.promoDiscountMinor > 0) {
             val label = if (sale.promoCode.isNotBlank()) {
@@ -145,6 +149,15 @@ object ReceiptRenderer {
                 tr("خصم الكود")
             }
             r.row(label, money(sale.promoDiscountMinor), leader = true)
+        }
+        if (sale.loyaltyDiscountMinor > 0) {
+            r.row(
+                tr("خصم نقاط الولاء") + " (" +
+                    sale.loyaltyPointsRedeemed + " " +
+                    tr("نقطة") + ")",
+                money(sale.loyaltyDiscountMinor),
+                leader = true
+            )
         }
         r.totalBox(tr("الإجمالي"), money(sale.totalMinor))
         r.row(tr("المدفوع"), money(sale.paidMinor), leader = true)
@@ -164,10 +177,39 @@ object ReceiptRenderer {
                 bold = true, size = r.bodySize + 2f, leader = true
             )
         }
+        if (sale.loyaltyPointsEarned > 0) {
+            r.row(
+                tr("نقاط ولاء مكتسبة"),
+                sale.loyaltyPointsEarned.toString() + " " +
+                    tr("نقطة"),
+                leader = true
+            )
+        }
+        if (customerPointsBalance != null &&
+            (sale.loyaltyPointsEarned > 0 ||
+                sale.loyaltyPointsRedeemed > 0 ||
+                customerPointsBalance > 0)
+        ) {
+            r.row(
+                tr("رصيد نقاط الولاء"),
+                customerPointsBalance.toString() + " " +
+                    tr("نقطة"),
+                bold = true, leader = true
+            )
+        }
         r.dashedDivider()
         // Large centered thank-you. «مع خالص الشكر» has no key in
         // Translations.kt, so the existing key is used as instructed.
         r.thankYou(tr("مع خالص الشكر"))
+        // Terms & instructions in small text at the bottom,
+        // directly above the full-width footer band (owner note).
+        // Hero/footer bands already draw 0..width edge-to-edge.
+        r.wrapped(
+            tr("القواعد والتعليمات:") + " " + tr(
+                "لا يمكن استرجاع أو استبدال البضائع بعد مرور 14 يوماً من تاريخ الشراء إلا في حالة وجود عيب مصنعي. يجب إحضار الفاتورة الأصلية عند الاسترجاع أو الاستبدال."
+            ),
+            r.smallSize
+        )
         r.footer(phone)
         return r.finish()
     }

@@ -46,6 +46,9 @@ interface ProductDao {
     @Query("UPDATE products SET stock = stock + :qty WHERE id = :id")
     suspend fun incrementStock(id: Long, qty: Int)
 
+    @Query("UPDATE products SET stock = :stock WHERE id = :id")
+    suspend fun setStock(id: Long, stock: Int)
+
     @Query("SELECT * FROM products WHERE scaleCode = :scaleCode AND scaleCode != '' LIMIT 1")
     suspend fun getByScaleCode(scaleCode: String): Product?
 
@@ -270,6 +273,15 @@ interface PaymentDao {
     @Delete
     suspend fun delete(payment: Payment)
 
+    @Query("SELECT * FROM payments WHERE id = :id")
+    suspend fun getById(id: Long): Payment?
+
+    @Query(
+        "SELECT COUNT(*) FROM payments WHERE customerId = :customerId " +
+            "AND createdAt > :after"
+    )
+    suspend fun countByCustomerAfter(customerId: Long, after: Long): Int
+
     @Query("SELECT * FROM payments ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<Payment>
 
@@ -336,6 +348,9 @@ interface UserDao {
 
     @Query("SELECT * FROM users WHERE uid = :uid")
     suspend fun getByUid(uid: String): User?
+
+    @Query("SELECT * FROM users ORDER BY role ASC, name ASC")
+    suspend fun getAllOnce(): List<User>
 
     @Query("SELECT COUNT(*) FROM users WHERE role = :role")
     suspend fun countByRole(role: String): Int
@@ -505,6 +520,9 @@ interface ShiftDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(shift: Shift): Long
+
+    @Query("SELECT * FROM shifts WHERE id = :id")
+    suspend fun getById(id: Long): Shift?
 
     @Query("SELECT * FROM shifts ORDER BY openedAt DESC")
     suspend fun getAllOnce(): List<Shift>
@@ -815,4 +833,34 @@ interface PurchaseDao {
     suspend fun totalSupplierPaymentsBetweenByMethodAndUser(
         from: Long, to: Long, method: String, name: String
     ): Long
+}
+
+@Dao
+interface StocktakeDao {
+    @Query("SELECT * FROM stocktakes ORDER BY createdAt DESC")
+    fun getAll(): Flow<List<Stocktake>>
+
+    @Query("SELECT * FROM stocktakes WHERE id = :id")
+    suspend fun getById(id: Long): Stocktake?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(stocktake: Stocktake): Long
+
+    @Query(
+        "SELECT * FROM stocktake_items WHERE stocktakeId = :stocktakeId " +
+            "ORDER BY productName ASC"
+    )
+    suspend fun getItems(stocktakeId: Long): List<StocktakeItem>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItems(items: List<StocktakeItem>)
+
+    @Query("DELETE FROM stocktake_items WHERE stocktakeId = :stocktakeId")
+    suspend fun deleteItems(stocktakeId: Long)
+
+    @Query("SELECT * FROM stocktakes ORDER BY createdAt DESC")
+    suspend fun getAllOnce(): List<Stocktake>
+
+    @Query("SELECT * FROM stocktake_items")
+    suspend fun getAllItemsOnce(): List<StocktakeItem>
 }

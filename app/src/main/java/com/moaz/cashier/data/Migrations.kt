@@ -19,6 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *  - v4: split payments, returns, shifts, held carts, audit log (v1.6.0).
  *  - v5: variants, add-ons, promo codes, suppliers/purchases and
  *        weighed (scale barcode) products (v1.9.0).
+ *  - v6: product expiry dates, customer loyalty points (balance,
+ *        sale earn/redeem, return claw-back), shop-membership
+ *        ownerUid on users, and stocktake sessions (v1.10.15).
  */
 
 /** Seed rows for the currencies table (rates are editable defaults). */
@@ -370,6 +373,74 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
                 "`supplierId` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
                 "`method` TEXT NOT NULL, `note` TEXT NOT NULL, " +
                 "`recordedByName` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+        )
+    }
+}
+
+/**
+ * v6 (v1.10.15): expiry dates, loyalty points, membership owner and
+ * stocktake sessions. Purely additive ALTER TABLE ADD COLUMN (with
+ * SQL defaults so existing rows backfill) plus two new tables whose
+ * definitions mirror the Room entities exactly — every existing row
+ * is preserved untouched.
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // ---- products: expiry date (nullable epoch millis, UTC day) ----
+        db.execSQL("ALTER TABLE products ADD COLUMN expiryDate INTEGER")
+
+        // ---- customers: loyalty points balance ----
+        db.execSQL(
+            "ALTER TABLE customers ADD COLUMN loyaltyPoints " +
+                "INTEGER NOT NULL DEFAULT 0"
+        )
+
+        // ---- sales: loyalty discount / redeemed / earned ----
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN loyaltyDiscountMinor " +
+                "INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN loyaltyPointsRedeemed " +
+                "INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL(
+            "ALTER TABLE sales ADD COLUMN loyaltyPointsEarned " +
+                "INTEGER NOT NULL DEFAULT 0"
+        )
+
+        // ---- sale_returns: loyalty claw-back / give-back ----
+        db.execSQL(
+            "ALTER TABLE sale_returns ADD COLUMN loyaltyPointsDeducted " +
+                "INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execSQL(
+            "ALTER TABLE sale_returns ADD COLUMN loyaltyPointsRestored " +
+                "INTEGER NOT NULL DEFAULT 0"
+        )
+
+        // ---- users: shop owner UID for cloud membership ----
+        db.execSQL(
+            "ALTER TABLE users ADD COLUMN ownerUid " +
+                "TEXT NOT NULL DEFAULT ''"
+        )
+
+        // ---- new tables: stocktake sessions ----
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stocktakes` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`createdByName` TEXT NOT NULL, `note` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, `appliedAt` INTEGER, " +
+                "`appliedByName` TEXT NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stocktake_items` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`stocktakeId` INTEGER NOT NULL, " +
+                "`productId` INTEGER NOT NULL, " +
+                "`productName` TEXT NOT NULL, " +
+                "`expectedQty` INTEGER NOT NULL, " +
+                "`countedQty` INTEGER NOT NULL)"
         )
     }
 }

@@ -79,7 +79,7 @@ object ProductImporter {
     ): Pair<List<ImportedProduct>, List<String>> {
         val clean = text.removePrefix("\uFEFF")
         if (clean.isBlank()) {
-            return emptyList<ImportedProduct>() to listOf("Empty file")
+            return emptyList<ImportedProduct>() to listOf("الملف فارغ")
         }
         val delimiter = detectDelimiter(clean.lineSequence().first())
         val rows = splitCsv(clean, delimiter)
@@ -102,12 +102,15 @@ object ProductImporter {
                 ?: emptyList()
             val sheetName = selectSheet(entries)
                 ?: return emptyList<ImportedProduct>() to
-                    listOf("No worksheet found in the XLSX file")
+                    listOf("لا توجد ورقة عمل في ملف XLSX")
             val rows = parseSheet(entries.getValue(sheetName), sharedStrings)
             rowsToProducts(rows, digits)
         } catch (e: Exception) {
             emptyList<ImportedProduct>() to
-                listOf("Could not read the XLSX file: ${e.message ?: "error"}")
+                listOf(
+                    "تعذّرت قراءة ملف XLSX: %s\u0001" +
+                        (e.message ?: "error")
+                )
         }
     }
 
@@ -120,7 +123,7 @@ object ProductImporter {
         val messages = mutableListOf<String>()
         val nonEmpty = rows.filter { row -> row.any { it.isNotBlank() } }
         if (nonEmpty.isEmpty()) {
-            return emptyList<ImportedProduct>() to listOf("No data rows found")
+            return emptyList<ImportedProduct>() to listOf("لا توجد أسطر بيانات")
         }
 
         // Map header names to column indexes when a header row exists.
@@ -142,14 +145,13 @@ object ProductImporter {
             )
         } else {
             messages.add(
-                "No header row recognised; columns read in order: " +
-                    "name, price, cost, quantity, barcode, category"
+                "لم يتم التعرف على سطر العناوين؛ قُرئت الأعمدة بالترتيب: الاسم، السعر، التكلفة، الكمية، الباركود، التصنيف"
             )
             Columns(0, 1, 2, 3, 4, 5)
         }
         if (columns.name < 0) {
             return emptyList<ImportedProduct>() to
-                listOf("Name column (الاسم/name) not found in the header")
+                listOf("عمود الاسم (الاسم/name) غير موجود في العناوين")
         }
         val dataRows = if (hasHeader) nonEmpty.drop(1) else nonEmpty
 
@@ -160,7 +162,7 @@ object ProductImporter {
                 if (col in row.indices) row[col].trim() else ""
             val name = cell(columns.name)
             if (name.isEmpty()) {
-                messages.add("Row $rowNo: empty name, skipped")
+                messages.add("السطر %s: الاسم فارغ، تم التخطي\u0001" + rowNo)
                 return@forEachIndexed
             }
             // An empty/invalid price must never import as a 0-price
@@ -173,19 +175,19 @@ object ProductImporter {
             }
             if (price == null) {
                 messages.add(
-                    "Row $rowNo ($name): empty/invalid price, skipped"
+                    "السطر %s (%s): السعر فارغ أو غير صحيح، تم التخطي\u0001" + rowNo + "\u0001" + name
                 )
                 return@forEachIndexed
             }
             val cost = parseMoney(cell(columns.cost), digits)
             if (cost == null) {
-                messages.add("Row $rowNo ($name): invalid cost, skipped")
+                messages.add("السطر %s (%s): التكلفة غير صحيحة، تم التخطي\u0001" + rowNo + "\u0001" + name)
                 return@forEachIndexed
             }
             val quantity = parseQuantity(cell(columns.quantity))
             if (quantity == null) {
                 messages.add(
-                    "Row $rowNo ($name): invalid quantity, skipped"
+                    "السطر %s (%s): الكمية غير صحيحة، تم التخطي\u0001" + rowNo + "\u0001" + name
                 )
                 return@forEachIndexed
             }
@@ -221,7 +223,27 @@ object ProductImporter {
     /** Blank money means 0; unparseable money means the row is invalid. */
     private fun parseMoney(text: String, digits: Int): Long? {
         if (text.isBlank()) return 0L
+        // Reject absurd lengths / exponents before BigDecimal sees
+        // them (a crafted cell must not hang or OOM the import).
+        if (!isSafeNumberText(text)) return null
         return MoneyMath.parse(text, digits)
+    }
+
+    /**
+     * True when [text] is a plausibly-sized number: at most 64
+     * chars and, when an exponent is present, |exponent| <= 18.
+     * Checked BEFORE any BigDecimal construction.
+     */
+    private fun isSafeNumberText(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.length > 64) return false
+        val eIndex = clean.indexOfFirst { it == 'e' || it == 'E' }
+        if (eIndex >= 0) {
+            val exponent = clean.substring(eIndex + 1)
+                .toIntOrNull() ?: return false
+            if (exponent > 18 || exponent < -18) return false
+        }
+        return true
     }
 
     /**
@@ -261,10 +283,13 @@ object ProductImporter {
         }
     }
 
-    private fun String.toBigDecimalOrNull(): BigDecimal? = try {
-        BigDecimal(this)
-    } catch (e: NumberFormatException) {
-        null
+    private fun String.toBigDecimalOrNull(): BigDecimal? {
+        if (!isSafeNumberText(this)) return null
+        return try {
+            BigDecimal(this)
+        } catch (e: NumberFormatException) {
+            null
+        }
     }
 
     private fun normalizeDigits(text: String): String {
@@ -482,7 +507,11 @@ object ProductImporter {
 
         fun finishCell() {
             val target = row ?: return
-            val column = if (cellColumn >= 0) cellColumn else nextColumn
+            val column = (if (cellColumn >= 0) {
+                cellColumn
+            } else {
+                nextColumn
+            }).coerceAtMost(MAX_COLUMN_INDEX)
             while (target.size <= column) target.add("")
             val raw = value.toString()
             target[column] = when (cellType) {
@@ -533,7 +562,11 @@ object ProductImporter {
         return rows
     }
 
-    /** "B3" -> 1, "AA10" -> 26; missing reference -> -1 (sequential). */
+    /**
+     * "B3" -> 1, "AA10" -> 26; missing reference -> -1 (sequential).
+     * Capped at Excel's last column (XFD = index 16383): a crafted
+     * reference like ZZZZZZ1 must not allocate a giant row list.
+     */
     private fun columnIndex(reference: String?): Int {
         if (reference.isNullOrEmpty()) return -1
         var column = 0
@@ -542,12 +575,22 @@ object ProductImporter {
             if (ch in 'A'..'Z' || ch in 'a'..'z') {
                 seenLetter = true
                 column = column * 26 + (ch.uppercaseChar() - 'A' + 1)
+                if (column - 1 > MAX_COLUMN_INDEX) {
+                    return MAX_COLUMN_INDEX
+                }
             } else {
                 break
             }
         }
-        return if (seenLetter) column - 1 else -1
+        return if (seenLetter) {
+            (column - 1).coerceAtMost(MAX_COLUMN_INDEX)
+        } else {
+            -1
+        }
     }
+
+    /** Excel's maximum column index (XFD). */
+    private const val MAX_COLUMN_INDEX = 16383
 
     private fun newParser(xml: ByteArray): XmlPullParser {
         val parser = Xml.newPullParser()

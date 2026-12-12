@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
@@ -691,6 +692,25 @@ private fun CustomerCard(
                 )
             }
         }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.Stars,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = cashierAccentTextColor()
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                trf(
+                    "نقاط الولاء: %s نقطة",
+                    cashierGrouped(customer.loyaltyPoints)
+                ),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.Bold
+                )
+            )
+        }
         if (debtMinor > 0 && debtAgeDays != null) {
             Spacer(modifier = Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -816,7 +836,11 @@ private fun CustomerEditorSheet(
                                 id = initial?.id ?: 0L,
                                 name = name.trim(),
                                 phone = phone.trim(),
-                                note = note.trim()
+                                note = note.trim(),
+                                // Editing details must never wipe
+                                // the loyalty balance.
+                                loyaltyPoints =
+                                    initial?.loyaltyPoints ?: 0L
                             )
                         )
                     }
@@ -878,6 +902,24 @@ private fun CustomerEditorSheet(
                 label = tr("ملاحظة (اختياري)"),
                 singleLine = false
             )
+            if (initial != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.Stars,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = cashierAccentTextColor()
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        trf(
+                            "نقاط الولاء: %s نقطة",
+                            cashierGrouped(initial.loyaltyPoints)
+                        ),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
             error?.let { ErrorBanner(it) }
         }
     }

@@ -88,7 +88,6 @@ object SaleCalculator {
         val raw = when (type) {
             "percent" -> java.math.BigDecimal(subtotalMinor)
                 .multiply(java.math.BigDecimal(value))
-                .add(java.math.BigDecimal(5000L))
                 .divide(
                     java.math.BigDecimal(10000L), 0,
                     java.math.RoundingMode.HALF_UP

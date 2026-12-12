@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,9 +45,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -254,7 +257,12 @@ fun SplashScreen(
 
             Spacer(modifier = Modifier.height(34.dp))
 
-            // App name, letters fading in one by one.
+            // App name, letters fading in one by one. Force LTR:
+            // in the Arabic (RTL) layout the Row would lay the
+            // letter children right-to-left and show REIHSAC.
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr
+            ) {
             Row(
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier.padding(start = 8.dp)
@@ -280,6 +288,7 @@ fun SplashScreen(
                         }
                     )
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

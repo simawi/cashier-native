@@ -64,10 +64,11 @@ object InvoicePrinter {
         currency: CurrencyInfo,
         sale: Sale,
         items: List<SaleItem>,
-        customerName: String?
+        customerName: String?,
+        customerPointsBalance: Long? = null
     ) {
         try {
-            val html = buildHtml(shopName, phone, logoPath, currency, sale, items, customerName)
+            val html = buildHtml(shopName, phone, logoPath, currency, sale, items, customerName, customerPointsBalance)
             val jobName = tr("فاتورة") + " " + sale.id + " - " + shopName
 
             val webView = WebView(context)
@@ -207,10 +208,11 @@ object InvoicePrinter {
         sale: Sale,
         items: List<SaleItem>,
         customerName: String?,
+        customerPointsBalance: Long? = null,
         onResult: (Boolean) -> Unit
     ) {
         val html = try {
-            buildHtml(shopName, phone, logoPath, currency, sale, items, customerName)
+            buildHtml(shopName, phone, logoPath, currency, sale, items, customerName, customerPointsBalance)
         } catch (t: Throwable) {
             onResult(false); return
         }
@@ -228,10 +230,11 @@ object InvoicePrinter {
         sale: Sale,
         items: List<SaleItem>,
         customerName: String?,
+        customerPointsBalance: Long? = null,
         onResult: (Boolean) -> Unit
     ) {
         val html = try {
-            buildHtml(shopName, phone, logoPath, currency, sale, items, customerName)
+            buildHtml(shopName, phone, logoPath, currency, sale, items, customerName, customerPointsBalance)
         } catch (t: Throwable) {
             onResult(false); return
         }
@@ -373,9 +376,14 @@ object InvoicePrinter {
                                     ?.toDoubleOrNull()
                                     ?.takeIf { it > 0 }
                                     ?: cssPageHeight.toDouble()
+                                // Cap at 50 pages BEFORE measure/layout
+                                // so a huge invoice cannot OOM the
+                                // whole-document WebView draw.
                                 val heightPx = (cssHeight * density)
                                     .roundToInt()
-                                    .coerceAtLeast(pageHeightPx)
+                                    .coerceIn(
+                                        pageHeightPx, pageHeightPx * 50
+                                    )
                                 view.measure(
                                     View.MeasureSpec.makeMeasureSpec(
                                         widthPx, View.MeasureSpec.EXACTLY
@@ -459,7 +467,8 @@ object InvoicePrinter {
         currency: CurrencyInfo,
         sale: Sale,
         items: List<SaleItem>,
-        customerName: String?
+        customerName: String?,
+        customerPointsBalance: Long? = null
     ): String {
         fun money(minor: Long): String = escapeHtml(MoneyMath.format(minor, currency))
 
@@ -576,23 +585,17 @@ object InvoicePrinter {
         }
         sb.append("</table>")
 
-        // ---- Under the table: terms (start) vs totals (end) ----
-        sb.append("<table class=\"under-row\"><tr><td class=\"terms-cell\">")
-        sb.append("<div class=\"terms-heading\">")
-            .append(escapeHtml(tr("القواعد والتعليمات:"))).append("</div>")
-        sb.append("<div class=\"terms-text\">")
-            .append(
-                escapeHtml(
-                    tr(
-                        "لا يمكن استرجاع أو استبدال البضائع بعد مرور 14 يوماً من تاريخ الشراء إلا في حالة وجود عيب مصنعي. يجب إحضار الفاتورة الأصلية عند الاسترجاع أو الاستبدال."
-                    )
-                )
-            ).append("</div>")
-        sb.append("</td><td class=\"totals-cell\"><div class=\"totals\">")
+        // ---- Under the table: totals at the end side. Terms move
+        // to the bottom of the invoice in small text (owner note),
+        // just above the footer band. ----
+        sb.append("<div class=\"under-row\"><div class=\"totals\">")
         totalRow(sb, tr("المجموع الفرعي"), money(sale.subtotalMinor), grand = false)
-        if (sale.discountMinor > 0) {
+        val manualDiscountMinor = (sale.discountMinor -
+            sale.promoDiscountMinor - sale.loyaltyDiscountMinor)
+            .coerceAtLeast(0L)
+        if (manualDiscountMinor > 0) {
             totalRow(
-                sb, tr("الخصم"), "- " + money(sale.discountMinor),
+                sb, tr("الخصم"), "- " + money(manualDiscountMinor),
                 grand = false, kind = "discount"
             )
         }
@@ -604,6 +607,17 @@ object InvoicePrinter {
             }
             totalRow(
                 sb, label, "- " + money(sale.promoDiscountMinor),
+                grand = false, kind = "discount"
+            )
+        }
+        if (sale.loyaltyDiscountMinor > 0) {
+            totalRow(
+                sb,
+                trf(
+                    "خصم نقاط الولاء (%s نقطة)",
+                    sale.loyaltyPointsRedeemed
+                ),
+                "- " + money(sale.loyaltyDiscountMinor),
                 grand = false, kind = "discount"
             )
         }
@@ -646,12 +660,45 @@ object InvoicePrinter {
                 grand = false, kind = "debt"
             )
         }
-        sb.append("</div></td></tr></table>")
+        if (sale.loyaltyPointsEarned > 0) {
+            totalRow(
+                sb, tr("نقاط ولاء مكتسبة"),
+                trf("%s نقطة", sale.loyaltyPointsEarned),
+                grand = false, kind = "paid"
+            )
+        }
+        if (customerPointsBalance != null &&
+            (sale.loyaltyPointsEarned > 0 ||
+                sale.loyaltyPointsRedeemed > 0 ||
+                customerPointsBalance > 0)
+        ) {
+            totalRow(
+                sb, tr("رصيد نقاط الولاء"),
+                trf("%s نقطة", customerPointsBalance),
+                grand = false, kind = "paid"
+            )
+        }
+        sb.append("</div></div>")
 
-        // Push the thanks line and footer band toward the page bottom.
+        // Push the thanks line, terms and footer band toward the
+        // page bottom.
         sb.append("<div class=\"spacer\"></div>")
         sb.append("<p class=\"thanks\">")
             .append(escapeHtml(tr("مع خالص الشكر"))).append("</p>")
+        // Terms & instructions: small text at the very bottom of
+        // the invoice, directly above the footer band.
+        sb.append("<div class=\"terms-block\">")
+        sb.append("<span class=\"terms-heading\">")
+            .append(escapeHtml(tr("القواعد والتعليمات:")))
+            .append("</span> ")
+        sb.append("<span class=\"terms-text\">")
+            .append(
+                escapeHtml(
+                    tr(
+                        "لا يمكن استرجاع أو استبدال البضائع بعد مرور 14 يوماً من تاريخ الشراء إلا في حالة وجود عيب مصنعي. يجب إحضار الفاتورة الأصلية عند الاسترجاع أو الاستبدال."
+                    )
+                )
+            ).append("</span></div>")
         sb.append("</div>")
         appendFooterBand(sb, phone)
         sb.append("</div></body></html>")
@@ -736,7 +783,7 @@ object InvoicePrinter {
           -webkit-print-color-adjust: exact;
           print-color-adjust: exact;
         }
-        html, body { margin: 0; padding: 0; }
+        html, body { margin: 0; padding: 0; width: 100%; }
         body {
           font-family: sans-serif;
           color: #132A4A;
@@ -744,9 +791,15 @@ object InvoicePrinter {
           font-size: 15px;
           line-height: 1.45;
         }
-        .page { display: flex; flex-direction: column; min-height: 99vh; }
+        .page {
+          display: flex; flex-direction: column; min-height: 99vh;
+          width: 100%; margin: 0; padding: 0;
+        }
+        /* Header/footer bands are full-bleed: they cover the whole
+           invoice width edge-to-edge with no white page margins;
+           only the inner content keeps its padding. */
         .header-band {
-          width: 100%;
+          width: 100%; margin: 0; border-radius: 0;
           background: linear-gradient(135deg, #0B3C8C 0%, #0E7FE0 78%, #22C3EE 145%);
           display: flex; justify-content: space-between; align-items: center;
           padding: 26px 34px; gap: 24px;
@@ -833,16 +886,21 @@ object InvoicePrinter {
         td.qty { font-weight: 800; color: #0B3C8C; }
         .unit-price { color: #42597A; }
         .line-total { font-weight: 800; color: #0B3C8C; }
-        .under-row { width: 100%; border-collapse: collapse; margin-top: 20px; }
-        .under-row td { vertical-align: top; padding: 0; }
-        td.terms-cell { width: 52%; padding-inline-end: 30px; }
-        td.totals-cell { width: 48%; }
+        /* Totals block spans the full table width (owner note):
+           the total band and the separator lines of the rows
+           below it (paid/change/debt) align edge-to-edge with
+           the items table, like the other bands. */
+        .under-row { width: 100%; margin-top: 20px; }
+        .under-row .totals { width: 100%; }
+        .terms-block {
+          margin-top: 14px; padding-top: 10px;
+          border-top: 1px solid #DCE7F5;
+        }
         .terms-heading {
-          font-size: 16px; font-weight: 800; color: #0B3C8C;
+          font-size: 11.5px; font-weight: 800; color: #0B3C8C;
         }
         .terms-text {
-          font-size: 13.5px; line-height: 1.9; color: #40536E;
-          margin-top: 6px;
+          font-size: 11.5px; line-height: 1.7; color: #40536E;
         }
         .totals .row {
           display: flex; justify-content: space-between; align-items: center;
@@ -857,7 +915,7 @@ object InvoicePrinter {
         .totals .row.grand {
           font-size: 23px; font-weight: 800; color: #ffffff;
           background: linear-gradient(135deg, #0B3C8C, #0E7FE0);
-          padding: 13px 14px; border-bottom: none; border-radius: 10px;
+          padding: 13px 14px; border-bottom: none; border-radius: 0;
           margin: 6px 0;
         }
         .totals .row.grand .amount { color: #ffffff; font-size: 24px; }
@@ -886,6 +944,7 @@ object InvoicePrinter {
           color: #0B3C8C; margin: 26px 0 16px 0;
         }
         .footer-band {
+          width: 100%; margin: 0; border-radius: 0;
           background: linear-gradient(135deg, #0B3C8C 0%, #0E7FE0 82%, #22C3EE 150%);
           color: #ffffff; padding: 15px 34px;
         }

@@ -31,9 +31,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Supplier::class,
         Purchase::class,
         PurchaseItem::class,
-        SupplierPayment::class
+        SupplierPayment::class,
+        Stocktake::class,
+        StocktakeItem::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -56,6 +58,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun promoDao(): PromoDao
     abstract fun supplierDao(): SupplierDao
     abstract fun purchaseDao(): PurchaseDao
+    abstract fun stocktakeDao(): StocktakeDao
 
     companion object {
         @Volatile
@@ -72,7 +75,7 @@ abstract class AppDatabase : RoomDatabase() {
                     // an upgrade (no destructive fallback).
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
-                        MIGRATION_4_5
+                        MIGRATION_4_5, MIGRATION_5_6
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

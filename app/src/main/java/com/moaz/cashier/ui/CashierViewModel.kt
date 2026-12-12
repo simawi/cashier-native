@@ -9,11 +9,20 @@ import com.moaz.cashier.auth.FirebaseGateState
 import com.moaz.cashier.auth.AccountAccess
 import com.moaz.cashier.auth.AccountDecision
 import com.moaz.cashier.auth.AccountState
+import com.moaz.cashier.auth.ShopInvite
+import com.moaz.cashier.auth.ShopMembership
+import com.moaz.cashier.auth.ShopMemberships
 import com.moaz.cashier.data.AuditActions
+import com.moaz.cashier.data.BusinessPreset
+import com.moaz.cashier.data.BusinessTypes
 import com.moaz.cashier.data.AuditLogEntry
 import com.moaz.cashier.data.CartLine
 import com.moaz.cashier.data.CashMovement
 import com.moaz.cashier.data.EmployeeStats
+import com.moaz.cashier.data.LoyaltyMath
+import com.moaz.cashier.data.LoyaltySettings
+import com.moaz.cashier.data.Stocktake
+import com.moaz.cashier.data.StocktakeItem
 import com.moaz.cashier.data.HeldCart
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.data.SaleItem
@@ -40,6 +49,8 @@ import com.moaz.cashier.printer.ReceiptRenderer
 import com.moaz.cashier.printer.ThermalPrinter
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
+import com.moaz.cashier.sync.MembershipLookup
+import com.moaz.cashier.sync.ShopMembershipManager
 import com.moaz.cashier.sync.SyncResult
 import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.util.ScaleBarcode
@@ -260,6 +271,119 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             AppLanguage.ARABIC
         )
 
+    /** Business-type preset id ("" until onboarding/Settings picks). */
+    val businessType: StateFlow<String> = settingsMap
+        .map { it[SettingKeys.BUSINESS_TYPE] ?: "" }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    /** Active business preset (general until one is chosen). */
+    val businessPreset: StateFlow<BusinessPreset> = businessType
+        .map { BusinessTypes.preset(it) }
+        .stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000),
+            BusinessTypes.preset(BusinessTypes.GENERAL)
+        )
+
+    /** Suggested categories seeded by the business preset. */
+    val suggestedCategories: StateFlow<List<String>> = settingsMap
+        .map { map ->
+            map[SettingKeys.SUGGESTED_CATEGORIES]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+        }
+        .stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000),
+            emptyList()
+        )
+
+    /** Manager changes the business type in Settings (no data wipe). */
+    fun saveBusinessType(typeId: String) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            try {
+                repo.applyBusinessPreset(BusinessTypes.preset(typeId))
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ نوع النشاط — حاول مجدداً"))
+                return@launch
+            }
+            showMessage(tr("تم حفظ نوع النشاط وتطبيق إعداداته المقترحة"))
+        }
+    }
+
+    /** Loyalty points configuration (manager-set, synced shop-wide). */
+    val loyaltySettings: StateFlow<LoyaltySettings> = settingsMap
+        .map { LoyaltySettings.fromSettings(it) }
+        .stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000),
+            LoyaltySettings()
+        )
+
+    /**
+     * Manager saves the loyalty configuration. Amounts are base
+     * currency minor units. Disabling keeps balances intact; they
+     * simply stop earning/redeeming until re-enabled.
+     */
+    fun saveLoyaltySettings(
+        enabled: Boolean,
+        earnAmountMinor: Long,
+        earnPoints: Long,
+        pointValueMinor: Long,
+        onResult: (String?) -> Unit
+    ) {
+        if (!isManager()) {
+            onResult(tr("إعدادات نقاط الولاء للمدير فقط"))
+            return
+        }
+        if (enabled && (earnAmountMinor <= 0L || earnPoints <= 0L ||
+                pointValueMinor <= 0L)
+        ) {
+            onResult(
+                tr("أدخل مبلغ الكسب وعدد النقاط وقيمة النقطة بقيم أكبر من صفر")
+            )
+            return
+        }
+        viewModelScope.launch {
+            try {
+                repo.saveSetting(
+                    SettingKeys.LOYALTY_ENABLED,
+                    if (enabled) "1" else "0"
+                )
+                repo.saveSetting(
+                    SettingKeys.LOYALTY_EARN_AMOUNT_MINOR,
+                    earnAmountMinor.coerceAtLeast(0L).toString()
+                )
+                repo.saveSetting(
+                    SettingKeys.LOYALTY_EARN_POINTS,
+                    earnPoints.coerceAtLeast(0L).toString()
+                )
+                repo.saveSetting(
+                    SettingKeys.LOYALTY_POINT_VALUE_MINOR,
+                    pointValueMinor.coerceAtLeast(0L).toString()
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ إعدادات نقاط الولاء — حاول مجدداً"))
+                onResult(tr("تعذّر حفظ إعدادات نقاط الولاء — حاول مجدداً"))
+                return@launch
+            }
+            audit(
+                AuditActions.LOYALTY_SETTINGS,
+                if (enabled) {
+                    earnPoints.toString() + " / " + earnAmountMinor +
+                        " = " + pointValueMinor
+                } else {
+                    tr("إيقاف نقاط الولاء")
+                }
+            )
+            showMessage(tr("تم حفظ إعدادات نقاط الولاء"))
+            autoSync()
+            onResult(null)
+        }
+    }
+
     fun saveLanguage(code: String) {
         AppLanguage.current = code
         viewModelScope.launch {
@@ -418,6 +542,30 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     // persisted by Firebase and the role lookup is purely local.
     private val firebaseAuth = FirebaseAuthManager(application)
 
+    /** Cloud shop membership (memberships/invites in Firestore). */
+    private val memberships = ShopMembershipManager()
+
+    /**
+     * Result of the online membership check for the signed-in but
+     * locally-unmapped account: which UID was checked, and whether
+     * the check confirmed "no membership/invite" or could not run.
+     * Reset on sign-out / retry so a stale result never decides
+     * for a different account.
+     */
+    private var membershipCheckUid: String? = null
+    private var membershipCheckRunning = false
+    private var membershipCheckConfirmedNone = false
+    private var membershipCheckFailure: String? = null
+
+    /** UID whose membership was already verified this session. */
+    private var membershipVerifiedUid: String? = null
+
+    /** Pending shop invites (manager view in Settings). */
+    private val _pendingInvites =
+        MutableStateFlow<List<ShopInvite>>(emptyList())
+    val pendingInvites: StateFlow<List<ShopInvite>> =
+        _pendingInvites.asStateFlow()
+
     /** Null until the first Room emission arrives (avoids gate flash). */
     private val _usersList = MutableStateFlow<List<User>?>(null)
 
@@ -453,6 +601,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         _report.value = null
         _reportLoading.value = false
         _syncStatus.value = null
+        _pendingInvites.value = emptyList()
     }
 
     /** Writes one audit-log row for a sensitive action (v1.6.0). */
@@ -486,15 +635,35 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Recomputes the gate from the persisted Firebase session + local
-     * mappings. Runs on every auth change and every users-table change, so
-     * disabling/removing the signed-in employee takes effect immediately.
+     * Recomputes the gate from the persisted Firebase session, the
+     * local mappings, and (for unmapped accounts) the cloud shop
+     * membership check. Runs on every auth change and every
+     * users-table change, so disabling/removing the signed-in
+     * employee takes effect immediately.
+     *
+     * Membership rules (v1.10.15):
+     *  - mapped + active: enter immediately, even offline; the
+     *    membership is re-verified quietly in the background when
+     *    online (disable/role/owner changes land then).
+     *  - mapped + disabled: blocked; background re-verification can
+     *    unblock if the manager re-enabled the account elsewhere.
+     *  - unmapped: check memberships/{uid}, then invites/{email}
+     *    (claiming it) online. Found -> local mapping is created
+     *    and the user enters with that role/owner. Confirmed none
+     *    -> manager setup (no local manager) or not-linked block.
+     *    Check could not run (offline/rules) -> clear Arabic
+     *    message with retry; manager setup then requires the
+     *    explicit new-shop choice, never an accidental empty shop.
      */
     private fun resolveAccountState() {
         when (val gate = firebaseAuth.gateState()) {
             is FirebaseGateState.SignedOut -> {
                 if (_currentUser.value != null) clearUserScopedState()
                 _currentUser.value = null
+                membershipCheckUid = null
+                membershipCheckConfirmedNone = false
+                membershipCheckFailure = null
+                membershipVerifiedUid = null
                 _accountState.value = AccountState.SignedOut
             }
             is FirebaseGateState.NeedsVerification -> {
@@ -519,7 +688,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         _currentUser.value = decision.user
                         _accountState.value = AccountState.Ready(decision.user)
                         if (entering) {
-                            // Opportunistic background sync; never blocks.
+                            // Quiet membership verification + member
+                            // refresh, then opportunistic sync under
+                            // the shop owner UID. Never blocks entry.
+                            verifyMembershipOnEnter(decision.user)
                             syncNow(silent = true)
                         }
                     }
@@ -528,19 +700,17 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         _currentUser.value = null
                         _accountState.value =
                             AccountState.Blocked(tr("تم إيقاف حسابك، راجع المدير"))
+                        // The manager may have re-enabled this
+                        // account from another phone.
+                        if (mapping != null) {
+                            verifyMembershipOnEnter(mapping)
+                        }
                     }
-                    AccountDecision.NotLinked -> {
-                        if (_currentUser.value != null) clearUserScopedState()
-                        _currentUser.value = null
-                        _accountState.value = AccountState.Blocked(
-                            tr("هذا الحساب غير مرتبط بهذا المحل")
-                        )
-                    }
+                    AccountDecision.NotLinked,
                     AccountDecision.FirstManager -> {
                         if (_currentUser.value != null) clearUserScopedState()
                         _currentUser.value = null
-                        _accountState.value =
-                            AccountState.NeedsManagerSetup(gate.email)
+                        resolveUnmappedAccount(gate, managerExists)
                     }
                 }
             }
@@ -548,10 +718,386 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
+     * Gate for a verified account with no local mapping: run (once
+     * per UID) the online membership/invite check, then show
+     * checking / setup / blocked according to its result. A found
+     * membership creates the local mapping, which re-resolves the
+     * gate to Ready through the users flow.
+     */
+    private fun resolveUnmappedAccount(
+        gate: FirebaseGateState.SignedIn,
+        managerExists: Boolean
+    ) {
+        if (membershipCheckUid != gate.uid) {
+            membershipCheckUid = gate.uid
+            membershipCheckConfirmedNone = false
+            membershipCheckFailure = null
+            startMembershipCheck(gate)
+            _accountState.value = AccountState.CheckingMembership(gate.email)
+            return
+        }
+        when {
+            membershipCheckRunning ->
+                _accountState.value =
+                    AccountState.CheckingMembership(gate.email)
+            membershipCheckFailure != null -> {
+                val failure = membershipCheckFailure
+                _accountState.value = if (managerExists) {
+                    AccountState.Blocked(
+                        tr("تعذّر التحقق من ربط حسابك بالمحل — ") +
+                            (failure ?: "")
+                    )
+                } else {
+                    // No local manager: setup is possible only as
+                    // an explicit new-shop choice (screen enforces).
+                    AccountState.NeedsManagerSetup(
+                        email = gate.email,
+                        membershipChecked = false,
+                        checkMessage = failure
+                    )
+                }
+            }
+            membershipCheckConfirmedNone -> {
+                _accountState.value = if (managerExists) {
+                    AccountState.Blocked(
+                        tr("هذا الحساب غير مرتبط بهذا المحل — اطلب من المدير ربط إيميلك من الإعدادات ← الموظفون")
+                    )
+                } else {
+                    AccountState.NeedsManagerSetup(
+                        email = gate.email,
+                        membershipChecked = true
+                    )
+                }
+            }
+            else ->
+                _accountState.value =
+                    AccountState.CheckingMembership(gate.email)
+        }
+    }
+
+    /** Re-runs the membership check (blocked/setup retry button). */
+    fun retryMembershipCheck() {
+        membershipCheckUid = null
+        membershipCheckConfirmedNone = false
+        membershipCheckFailure = null
+        membershipVerifiedUid = null
+        resolveAccountState()
+    }
+
+    /** Outcome of looking for and claiming an email invite. */
+    private sealed interface InviteClaim {
+        data object Claimed : InviteClaim
+        data object NoInvite : InviteClaim
+        data class Failed(val message: String) : InviteClaim
+    }
+
+    /**
+     * If the manager linked this account by email, claim the
+     * invite (membership write + invite delete in one batch) and
+     * create the local mapping. Also used to re-link an employee
+     * whose old membership was deactivated: a fresh active invite
+     * reactivates them instead of leaving them blocked forever.
+     */
+    private suspend fun checkAndClaimInvite(
+        uid: String,
+        email: String
+    ): InviteClaim {
+        return when (val invite = memberships.fetchInvite(email)) {
+            is MembershipLookup.Found -> {
+                if (!invite.value.active) {
+                    InviteClaim.Failed(
+                        tr("تم إيقاف حسابك، راجع المدير")
+                    )
+                } else {
+                    val claimError = memberships.claimInvite(
+                        invite.value, uid, email
+                    )
+                    if (claimError == null) {
+                        applyMembershipLocally(
+                            ShopMemberships.claim(
+                                invite.value, uid, email
+                            ),
+                            email
+                        )
+                        InviteClaim.Claimed
+                    } else {
+                        InviteClaim.Failed(claimError)
+                    }
+                }
+            }
+            is MembershipLookup.Failed ->
+                InviteClaim.Failed(invite.message)
+            MembershipLookup.NotFound -> InviteClaim.NoInvite
+        }
+    }
+
+    private fun startMembershipCheck(gate: FirebaseGateState.SignedIn) {
+        if (membershipCheckRunning) return
+        membershipCheckRunning = true
+        viewModelScope.launch {
+            try {
+                when (val found = memberships.fetchMembership(gate.uid)) {
+                    is MembershipLookup.Found -> {
+                        if (found.value.active) {
+                            applyMembershipLocally(
+                                found.value, gate.email
+                            )
+                            membershipCheckConfirmedNone = false
+                            membershipCheckFailure = null
+                        } else {
+                            // Deactivated membership: a fresh
+                            // invite from the manager re-links
+                            // the account instead of blocking it
+                            // forever.
+                            when (val claim = checkAndClaimInvite(
+                                gate.uid, gate.email
+                            )) {
+                                InviteClaim.Claimed -> {
+                                    membershipCheckConfirmedNone =
+                                        false
+                                    membershipCheckFailure = null
+                                }
+                                InviteClaim.NoInvite -> {
+                                    applyMembershipLocally(
+                                        found.value, gate.email
+                                    )
+                                    membershipCheckConfirmedNone =
+                                        false
+                                    membershipCheckFailure = null
+                                }
+                                is InviteClaim.Failed -> {
+                                    membershipCheckFailure =
+                                        claim.message
+                                }
+                            }
+                        }
+                    }
+                    is MembershipLookup.Failed -> {
+                        membershipCheckFailure = found.message
+                    }
+                    MembershipLookup.NotFound -> {
+                        // No membership yet: maybe the manager
+                        // linked this existing account by email.
+                        when (val claim = checkAndClaimInvite(
+                            gate.uid, gate.email
+                        )) {
+                            InviteClaim.Claimed -> {
+                                membershipCheckConfirmedNone = false
+                                membershipCheckFailure = null
+                            }
+                            InviteClaim.NoInvite -> {
+                                membershipCheckConfirmedNone = true
+                                membershipCheckFailure = null
+                            }
+                            is InviteClaim.Failed -> {
+                                membershipCheckFailure = claim.message
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                membershipCheckFailure =
+                    tr("تعذّر التحقق من ربط حسابك بالمحل — حاول مجدداً")
+            } finally {
+                membershipCheckRunning = false
+                resolveAccountState()
+            }
+        }
+    }
+
+    /** Creates/updates the local mapping from a cloud membership. */
+    private suspend fun applyMembershipLocally(
+        membership: ShopMembership,
+        signedInEmail: String
+    ) {
+        repo.upsertUserFromMembership(
+            User(
+                uid = membership.uid,
+                name = membership.name,
+                email = membership.email.ifBlank { signedInEmail },
+                role = membership.role,
+                active = membership.active,
+                ownerUid = membership.ownerUid
+            )
+        )
+    }
+
+    /**
+     * Background membership verification for a mapped account, once
+     * per session. Offline/failure keeps the local mapping exactly
+     * as-is (offline entry). A found membership updates role,
+     * active flag and owner UID locally — so a manager disabling an
+     * employee takes effect on the employee's phone at next online
+     * sign-in. For the manager it also migrates legacy local
+     * employees to cloud memberships and refreshes the employee
+     * list + pending invites from Firestore.
+     */
+    private fun verifyMembershipOnEnter(user: User) {
+        if (membershipVerifiedUid == user.uid) return
+        membershipVerifiedUid = user.uid
+        viewModelScope.launch {
+            try {
+                if (user.isManager) {
+                    ensureManagerMemberships(user)
+                    refreshShopMembers(user, silent = true)
+                } else {
+                    when (val found =
+                        memberships.fetchMembership(user.uid)) {
+                        is MembershipLookup.Found -> {
+                            val m = found.value
+                            if (!m.active) {
+                                // Deactivated: a fresh manager
+                                // invite re-links the account.
+                                val claim = checkAndClaimInvite(
+                                    user.uid, user.email
+                                )
+                                if (claim !is InviteClaim.Claimed &&
+                                    (m.active != user.active ||
+                                        m.role != user.role ||
+                                        m.ownerUid != user.ownerUid ||
+                                        m.name != user.name)
+                                ) {
+                                    applyMembershipLocally(
+                                        m, user.email
+                                    )
+                                }
+                            } else if (m.active != user.active ||
+                                m.role != user.role ||
+                                m.ownerUid != user.ownerUid ||
+                                m.name != user.name
+                            ) {
+                                applyMembershipLocally(m, user.email)
+                            }
+                        }
+                        MembershipLookup.NotFound -> {
+                            // Legacy local-only employee: claim a
+                            // manager invite if one is waiting;
+                            // otherwise keep the local mapping
+                            // (the manager's device creates the
+                            // membership on sign-in).
+                            checkAndClaimInvite(user.uid, user.email)
+                        }
+                        is MembershipLookup.Failed -> {
+                            // Offline/rules: keep the local
+                            // mapping exactly as-is.
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Verification is opportunistic; never block entry.
+            }
+        }
+    }
+
+    /**
+     * Manager sign-in: write the manager's own membership row and
+     * memberships for legacy local employees (created before cloud
+     * membership existed), backfilling their local ownerUid. This
+     * is what lets those employees sign in on their own phones.
+     * Failures are silent here (rules may not be published yet);
+     * Settings shows the rules note and a manual refresh.
+     */
+    private suspend fun ensureManagerMemberships(manager: User) {
+        memberships.writeMembership(
+            ShopMembership(
+                uid = manager.uid,
+                ownerUid = manager.uid,
+                role = Roles.MANAGER,
+                name = manager.name,
+                email = manager.email,
+                active = true
+            )
+        )
+        if (manager.ownerUid != manager.uid) {
+            repo.updateUser(manager.copy(ownerUid = manager.uid))
+        }
+        users.value
+            .filter { it.role == Roles.EMPLOYEE }
+            .forEach { employee ->
+                memberships.writeMembership(
+                    ShopMembership(
+                        uid = employee.uid,
+                        ownerUid = manager.uid,
+                        role = Roles.EMPLOYEE,
+                        name = employee.name,
+                        email = employee.email,
+                        active = employee.active
+                    )
+                )
+                if (employee.ownerUid != manager.uid) {
+                    repo.updateUser(
+                        employee.copy(ownerUid = manager.uid)
+                    )
+                }
+            }
+    }
+
+    /**
+     * Manager refresh: merge cloud memberships into the local
+     * employee list (claimed invites appear; active-flag changes
+     * land) and load pending invites. Inactive memberships do not
+     * recreate local rows for removed employees. Returns an Arabic
+     * error message, or null on success.
+     */
+    suspend fun refreshShopMembers(
+        manager: User,
+        silent: Boolean = false
+    ): String? {
+        if (!manager.isManager) return null
+        val membersResult = memberships.fetchShopMembers(manager.uid)
+        val invitesResult = memberships.fetchShopInvites(manager.uid)
+        when (membersResult) {
+            is MembershipLookup.Found -> {
+                val localUids = users.value.map { it.uid }.toSet()
+                membersResult.value
+                    .filter { it.uid != manager.uid }
+                    .filter { it.active || it.uid in localUids }
+                    .forEach { applyMembershipLocally(it, it.email) }
+            }
+            is MembershipLookup.Failed -> {
+                if (!silent) showMessage(membersResult.message)
+                return membersResult.message
+            }
+            MembershipLookup.NotFound -> Unit
+        }
+        when (invitesResult) {
+            is MembershipLookup.Found ->
+                _pendingInvites.value = invitesResult.value
+            is MembershipLookup.Failed -> {
+                if (!silent) showMessage(invitesResult.message)
+                return invitesResult.message
+            }
+            MembershipLookup.NotFound ->
+                _pendingInvites.value = emptyList()
+        }
+        return null
+    }
+
+    /** Manual employee-list refresh from Settings. */
+    fun refreshEmployeesFromCloud() {
+        val manager = _currentUser.value
+        if (manager == null || !manager.isManager) return
+        viewModelScope.launch {
+            val error = refreshShopMembers(manager, silent = true)
+            showMessage(
+                error ?: tr("تم تحديث قائمة الموظفين من السحابة")
+            )
+        }
+    }
+
+    /**
      * First run: the first verified account on this device becomes the
      * manager. onResult(null) on success, else an Arabic error message.
      */
-    fun createFirstManager(name: String, onResult: (String?) -> Unit) {
+    fun createFirstManager(
+        name: String,
+        businessTypeId: String = BusinessTypes.GENERAL,
+        onResult: (String?) -> Unit
+    ) {
         val gate = firebaseAuth.gateState()
         if (gate !is FirebaseGateState.SignedIn) {
             onResult(tr("سجّل الدخول وأكّد إيميلك أولاً"))
@@ -559,6 +1105,18 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
         if (name.isBlank()) {
             onResult(tr("اكتب اسم المدير"))
+            return
+        }
+        if (users.value.any {
+                it.name.trim().equals(name.trim(), ignoreCase = true)
+            }
+        ) {
+            onResult(
+                trf(
+                    "يوجد مستخدم بنفس الاسم %s — اختر اسماً مختلفاً",
+                    name.trim()
+                )
+            )
             return
         }
         viewModelScope.launch {
@@ -574,7 +1132,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         name = name.trim(),
                         email = gate.email,
                         role = Roles.MANAGER,
-                        active = true
+                        active = true,
+                        ownerUid = gate.uid
                     )
                 )
             } catch (e: CancellationException) {
@@ -587,6 +1146,31 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     )
                     return@launch
                 }
+            }
+            // Own cloud membership row (best effort: if Firestore
+            // rules are not published yet, manager sign-in retries
+            // this automatically — see ensureManagerMemberships).
+            memberships.writeMembership(
+                ShopMembership(
+                    uid = gate.uid,
+                    ownerUid = gate.uid,
+                    role = Roles.MANAGER,
+                    name = name.trim(),
+                    email = gate.email,
+                    active = true
+                )
+            )
+            // Business-type onboarding preset chosen in setup; a
+            // failure here must not block entering the app (it can
+            // be changed later in Settings).
+            try {
+                repo.applyBusinessPreset(
+                    BusinessTypes.preset(businessTypeId)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Non-fatal: Settings can apply it later.
             }
             onResult(null)
         }
@@ -621,6 +1205,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             users.value.any { it.email.equals(cleanEmail, ignoreCase = true) } -> {
                 onResult(tr("هذا الإيميل مرتبط بمستخدم على هذا الجهاز مسبقاً")); return
             }
+            users.value.any {
+                it.name.trim().equals(name.trim(), ignoreCase = true)
+            } -> {
+                onResult(
+                    trf(
+                        "يوجد مستخدم بنفس الاسم %s — اختر اسماً مختلفاً",
+                        name.trim()
+                    )
+                ); return
+            }
         }
         viewModelScope.launch {
             firebaseAuth.createEmployeeAccount(cleanEmail, temporaryPassword)
@@ -632,7 +1226,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                                 name = name.trim(),
                                 email = created.email,
                                 role = Roles.EMPLOYEE,
-                                active = true
+                                active = true,
+                                ownerUid =
+                                    _currentUser.value?.uid ?: ""
                             )
                         )
                     } catch (e: CancellationException) {
@@ -650,21 +1246,138 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                             return@onSuccess
                         }
                     }
+                    // Cloud membership so the employee finds this
+                    // shop when signing in on their own phone.
+                    val managerUid = _currentUser.value?.uid ?: ""
+                    val membershipError = if (managerUid.isBlank()) {
+                        tr("تعذّر ربط الموظف سحابياً بالمحل")
+                    } else {
+                        memberships.writeMembership(
+                            ShopMembership(
+                                uid = created.uid,
+                                ownerUid = managerUid,
+                                role = Roles.EMPLOYEE,
+                                name = name.trim(),
+                                email = created.email,
+                                active = true
+                            )
+                        )
+                    }
                     audit(
                         AuditActions.EMPLOYEE_CREATE,
                         name.trim() + " (" + created.email + ")"
                     )
                     showMessage(
-                        if (created.verificationEmailSent) {
-                            tr("تم إنشاء حساب الموظف — أرسلنا رابط التأكيد إلى إيميله")
-                        } else {
-                            tr("تم إنشاء حساب الموظف، لكن تعذّر إرسال رابط التأكيد — ") +
-                                tr("يقدر يطلب رابطاً جديداً من شاشة تأكيد الإيميل")
+                        when {
+                            membershipError != null ->
+                                tr("تم إنشاء حساب الموظف محلياً، لكن تعذّر ربطه سحابياً بالمحل — ") +
+                                    membershipError +
+                                    tr(" سيُعاد الربط تلقائياً عند دخولك التالي كمدير.")
+                            created.verificationEmailSent ->
+                                tr("تم إنشاء حساب الموظف — أرسلنا رابط التأكيد إلى إيميله، ويقدر يدخل من هاتفه بعد التأكيد")
+                            else ->
+                                tr("تم إنشاء حساب الموظف، لكن تعذّر إرسال رابط التأكيد — ") +
+                                    tr("يقدر يطلب رابطاً جديداً من شاشة تأكيد الإيميل")
                         }
                     )
                     onResult(null)
                 }
                 .onFailure { onResult(firebaseAuth.arabicError(it)) }
+        }
+    }
+
+    /**
+     * Manager links an EXISTING account by email: writes an invite
+     * the employee claims automatically on next sign-in (any
+     * phone). No password is set or needed. onResult(null) on
+     * success, else an Arabic error message.
+     */
+    fun linkExistingEmployee(
+        name: String,
+        email: String,
+        onResult: (String?) -> Unit
+    ) {
+        val manager = _currentUser.value
+        if (!AccountAccess.canManageEmployees(manager) ||
+            manager == null
+        ) {
+            onResult(tr("ربط حسابات الموظفين للمدير فقط"))
+            return
+        }
+        val normalized = ShopMemberships.normalizeEmail(email)
+        when {
+            name.isBlank() -> {
+                onResult(tr("اكتب اسم الموظف")); return
+            }
+            normalized.isEmpty() -> {
+                onResult(tr("صيغة الإيميل غير صحيحة")); return
+            }
+            normalized == ShopMemberships.normalizeEmail(manager.email) -> {
+                onResult(tr("هذا إيميل المدير نفسه — لا يمكن ربطه كموظف"))
+                return
+            }
+            users.value.any {
+                ShopMemberships.normalizeEmail(it.email) == normalized
+            } -> {
+                onResult(tr("هذا الإيميل مرتبط بمستخدم في المحل مسبقاً"))
+                return
+            }
+            users.value.any {
+                it.name.trim().equals(name.trim(), ignoreCase = true)
+            } -> {
+                onResult(
+                    trf(
+                        "يوجد مستخدم بنفس الاسم %s — اختر اسماً مختلفاً",
+                        name.trim()
+                    )
+                ); return
+            }
+        }
+        viewModelScope.launch {
+            val error = memberships.writeInvite(
+                ShopInvite(
+                    email = normalized,
+                    ownerUid = manager.uid,
+                    role = Roles.EMPLOYEE,
+                    name = name.trim(),
+                    active = true
+                )
+            )
+            if (error != null) {
+                onResult(error)
+                return@launch
+            }
+            audit(
+                AuditActions.EMPLOYEE_LINK,
+                name.trim() + " (" + normalized + ")"
+            )
+            refreshShopMembers(manager, silent = true)
+            showMessage(
+                tr("تم ربط الإيميل — اطلب من الموظف تسجيل الدخول بحسابه من أي هاتف وسيجد المحل تلقائياً")
+            )
+            onResult(null)
+        }
+    }
+
+    /** Manager cancels a pending employee invite. */
+    fun cancelEmployeeInvite(invite: ShopInvite) {
+        val manager = _currentUser.value
+        if (!AccountAccess.canManageEmployees(manager) ||
+            manager == null
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            val error = memberships.deleteInvite(invite.email)
+            if (error != null) {
+                showMessage(error)
+                return@launch
+            }
+            _pendingInvites.value =
+                _pendingInvites.value.filterNot {
+                    it.email == invite.email
+                }
+            showMessage(tr("تم إلغاء دعوة ربط الموظف"))
         }
     }
 
@@ -682,7 +1395,33 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 showRepoError(e, tr("تعذّر تحديث حالة الموظف — حاول مجدداً"))
                 return@launch
             }
-            showMessage(if (active) tr("تم تفعيل الموظف") else tr("تم إيقاف الموظف"))
+            // Mirror the flag to the cloud membership so it takes
+            // effect on the employee's own phone too.
+            val managerUid = _currentUser.value?.uid ?: ""
+            val cloudError = if (managerUid.isBlank()) {
+                null
+            } else {
+                memberships.writeMembership(
+                    ShopMembership(
+                        uid = user.uid,
+                        ownerUid = managerUid,
+                        role = Roles.EMPLOYEE,
+                        name = user.name,
+                        email = user.email,
+                        active = active
+                    )
+                )
+            }
+            showMessage(
+                when {
+                    cloudError != null ->
+                        (if (active) tr("تم تفعيل الموظف على هذا الجهاز، لكن تعذّر التحديث سحابياً — ")
+                        else tr("تم إيقاف الموظف على هذا الجهاز، لكن تعذّر التحديث سحابياً — ")) +
+                            cloudError
+                    active -> tr("تم تفعيل الموظف")
+                    else -> tr("تم إيقاف الموظف")
+                }
+            )
         }
     }
 
@@ -703,7 +1442,32 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 showRepoError(e, tr("تعذّرت إزالة الموظف — حاول مجدداً"))
                 return@launch
             }
-            showMessage(tr("تمت إزالة الموظف من هذا المحل"))
+            // Cloud membership is deactivated (not deleted) so the
+            // employee's phone learns they were removed, and any
+            // pending invite for their email is cancelled.
+            val managerUid = _currentUser.value?.uid ?: ""
+            var cloudError: String? = null
+            if (managerUid.isNotBlank()) {
+                cloudError = memberships.writeMembership(
+                    ShopMembership(
+                        uid = user.uid,
+                        ownerUid = managerUid,
+                        role = Roles.EMPLOYEE,
+                        name = user.name,
+                        email = user.email,
+                        active = false
+                    )
+                )
+                memberships.deleteInvite(user.email)
+            }
+            showMessage(
+                if (cloudError != null) {
+                    tr("تمت إزالة الموظف من هذا الجهاز، لكن تعذّر التحديث سحابياً — ") +
+                        cloudError
+                } else {
+                    tr("تمت إزالة الموظف من هذا المحل")
+                }
+            )
         }
     }
 
@@ -807,7 +1571,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     private fun showRepoError(e: Exception, fallback: String) {
         if (e is CancellationException) throw e
         val message = e.message?.takeIf { it.isNotBlank() }
-        showMessage(if (message != null) tr(message) else fallback)
+        showMessage(if (message != null) trRepo(message) else fallback)
     }
 
     // ---- Cart (v1.9.0: variants, addons, weight, promo codes) ----
@@ -1131,13 +1895,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             return 0L
         }
         if (subtotal < promo.minTotalMinor) return 0L
-        val raw = when (promo.type) {
-            "percent" -> (subtotal * promo.value + 5000L) / 10000L
-            "fixed" -> promo.value
-            else -> 0L
-        }
-        val manual = _discountMinor.value.coerceIn(0L, subtotal)
-        return raw.coerceIn(0L, subtotal - manual)
+        return SaleCalculator.promoDiscount(
+            promo.type, promo.value, subtotal, _discountMinor.value
+        )
     }
 
     /** Total after manual discount, then promo discount. */
@@ -1168,6 +1928,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         cashPaidMinor: Long = -1L,
         transferPaidMinor: Long = 0L,
         creditMinor: Long = -1L,
+        loyaltyPointsRedeemed: Long = 0L,
         onDone: (Long) -> Unit
     ) {
         val lines = _cart.value
@@ -1186,11 +1947,40 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             onDone(-1L)
             return
         }
+        // Loyalty redemption preview (the repository re-validates
+        // balance/settings inside its transaction): discount is
+        // capped by the customer's balance and the amount due.
+        val loyaltyCustomer = customers.value.firstOrNull {
+            it.id == customerId
+        }
+        val loyaltyPoints = if (loyaltyCustomer != null) {
+            minOf(
+                loyaltyPointsRedeemed.coerceAtLeast(0L),
+                LoyaltyMath.maxRedeemablePoints(
+                    loyaltySettings.value,
+                    loyaltyCustomer.loyaltyPoints,
+                    cartTotalMinor()
+                )
+            )
+        } else {
+            0L
+        }
+        if (loyaltyPointsRedeemed > 0L && loyaltyPoints <= 0L) {
+            showMessage(
+                tr("رصيد نقاط العميل لا يكفي للاستبدال — راجع النقاط أو اختر العميل")
+            )
+            onDone(-1L)
+            return
+        }
+        val loyaltyDiscount = LoyaltyMath.redeemDiscountMinor(
+            loyaltySettings.value, loyaltyPoints, cartTotalMinor()
+        )
         // Underpayment guard: cash/transfer must cover the total unless
         // the remainder is explicitly assigned to credit for a customer.
         // (Previously the shortfall silently vanished: paid < total with
         // creditMinor = 0.)
-        val totalMinor = cartTotalMinor()
+        val totalMinor = (cartTotalMinor() - loyaltyDiscount)
+            .coerceAtLeast(0L)
         val paidCoverMinor = if (cashPaidMinor >= 0L) {
             cashPaidMinor.coerceAtLeast(0L) +
                 transferPaidMinor.coerceAtLeast(0L)
@@ -1258,7 +2048,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     creditMinor = creditMinor,
                     shiftId = currentShiftId(),
                     promoCode = promoCode,
-                    promoDiscountMinor = promoDiscount
+                    promoDiscountMinor = promoDiscount,
+                    loyaltyPointsRedeemed = loyaltyPoints
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1279,6 +2070,84 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             onDone(id)
+        }
+    }
+
+    // ---- Stocktake / inventory count (v1.10.15) ----
+    // Any signed-in user may count and save a draft; only the
+    // manager applies the adjustments to stock.
+    val stocktakes: StateFlow<List<Stocktake>> = repo.stocktakes
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    suspend fun stocktakeItems(stocktakeId: Long): List<StocktakeItem> =
+        repo.stocktakeItems(stocktakeId)
+
+    fun saveStocktakeDraft(
+        existingId: Long?,
+        counts: Map<Long, Int>,
+        note: String,
+        onResult: (Long?, String?) -> Unit
+    ) {
+        val user = _currentUser.value
+        if (user == null) {
+            onResult(null, tr("سجّل الدخول أولاً"))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val id = repo.saveStocktakeDraft(
+                    existingId, counts, note, user.name
+                )
+                showMessage(tr("تم حفظ مسودة الجرد"))
+                autoSync()
+                onResult(id, null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = e.message?.takeIf { it.isNotBlank() }
+                    ?.let { trRepo(it) }
+                    ?: tr("تعذّر حفظ الجرد — حاول مجدداً")
+                showMessage(message)
+                onResult(null, message)
+            }
+        }
+    }
+
+    /** Manager-only: apply a stocktake draft's variances to stock. */
+    fun applyStocktake(
+        stocktakeId: Long,
+        onResult: (Boolean) -> Unit
+    ) {
+        val user = _currentUser.value
+        if (user == null || !user.isManager) {
+            showMessage(tr("تطبيق الجرد على المخزون للمدير فقط"))
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val (changed, variance) =
+                    repo.applyStocktake(stocktakeId, user.name)
+                showMessage(
+                    trf(
+                        "تم تطبيق الجرد: عُدّل مخزون %s منتج (الفارق %s)",
+                        changed, variance
+                    )
+                )
+                autoSync()
+                onResult(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تطبيق الجرد — حاول مجدداً"))
+                onResult(false)
+            }
         }
     }
 
@@ -1412,6 +2281,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     suspend fun customerDebt(customerId: Long): Long = repo.customerDebt(customerId)
+
+    suspend fun customerById(customerId: Long): Customer? =
+        repo.getCustomer(customerId)
 
     fun paymentsForCustomer(customerId: Long) = repo.paymentsForCustomer(customerId)
 
@@ -1565,9 +2437,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     // ---- Sync (Firestore, offline-first; never blocks sales) ----
     // Data syncs under the shop owner's (manager) account UID:
     // shops/{uid}/... in Firestore. No URL or key entry — the signed-in
-    // account is the configuration. Employees do not sync (their changes
-    // stay on this device until the manager signs in), so shop data can
-    // never fork into a second cloud copy.
+    // account is the configuration. Since v1.10.15 employees sync
+    // the same shop copy under the manager's UID via their cloud
+    // membership, so shop data never forks into a second copy.
     val pendingSyncCount: StateFlow<Int> = repo.pendingSyncCount
         .catch { e ->
             if (e is CancellationException) throw e
@@ -1611,11 +2483,21 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     private var pendingSync = false
     private var pendingSyncSilent = true
 
+    /**
+     * Shop owner UID sync runs under: the manager's own UID, or
+     * for an employee the manager UID from their membership. ""
+     * for a legacy employee row not yet linked to the cloud.
+     */
+    private fun syncOwnerUid(user: User): String =
+        user.ownerUid.ifBlank { if (user.isManager) user.uid else "" }
+
     fun syncNow(silent: Boolean = false) {
         val user = _currentUser.value
-        if (user == null || !user.isManager) {
+        if (user == null || syncOwnerUid(user).isBlank()) {
             if (!silent) {
-                showMessage(tr("المزامنة السحابية تتم من حساب المدير"))
+                showMessage(
+                    tr("حسابك غير مرتبط سحابياً بالمحل بعد — اطلب من المدير فتح التطبيق بحسابه مرة واحدة لربطك")
+                )
             }
             return
         }
@@ -1634,13 +2516,18 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     pendingSync = false
                     pendingSyncSilent = true
                     val current = _currentUser.value
-                    if (current == null || !current.isManager) break
-                    when (val result = repo.syncNow(current.uid)) {
+                    if (current == null ||
+                        syncOwnerUid(current).isBlank()
+                    ) {
+                        break
+                    }
+                    when (val result =
+                        repo.syncNow(syncOwnerUid(current))) {
                         is SyncResult.NotSignedIn -> {
                             _syncStatus.value =
-                                tr("سجّل الدخول بحساب المدير لتفعيل المزامنة")
+                                tr("سجّل الدخول لتفعيل المزامنة")
                             if (!runSilent) {
-                                showMessage(tr("سجّل الدخول بحساب المدير أولاً"))
+                                showMessage(tr("سجّل الدخول أولاً"))
                             }
                         }
                         is SyncResult.Success -> {
@@ -1701,7 +2588,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     /** Fire-and-forget sync after a change; silent and never blocking. */
     private fun autoSync() {
-        if (_currentUser.value?.isManager == true) syncNow(silent = true)
+        // Employees sync too (under the manager's shop UID) once
+        // their membership link exists.
+        val user = _currentUser.value
+        if (user != null && syncOwnerUid(user).isNotBlank()) {
+            syncNow(silent = true)
+        }
     }
 
     // ---- Demo data / wipe (manager-only) ----
@@ -1773,7 +2665,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val (sale, items) = repo.getSaleWithItems(saleId)
             if (sale == null) return@launch
-            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+            val invoiceCustomer = sale.customerId?.let { repo.getCustomer(it) }
+            val customerName = invoiceCustomer?.name
             com.moaz.cashier.util.InvoicePrinter.print(
                 context = context,
                 shopName = shopName.value,
@@ -1782,7 +2675,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 currency = baseCurrency.value,
                 sale = sale,
                 items = items,
-                customerName = customerName
+                customerName = customerName,
+                customerPointsBalance = invoiceCustomer?.loyaltyPoints
             )
         }
     }
@@ -1871,11 +2765,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     /** Prints an invoice on the thermal printer; reports via message. */
     fun printInvoiceThermal(context: android.content.Context, saleId: Long) {
         viewModelScope.launch {
+            try {
             withPrintLock {
                 val (sale, items) = repo.getSaleWithItems(saleId)
                 if (sale == null) return@withPrintLock
-                val customerName =
-                    sale.customerId?.let { repo.getCustomer(it)?.name }
+                val invoiceCustomer =
+                    sale.customerId?.let { repo.getCustomer(it) }
+                val customerName = invoiceCustomer?.name
                 val config = printerConfig.value
                 val bitmap = withContext(Dispatchers.Default) {
                     ReceiptRenderer.renderInvoice(
@@ -1886,11 +2782,21 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         currency = baseCurrency.value,
                         sale = sale,
                         items = items,
-                        customerName = customerName
+                        customerName = customerName,
+                customerPointsBalance = invoiceCustomer?.loyaltyPoints
                     )
                 }
                 val result = ThermalPrinter.printBitmap(context, config, bitmap)
                 showMessage(result.message)
+            }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                // Rendering a huge receipt can OOM (Error, not
+                // Exception): report instead of crashing.
+                showMessage(
+                    tr("تعذّرت الطباعة — الفاتورة كبيرة جداً على ذاكرة الجهاز، جرّب طباعة PDF")
+                )
             }
         }
     }
@@ -1902,6 +2808,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         rows: List<Pair<String, String?>>
     ) {
         viewModelScope.launch {
+            try {
             withPrintLock {
                 val config = printerConfig.value
                 val bitmap = withContext(Dispatchers.Default) {
@@ -1917,11 +2824,19 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 val result = ThermalPrinter.printBitmap(context, config, bitmap)
                 showMessage(result.message)
             }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                showMessage(
+                    tr("تعذّرت الطباعة — الإيصال كبير جداً على ذاكرة الجهاز، جرّب طباعة PDF")
+                )
+            }
         }
     }
 
     fun testPrintThermal(context: android.content.Context, config: PrinterConfig) {
         viewModelScope.launch {
+            try {
             withPrintLock {
                 val bitmap = withContext(Dispatchers.Default) {
                     ReceiptRenderer.renderTest(
@@ -1932,6 +2847,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 }
                 val result = ThermalPrinter.printBitmap(context, config, bitmap)
                 showMessage(result.message)
+            }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                showMessage(
+                    tr("تعذّرت الطباعة التجريبية — تحقق من الطابعة وحاول مجدداً")
+                )
             }
         }
     }
@@ -1958,7 +2880,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 showMessage(tr("تعذّر حفظ الفاتورة PDF — حاول مجدداً"))
                 return@launch
             }
-            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+            val invoiceCustomer = sale.customerId?.let { repo.getCustomer(it) }
+            val customerName = invoiceCustomer?.name
             com.moaz.cashier.util.InvoicePrinter.saveInvoicePdf(
                 context = context,
                 uri = uri,
@@ -1968,7 +2891,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 currency = baseCurrency.value,
                 sale = sale,
                 items = items,
-                customerName = customerName
+                customerName = customerName,
+                customerPointsBalance = invoiceCustomer?.loyaltyPoints
             ) { ok ->
                 showMessage(
                     if (ok) tr("تم حفظ الفاتورة PDF")
@@ -1986,7 +2910,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
                 return@launch
             }
-            val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+            val invoiceCustomer = sale.customerId?.let { repo.getCustomer(it) }
+            val customerName = invoiceCustomer?.name
             com.moaz.cashier.util.InvoicePrinter.shareInvoicePdf(
                 context = context,
                 shopName = shopName.value,
@@ -1995,7 +2920,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 currency = baseCurrency.value,
                 sale = sale,
                 items = items,
-                customerName = customerName
+                customerName = customerName,
+                customerPointsBalance = invoiceCustomer?.loyaltyPoints
             ) { ok ->
                 if (!ok) showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
             }
@@ -2062,14 +2988,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     suspend fun buildInvoiceText(saleId: Long): String {
         val (sale, items) = repo.getSaleWithItems(saleId)
         if (sale == null) return ""
-        val customerName = sale.customerId?.let { repo.getCustomer(it)?.name }
+        val invoiceCustomer = sale.customerId?.let { repo.getCustomer(it) }
+            val customerName = invoiceCustomer?.name
         return com.moaz.cashier.util.InvoiceFormatter.format(
             shopName = shopName.value,
             currency = baseCurrency.value,
             phone = shopPhone.value,
             sale = sale,
             items = items,
-            customerName = customerName
+            customerName = customerName,
+                customerPointsBalance = invoiceCustomer?.loyaltyPoints
         )
     }
 
@@ -2613,26 +3541,57 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             onDone(false)
             return
         }
-        // parseOrThrow gives the specific Arabic reason (bad JSON,
-        // wrong format, unsupported version, missing section, ...)
-        // instead of a generic failure; nothing is deleted then.
-        val data = try {
-            com.moaz.cashier.util.BackupManager.parseOrThrow(text)
-        } catch (e: Exception) {
-            showRepoError(
-                e, tr("الملف ليس نسخة احتياطية صالحة من CASHIER")
-            )
-            onDone(false)
-            return
-        }
         viewModelScope.launch {
+            // Parse on IO (a big backup must not freeze the UI) and
+            // catch Throwable: deeply nested / huge JSON can throw
+            // StackOverflowError or OutOfMemoryError, not just
+            // Exception. parseOrThrow gives the specific Arabic
+            // reason; nothing is deleted on failure.
+            val data = try {
+                withContext(Dispatchers.IO) {
+                    com.moaz.cashier.util.BackupManager.parseOrThrow(text)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                if (t is Exception) {
+                    showRepoError(
+                        t,
+                        tr("الملف ليس نسخة احتياطية صالحة من CASHIER")
+                    )
+                } else {
+                    showMessage(
+                        tr("الملف كبير جداً أو تالف — تعذّرت قراءته، لم يتم حذف أي بيانات")
+                    )
+                }
+                onDone(false)
+                return@launch
+            }
             try {
                 // restoreBackup re-validates before deleting anything
                 // and throws an Arabic error on a malformed backup.
                 repo.restoreBackup(data)
-                // Bring the shop logo back from the backup image;
-                // without one, clear any stale device-local path the
-                // restored settings may carry.
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                if (t is Exception) {
+                    showRepoError(
+                        t,
+                        tr("تعذّرت استعادة النسخة الاحتياطية — لم يتم حذف أي بيانات")
+                    )
+                } else {
+                    showMessage(
+                        tr("الملف كبير جداً أو تالف — تعذّرت قراءته، لم يتم حذف أي بيانات")
+                    )
+                }
+                onDone(false)
+                return@launch
+            }
+            // Logo restore is SEPARATE from data restore: a logo
+            // failure must not report the whole restore as failed
+            // (the data is already restored at this point).
+            var logoFailed = false
+            try {
                 val restoredLogo = com.moaz.cashier.data.ShopLogoStore
                     .writeLogoFromBase64(
                         getApplication(), data.shopLogoBase64
@@ -2650,13 +3609,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     ) {
                         repo.saveSetting(SettingKeys.SHOP_LOGO_PATH, "")
                     }
+                    // A backup that carried a logo we could not
+                    // write back counts as a logo failure.
+                    if (!data.shopLogoBase64.isNullOrBlank()) {
+                        logoFailed = true
+                    }
                 }
-            } catch (e: Exception) {
-                showRepoError(
-                    e, tr("تعذّرت استعادة النسخة الاحتياطية — لم يتم حذف أي بيانات")
-                )
-                onDone(false)
-                return@launch
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                logoFailed = true
             }
             clearCartState()
             _report.value = null
@@ -2667,7 +3629,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     data.products.size, data.sales.size
                 )
             )
-            showMessage(tr("تمت استعادة النسخة الاحتياطية"))
+            showMessage(
+                if (logoFailed) {
+                    tr("تمت استعادة النسخة الاحتياطية، لكن تعذّرت استعادة شعار المحل")
+                } else {
+                    tr("تمت استعادة النسخة الاحتياطية")
+                }
+            )
             autoSync()
             onDone(true)
         }

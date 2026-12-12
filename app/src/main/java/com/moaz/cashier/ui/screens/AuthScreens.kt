@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +86,9 @@ import androidx.compose.ui.unit.dp
 import com.moaz.cashier.R
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.data.BusinessTypes
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.BusinessTypeSelector
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.PrimaryButton
@@ -531,6 +537,12 @@ private fun AuthScaffold(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Edge-to-edge: gradient fills the screen, the
+                    // scrolling content clears both system bars and
+                    // the keyboard (imePadding after bar padding so
+                    // the larger inset wins, never double-counted).
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 22.dp, vertical = 28.dp),
@@ -548,6 +560,8 @@ private fun AuthScaffold(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
                         .imePadding()
                         .verticalScroll(rememberScrollState())
                         // At least one viewport tall (minus the vertical
@@ -825,8 +839,21 @@ private fun validateEmail(email: String): String? {
  * device yet — ask for the manager's name and create the mapping.
  */
 @Composable
-fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
+fun ManagerSetupScreen(
+    viewModel: CashierViewModel,
+    email: String,
+    membershipChecked: Boolean = true,
+    checkMessage: String? = null
+) {
     var name by rememberSaveable { mutableStateOf("") }
+    // When the cloud membership check could not run (offline /
+    // rules), creating a shop requires this explicit choice — an
+    // employee whose check failed must never become manager of an
+    // empty shop by accident.
+    var explicitNewShop by rememberSaveable { mutableStateOf(false) }
+    var businessTypeId by rememberSaveable {
+        mutableStateOf(BusinessTypes.GENERAL)
+    }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -837,10 +864,47 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AuthFormHeader(
-                    title = tr("إعداد حساب المدير"),
-                    subtitle = tr("تأكد بريدك الإلكتروني بنجاح. أدخل اسمك لإكمال إعداد ") +
-                        tr("حساب المدير على هذا الجهاز.")
+                    title = if (membershipChecked) {
+                        tr("إعداد حساب المدير")
+                    } else {
+                        tr("تعذّر التحقق من ربط حسابك")
+                    },
+                    subtitle = if (membershipChecked) {
+                        tr("تأكد بريدك الإلكتروني بنجاح، وحسابك غير مرتبط بأي محل. أدخل اسمك لإنشاء محلك وإكمال إعداد حساب المدير.")
+                    } else {
+                        tr("تعذّر التحقق سحابياً هل حسابك مرتبط بمحل قائم أم لا. إن كنت موظفاً، لا تنشئ محلاً جديداً — اتصل بالإنترنت واضغط إعادة التحقق، أو اطلب من المدير ربط إيميلك من الإعدادات ← الموظفون.")
+                    }
                 )
+                if (!membershipChecked && checkMessage != null) {
+                    Text(
+                        checkMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                            .readableSemanticColor()
+                    )
+                    SecondaryButton(
+                        text = tr("إعادة التحقق من ربط حسابي بالمحل"),
+                        icon = Icons.Filled.Login,
+                        onClick = { viewModel.retryMembershipCheck() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = explicitNewShop,
+                            onCheckedChange = {
+                                explicitNewShop = it
+                            }
+                        )
+                        Text(
+                            tr("إنشاء محل جديد — أنا صاحب المحل ولست موظفاً في محل قائم"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
                 Text(
                     email,
                     style = MaterialTheme.typography.titleMedium,
@@ -860,9 +924,28 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text(
+                    tr("نوع النشاط"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    tr("يضبط تصنيفات مقترحة وخيارات افتراضية لنشاطك، ويمكنك تغييره لاحقاً من الإعدادات."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                BusinessTypeSelector(
+                    selectedId = businessTypeId,
+                    onSelect = { businessTypeId = it }
+                )
                 error?.let { AuthErrorBanner(it) }
                 PrimaryButton(
-                    text = tr("إنشاء حساب المدير والدخول"),
+                    text = if (membershipChecked) {
+                        tr("إنشاء حساب المدير والدخول")
+                    } else {
+                        tr("إنشاء محل جديد")
+                    },
+                    enabled = membershipChecked || explicitNewShop,
                     onClick = {
                         if (loading) return@PrimaryButton
                         if (name.isBlank()) {
@@ -871,7 +954,7 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
                         }
                         loading = true
                         error = null
-                        viewModel.createFirstManager(name) { message ->
+                        viewModel.createFirstManager(name, businessTypeId) { message ->
                             loading = false
                             if (message != null) error = message
                             // On success the gate moves into the app.
@@ -901,7 +984,11 @@ fun ManagerSetupScreen(viewModel: CashierViewModel, email: String) {
 
 /** Verified account that may not enter: disabled or not linked to the shop. */
 @Composable
-fun BlockedAccountScreen(viewModel: CashierViewModel, message: String) {
+fun BlockedAccountScreen(
+    viewModel: CashierViewModel,
+    message: String,
+    canRetry: Boolean = true
+) {
     AuthScaffold(viewModel = viewModel) {
         AppCard(
             modifier = Modifier.fillMaxWidth(),
@@ -933,7 +1020,64 @@ fun BlockedAccountScreen(viewModel: CashierViewModel, message: String) {
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                PrimaryButton(
+                if (canRetry) {
+                    PrimaryButton(
+                        text = tr("إعادة التحقق"),
+                        onClick = { viewModel.retryMembershipCheck() },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Filled.Login
+                    )
+                }
+                SecondaryButton(
+                    text = tr("تسجيل الخروج"),
+                    onClick = { viewModel.firebaseSignOut() },
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.Logout
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shown while the online membership/invite check runs for an
+ * account with no local mapping on this phone.
+ */
+@Composable
+fun CheckingMembershipScreen(
+    viewModel: CashierViewModel,
+    email: String
+) {
+    AuthScaffold(viewModel = viewModel) {
+        AppCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(20.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                )
+                Text(
+                    tr("جارٍ التحقق من ربط حسابك بالمحل…"),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    email,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                SecondaryButton(
                     text = tr("تسجيل الخروج"),
                     onClick = { viewModel.firebaseSignOut() },
                     modifier = Modifier.fillMaxWidth(),

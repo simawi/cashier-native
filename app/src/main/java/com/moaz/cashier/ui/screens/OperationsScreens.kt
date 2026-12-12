@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.ui.trf
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -507,6 +508,7 @@ private fun SaleDetailSheet(
     val shopPhone by viewModel.shopPhone.collectAsState()
     val shopLogoPath by viewModel.shopLogoPath.collectAsState()
     val allReturns by viewModel.returns.collectAsState()
+    val allCustomers by viewModel.customers.collectAsState()
     val saleReturns = remember(allReturns, sale.id) {
         allReturns.filter { it.saleId == sale.id }
     }
@@ -562,7 +564,11 @@ private fun SaleDetailSheet(
                     currency = currency,
                     sale = sale,
                     items = loadedItems,
-                    customerName = customerName
+                    customerName = customerName,
+                    // Current balance of the sale's customer.
+                    customerPointsBalance = allCustomers
+                        .firstOrNull { it.id == sale.customerId }
+                        ?.loyaltyPoints
                 )
             }
 
@@ -757,9 +763,21 @@ private fun ReturnForm(
         }
     }
 
-    val totalMinor = items.sumOf { item ->
+    // Display the PROPORTIONAL refund (list price scaled by
+    // total/subtotal, so discount+promo are reflected), capped at
+    // the sale total minus earlier returns — exactly what the
+    // repository will record.
+    val grossMinor = items.sumOf { item ->
         item.priceMinor * (quantities[item.id] ?: 0)
-    }.coerceAtMost(sale.totalMinor)
+    }
+    val priorReturnsMinor = allReturns
+        .filter { it.saleId == sale.id }
+        .sumOf { it.totalMinor }
+    val totalMinor = com.moaz.cashier.money.SaleCalculator
+        .proportionalAmount(grossMinor, sale.totalMinor, sale.subtotalMinor)
+        .coerceAtMost(
+            (sale.totalMinor - priorReturnsMinor).coerceAtLeast(0L)
+        )
     val anySelected = quantities.values.any { it > 0 }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -860,7 +878,12 @@ private fun ReturnForm(
                         label = { Text(tr("تالف")) }
                     )
                     MoneyText(
-                        minor = item.priceMinor * qty,
+                        minor = com.moaz.cashier.money.SaleCalculator
+                            .proportionalAmount(
+                                item.priceMinor * qty,
+                                sale.totalMinor,
+                                sale.subtotalMinor
+                            ),
                         currency = currency,
                         style = MaterialTheme.typography.bodyLarge
                     )
@@ -892,6 +915,14 @@ private fun ReturnForm(
                 label = { Text(tr("خصم من دين العميل")) }
             )
         }
+    }
+    if (refundMethod == "debt") {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            tr("يُخصم من الدين بقدر الدين الحالي للعميل فقط، وأي باقٍ يُرد نقداً."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
     Spacer(Modifier.height(12.dp))
     AppTextField(
@@ -2154,7 +2185,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         } catch (e: Exception) {
                             viewModel.showMessage(
                                 e.message?.takeIf { it.isNotBlank() }
-                                    ?.let { tr(it) }
+                                    ?.let { trRepo(it) }
                                     ?: tr("تعذّر حفظ المورد — حاول مجدداً")
                             )
                             return@launch
@@ -2201,7 +2232,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                 } catch (e: Exception) {
                                     viewModel.showMessage(
                                         e.message?.takeIf { it.isNotBlank() }
-                                            ?.let { tr(it) }
+                                            ?.let { trRepo(it) }
                                             ?: tr("تعذّر حذف المورد — حاول مجدداً")
                                     )
                                     return@launch
@@ -2249,7 +2280,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         } catch (e: Exception) {
                             viewModel.showMessage(
                                 e.message?.takeIf { it.isNotBlank() }
-                                    ?.let { tr(it) }
+                                    ?.let { trRepo(it) }
                                     ?: tr("تعذّر تسجيل دفعة المورد — حاول مجدداً")
                             )
                             return@launch
@@ -2289,7 +2320,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         } catch (e: Exception) {
                             viewModel.showMessage(
                                 e.message?.takeIf { it.isNotBlank() }
-                                    ?.let { tr(it) }
+                                    ?.let { trRepo(it) }
                                     ?: tr("تعذّر استلام المشتريات — حاول مجدداً")
                             )
                             return@launch

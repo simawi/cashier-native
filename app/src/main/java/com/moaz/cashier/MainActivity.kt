@@ -3,8 +3,11 @@ package com.moaz.cashier
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -27,7 +30,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -114,12 +120,14 @@ import com.moaz.cashier.ui.screens.DashboardAction
 import com.moaz.cashier.ui.screens.DashboardScreen
 import com.moaz.cashier.ui.screens.ExpensesScreen
 import com.moaz.cashier.ui.screens.BlockedAccountScreen
+import com.moaz.cashier.ui.screens.CheckingMembershipScreen
 import com.moaz.cashier.ui.screens.ManagerSetupScreen
 import com.moaz.cashier.ui.screens.ProductsScreen
 import com.moaz.cashier.ui.screens.ReportsScreen
 import com.moaz.cashier.ui.screens.SalesHistoryScreen
 import com.moaz.cashier.ui.screens.ShiftScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
+import com.moaz.cashier.ui.screens.StocktakeScreen
 import com.moaz.cashier.ui.screens.SplashScreen
 import com.moaz.cashier.ui.screens.VerifyEmailScreen
 import com.moaz.cashier.ui.theme.CashierTheme
@@ -149,6 +157,22 @@ class MainActivity : ComponentActivity() {
     )
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Edge-to-edge (v1.10.15): the app background/top bar extend
+        // under transparent status and navigation bars on every
+        // screen — no grey system strip. Bar icon contrast is then
+        // driven by the app theme (CashierTheme SideEffect) and by
+        // the splash while it shows, so light/dark overrides and
+        // the black splash all keep readable icons. Content insets
+        // are handled by the Material3 bars/Scaffolds below
+        // (TopAppBar statusBars, NavigationBar navigationBars).
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.auto(
+                AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT
+            )
+        )
         setContent {
             // Adaptive UI (v1.7.0): the window width class drives the
             // layout of every screen (Compact = phone, Medium = foldable /
@@ -214,14 +238,31 @@ class MainActivity : ComponentActivity() {
                                 VerifyEmailScreen(viewModel, state.email)
                             }
                         }
+                        is AccountState.CheckingMembership -> {
+                            GateScaffold(snackbarHostState) {
+                                CheckingMembershipScreen(
+                                    viewModel, state.email
+                                )
+                            }
+                        }
                         is AccountState.NeedsManagerSetup -> {
                             GateScaffold(snackbarHostState) {
-                                ManagerSetupScreen(viewModel, state.email)
+                                ManagerSetupScreen(
+                                    viewModel,
+                                    state.email,
+                                    membershipChecked =
+                                        state.membershipChecked,
+                                    checkMessage = state.checkMessage
+                                )
                             }
                         }
                         is AccountState.Blocked -> {
                             GateScaffold(snackbarHostState) {
-                                BlockedAccountScreen(viewModel, state.message)
+                                BlockedAccountScreen(
+                                    viewModel,
+                                    state.message,
+                                    canRetry = state.canRetry
+                                )
                             }
                         }
                         is AccountState.Ready -> {
@@ -245,6 +286,9 @@ class MainActivity : ComponentActivity() {
                                 mutableIntStateOf(0)
                             }
                             var expenseAddSignal by rememberSaveable {
+                                mutableIntStateOf(0)
+                            }
+                            var expiryFilterSignal by rememberSaveable {
                                 mutableIntStateOf(0)
                             }
                             var showLogoutConfirm by rememberSaveable {
@@ -388,6 +432,11 @@ class MainActivity : ComponentActivity() {
                                 topBar = {
                                   Column {
                                     TopAppBar(
+                                        // Background extends under the
+                                        // transparent status bar; the
+                                        // bar content is padded by the
+                                        // status-bar inset.
+                                        windowInsets = WindowInsets.statusBars,
                                         colors = TopAppBarDefaults.topAppBarColors(
                                             containerColor =
                                                 MaterialTheme.colorScheme.surface,
@@ -494,7 +543,8 @@ class MainActivity : ComponentActivity() {
                                             SyncStatusPill(
                                                 syncing = syncing,
                                                 pendingCount = pendingSync,
-                                                isManager = isManager,
+                                                isManager = isManager ||
+                                                    user.ownerUid.isNotBlank(),
                                                 compact = isCompact
                                             )
                                             if (isManager) {
@@ -534,6 +584,11 @@ class MainActivity : ComponentActivity() {
                                                 .outlineVariant.copy(alpha = 0.6f)
                                         )
                                         NavigationBar(
+                                            // Surface extends under the
+                                            // transparent navigation bar;
+                                            // items sit above its inset.
+                                            windowInsets =
+                                                WindowInsets.navigationBars,
                                             modifier = Modifier.heightIn(min = 86.dp),
                                             containerColor =
                                                 MaterialTheme.colorScheme.surface,
@@ -631,7 +686,9 @@ class MainActivity : ComponentActivity() {
                                         // destinations as the bottom bar.
                                         NavigationRail(
                                             containerColor =
-                                                MaterialTheme.colorScheme.surface
+                                                MaterialTheme.colorScheme.surface,
+                                            windowInsets =
+                                                WindowInsets.statusBars
                                         ) {
                                             Spacer(modifier = Modifier.height(MzSpacing.sm))
                                             tabs.forEach { tab ->
@@ -798,6 +855,12 @@ class MainActivity : ComponentActivity() {
                                                         navigateTo("sales")
                                                     DashboardAction.OPEN_SHIFT ->
                                                         navigateTo("shift")
+                                                    DashboardAction.OPEN_STOCKTAKE ->
+                                                        navigateTo("stocktake")
+                                                    DashboardAction.OPEN_EXPIRY -> {
+                                                        navigateTo("products")
+                                                        expiryFilterSignal++
+                                                    }
                                                 }
                                             }
                                         )
@@ -831,6 +894,22 @@ class MainActivity : ComponentActivity() {
                                             openEditorSignal = productEditorSignal,
                                             onOpenEditorConsumed = {
                                                 productEditorSignal = 0
+                                            },
+                                            onOpenStocktake = {
+                                                navigateTo("stocktake")
+                                            },
+                                            openExpirySignal =
+                                                expiryFilterSignal,
+                                            onOpenExpiryConsumed = {
+                                                expiryFilterSignal = 0
+                                            }
+                                        )
+                                    }
+                                    composable("stocktake") {
+                                        StocktakeScreen(
+                                            viewModel = viewModel,
+                                            onBack = {
+                                                navigateTo("products")
                                             }
                                         )
                                     }
@@ -967,8 +1046,9 @@ private fun SyncStatusPill(
     isManager: Boolean,
     compact: Boolean = false
 ) {
-    // Firestore sync runs under the manager account; employees see a
-    // quiet offline pill because their changes sync from the manager.
+    // Firestore sync runs under the manager's shop UID; a linked
+    // employee syncs the same copy from their own phone. Only a
+    // legacy unlinked employee sees the quiet offline pill.
     val icon = when {
         syncing -> Icons.Filled.CloudUpload
         !isManager -> Icons.Filled.CloudOff
@@ -977,7 +1057,7 @@ private fun SyncStatusPill(
     }
     val label = when {
         syncing -> tr("جارٍ المزامنة")
-        !isManager -> tr("المزامنة من حساب المدير")
+        !isManager -> tr("غير مرتبط سحابياً بعد")
         pendingCount > 0 -> trf("%s بانتظار المزامنة", pendingCount)
         else -> tr("متزامن")
     }
@@ -1051,7 +1131,13 @@ private fun GateScaffold(
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { AppSnackbarHost(snackbarHostState) }
+        snackbarHost = { AppSnackbarHost(snackbarHostState) },
+        // Edge-to-edge: the auth gradient fills the whole screen
+        // (under both transparent bars); AuthScaffold applies
+        // status/navigation padding to its scrolling content, and
+        // the snackbar host still respects the bottom inset via
+        // Scaffold's own placement. No double padding.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { padding ->
         Box(
             modifier = Modifier

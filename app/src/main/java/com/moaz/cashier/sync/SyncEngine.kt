@@ -22,6 +22,8 @@ import com.moaz.cashier.data.Setting
 import com.moaz.cashier.data.Supplier
 import com.moaz.cashier.data.SupplierPayment
 import com.moaz.cashier.data.SettingKeys
+import com.moaz.cashier.data.Stocktake
+import com.moaz.cashier.data.StocktakeItem
 import com.moaz.cashier.data.SyncOps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -78,16 +80,20 @@ sealed class SyncResult {
  * follow the existing convention — the plural table name: products,
  * customers, sales, sale_items, expenses, payments, currencies,
  * sale_returns, sale_return_items, product_variants, product_addons,
- * promo_codes, suppliers, purchases, purchase_items, supplier_payments.
- * Outbox entityTypes for the newer tables may be singular
- * (product_variant, product_addon, promo_code, supplier, purchase,
- * purchase_item, supplier_payment); [collectionFor] pluralizes them to
- * the names above. docId is the entityId as a string — except
- * currencies, whose docId is the currency code taken from the payload.
- * Document fields are the parsed JSON payload map (numbers stay [Long]).
- * Security rules (see README) only let the signed-in owner read/write
- * shops/{their own uid}/..., so [ownerUid] must be the UID of the account
- * currently signed in to Firebase Auth on this device.
+ * promo_codes, suppliers, purchases, purchase_items, supplier_payments,
+ * stocktakes, stocktake_items, settings. Outbox entityTypes for the
+ * newer tables may be singular (product_variant, product_addon,
+ * promo_code, supplier, purchase, purchase_item, supplier_payment,
+ * stocktake, stocktake_item, setting); [collectionFor] pluralizes
+ * them to the names above. docId is the entityId as a string — except
+ * currencies (docId = currency code) and settings (docId = setting
+ * key, only [SettingKeys.SYNCED_KEYS] shop-wide keys), both taken
+ * from the payload. Document fields are the parsed JSON payload map
+ * (numbers stay [Long]).
+ * Security rules (see README) let the owner AND any active member of
+ * the shop (memberships/{uid}.ownerUid == ownerUid, v1.10.15) read
+ * and write shops/{ownerUid}/..., so employees sync the same shop
+ * data under the manager's UID from their own phones.
  *
  * Firestore offline persistence is left at its default (enabled). A write
  * that times out here may therefore still land on the server later; that is
@@ -296,6 +302,12 @@ class SyncEngine(private val db: AppDatabase) {
                 if (!code.isNullOrBlank()) {
                     keys.add(collection to currencyKey(code))
                 }
+            } else if (collection == "settings") {
+                val payload = JsonUtil.parse(entry.payload) as? Map<*, *>
+                val key = payload?.get("key") as? String
+                if (!key.isNullOrBlank()) {
+                    keys.add(collection to currencyKey(key))
+                }
             } else {
                 keys.add(collection to entry.entityId)
             }
@@ -328,6 +340,9 @@ class SyncEngine(private val db: AppDatabase) {
             "currency" -> "currencies"
             "sale_return" -> "sale_returns"
             "sale_return_item" -> "sale_return_items"
+            "stocktake" -> "stocktakes"
+            "stocktake_item" -> "stocktake_items"
+            "setting" -> "settings"
             else -> entityType
         }
 
@@ -338,11 +353,14 @@ class SyncEngine(private val db: AppDatabase) {
      * no usable code.
      */
     private fun docIdFor(collection: String, entityId: Long, payload: Map<*, *>?): String? =
-        if (collection == "currencies") {
-            (payload?.get("code") as? String)?.takeIf { it.isNotBlank() }
-                ?: entityId.takeIf { it != 0L }?.toString()
-        } else {
-            entityId.toString()
+        when (collection) {
+            "currencies" ->
+                (payload?.get("code") as? String)?.takeIf { it.isNotBlank() }
+                    ?: entityId.takeIf { it != 0L }?.toString()
+            "settings" ->
+                (payload?.get("key") as? String)
+                    ?.takeIf { it in SettingKeys.SYNCED_KEYS }
+            else -> entityId.toString()
         }
 
     /** True for failures that say nothing about this row's validity. */
@@ -372,9 +390,9 @@ class SyncEngine(private val db: AppDatabase) {
             notEnabled ->
                 tr("المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console")
             code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
-                tr("انتهت جلسة تسجيل الدخول — سجّل الدخول بحساب المدير ثم أعد المزامنة")
+                tr("انتهت جلسة تسجيل الدخول — سجّل الدخول مجدداً ثم أعد المزامنة")
             code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                tr("رفض Firestore الوصول — تأكد أن قواعد الأمان منشورة وأنك مسجّل بحساب المدير المالك")
+                tr("رفض Firestore الوصول — تأكد أن قواعد الأمان الجديدة منشورة في Firebase Console")
             code == FirebaseFirestoreException.Code.UNAVAILABLE ->
                 OFFLINE_MESSAGE
             code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
@@ -406,6 +424,13 @@ class SyncEngine(private val db: AppDatabase) {
                 ) {
                     continue
                 }
+            } else if (collection == "settings") {
+                val key = row.stringField("key")
+                if (key != null &&
+                    (collection to currencyKey(key)) in pendingKeys
+                ) {
+                    continue
+                }
             } else {
                 val rowId = row.longField("id", 0)
                 // A document without a real local id would insert a fresh
@@ -415,6 +440,17 @@ class SyncEngine(private val db: AppDatabase) {
             }
             try {
                 when (collection) {
+                    "settings" -> {
+                        // Only shop-wide keys are accepted from the
+                        // cloud; device-local settings (language,
+                        // printer, logo path...) can never be
+                        // overwritten by a pulled document.
+                        val key = row.stringField("key") ?: continue
+                        if (key !in SettingKeys.SYNCED_KEYS) continue
+                        db.settingDao().upsert(
+                            Setting(key, row.stringField("value") ?: "")
+                        )
+                    }
                     "currencies" -> db.currencyDao().upsert(
                         CurrencyRate(
                             code = row.stringField("code") ?: continue,
@@ -437,7 +473,8 @@ class SyncEngine(private val db: AppDatabase) {
                             stock = row.intField("stock", 0),
                             lowStockThreshold = row.intField("lowStockThreshold", 5),
                             soldByWeight = row.boolField("soldByWeight"),
-                            scaleCode = row.stringField("scaleCode") ?: ""
+                            scaleCode = row.stringField("scaleCode") ?: "",
+                            expiryDate = row.longFieldOrNull("expiryDate")
                         )
                     )
                     "customers" -> db.customerDao().upsert(
@@ -445,7 +482,10 @@ class SyncEngine(private val db: AppDatabase) {
                             id = row.longField("id", 0),
                             name = row.stringField("name") ?: continue,
                             phone = row.stringField("phone") ?: "",
-                            note = row.stringField("note") ?: ""
+                            note = row.stringField("note") ?: "",
+                            loyaltyPoints =
+                                row.longField("loyaltyPoints", 0)
+                                    .coerceAtLeast(0L)
                         )
                     )
                     "sales" -> db.saleDao().upsertSale(
@@ -465,6 +505,12 @@ class SyncEngine(private val db: AppDatabase) {
                             soldByName = row.stringField("soldByName") ?: "",
                             promoCode = row.stringField("promoCode") ?: "",
                             promoDiscountMinor = row.longField("promoDiscountMinor", 0),
+                            loyaltyDiscountMinor =
+                                row.longField("loyaltyDiscountMinor", 0),
+                            loyaltyPointsRedeemed =
+                                row.longField("loyaltyPointsRedeemed", 0),
+                            loyaltyPointsEarned =
+                                row.longField("loyaltyPointsEarned", 0),
                             voided = row.boolField("voided"),
                             createdAt = row.longField("createdAt", System.currentTimeMillis())
                         )
@@ -518,6 +564,10 @@ class SyncEngine(private val db: AppDatabase) {
                             reason = row.stringField("reason") ?: "",
                             createdByName = row.stringField("createdByName") ?: "",
                             shiftId = row.longFieldOrNull("shiftId"),
+                            loyaltyPointsDeducted =
+                                row.longField("loyaltyPointsDeducted", 0),
+                            loyaltyPointsRestored =
+                                row.longField("loyaltyPointsRestored", 0),
                             createdAt = row.longField("createdAt", System.currentTimeMillis())
                         )
                     )
@@ -616,6 +666,33 @@ class SyncEngine(private val db: AppDatabase) {
                             )
                         )
                     )
+                    "stocktakes" -> db.stocktakeDao().upsert(
+                        Stocktake(
+                            id = row.longField("id", 0),
+                            createdByName =
+                                row.stringField("createdByName") ?: "",
+                            note = row.stringField("note") ?: "",
+                            createdAt = row.longField(
+                                "createdAt", System.currentTimeMillis()
+                            ),
+                            appliedAt = row.longFieldOrNull("appliedAt"),
+                            appliedByName =
+                                row.stringField("appliedByName") ?: ""
+                        )
+                    )
+                    "stocktake_items" -> db.stocktakeDao().upsertItems(
+                        listOf(
+                            StocktakeItem(
+                                id = row.longField("id", 0),
+                                stocktakeId = row.longField("stocktakeId", 0),
+                                productId = row.longField("productId", 0),
+                                productName =
+                                    row.stringField("productName") ?: "",
+                                expectedQty = row.intField("expectedQty", 0),
+                                countedQty = row.intField("countedQty", 0)
+                            )
+                        )
+                    )
                     else -> continue
                 }
                 applied++
@@ -667,11 +744,12 @@ class SyncEngine(private val db: AppDatabase) {
     companion object {
         /** Pull order respects references (sales before their items). */
         private val PULL_COLLECTIONS = listOf(
-            "currencies", "products", "product_variants", "product_addons",
-            "customers", "promo_codes", "suppliers",
+            "settings", "currencies", "products", "product_variants",
+            "product_addons", "customers", "promo_codes", "suppliers",
             "sales", "sale_items", "expenses", "payments",
             "sale_returns", "sale_return_items",
-            "purchases", "purchase_items", "supplier_payments"
+            "purchases", "purchase_items", "supplier_payments",
+            "stocktakes", "stocktake_items"
         )
 
         /** Outbox rows pushed per batch; batches repeat until drained. */
@@ -689,7 +767,8 @@ class SyncEngine(private val db: AppDatabase) {
         /** Per-call network timeout so offline sync never hangs the UI. */
         private const val NETWORK_TIMEOUT_MS = 20_000L
 
-        private val OFFLINE_MESSAGE =
-            tr("لا يوجد اتصال بالإنترنت — ستتم المزامنة لاحقاً")
+        // Getter, not a cached val: language can switch at runtime.
+        private val OFFLINE_MESSAGE: String
+            get() = tr("لا يوجد اتصال بالإنترنت — ستتم المزامنة لاحقاً")
     }
 }

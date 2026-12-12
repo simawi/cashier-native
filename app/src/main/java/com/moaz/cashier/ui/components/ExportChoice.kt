@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.util.CsvExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +116,7 @@ fun ExportChoiceHost(
             } catch (e: Exception) {
                 busy = false
                 currentOnMessage(
-                    e.message?.takeIf { it.isNotBlank() }?.let { tr(it) }
+                    e.message?.takeIf { it.isNotBlank() }?.let { trRepo(it) }
                         ?: request.failureMessage
                         ?: tr("تعذّر إنشاء الملف — حاول مجدداً")
                 )

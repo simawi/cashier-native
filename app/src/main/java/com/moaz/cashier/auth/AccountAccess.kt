@@ -14,6 +14,11 @@ import com.moaz.cashier.data.User
  *  - mapped + disabled    -> blocked, ask the manager
  *  - unmapped, shop has a manager -> not linked to this shop
  *  - unmapped, no manager yet     -> first run: become the manager
+ *
+ * Since v1.10.15 an unmapped account first checks its cloud shop
+ * membership / invite (memberships/{uid}, invites/{email}) before
+ * this local decision is applied, so an employee finds their shop
+ * on any phone; see CashierViewModel.resolveAccountState.
  */
 sealed interface AccountDecision {
     data class Enter(val user: User) : AccountDecision
@@ -57,11 +62,37 @@ sealed interface AccountState {
     /** Signed in, email not confirmed yet. */
     data class NeedsVerification(val email: String) : AccountState
 
-    /** First run: verified account, no manager on this device yet. */
-    data class NeedsManagerSetup(val email: String) : AccountState
+    /**
+     * Verified account with no local mapping: checking its cloud
+     * shop membership / invite before deciding (v1.10.15).
+     */
+    data class CheckingMembership(val email: String) : AccountState
 
-    /** Verified account that may not enter (disabled / not linked). */
-    data class Blocked(val message: String) : AccountState
+    /**
+     * First run: verified account, no manager on this device yet.
+     * [membershipChecked] is true only when the online membership /
+     * invite check confirmed this account belongs to no shop; when
+     * false (offline / check failed) creating a new shop requires
+     * the explicit «إنشاء محل جديد» choice on the setup screen, so
+     * an employee can never accidentally become manager of an empty
+     * shop because the check could not run.
+     */
+    data class NeedsManagerSetup(
+        val email: String,
+        val membershipChecked: Boolean = true,
+        val checkMessage: String? = null
+    ) : AccountState
+
+    /**
+     * Verified account that may not enter (disabled / not linked /
+     * membership check could not run). [canRetry] shows the
+     * re-check button (e.g. after the manager links the account or
+     * connectivity returns).
+     */
+    data class Blocked(
+        val message: String,
+        val canRetry: Boolean = true
+    ) : AccountState
 
     /** Inside the app with this user's role. */
     data class Ready(val user: User) : AccountState

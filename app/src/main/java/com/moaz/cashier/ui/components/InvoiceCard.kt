@@ -84,6 +84,7 @@ fun InvoiceCard(
     sale: Sale,
     items: List<SaleItem>,
     customerName: String?,
+    customerPointsBalance: Long? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -133,7 +134,11 @@ fun InvoiceCard(
                 Spacer(modifier = Modifier.height(10.dp))
                 DashedDivider()
                 Spacer(modifier = Modifier.height(10.dp))
-                InvoiceTotals(sale = sale, currency = currency)
+                InvoiceTotals(
+                    sale = sale,
+                    currency = currency,
+                    customerPointsBalance = customerPointsBalance
+                )
                 Spacer(modifier = Modifier.height(16.dp))
                 // «مع خالص الشكر» has no Translations entry yet, so
                 // this uses the existing thank-you key (see report).
@@ -144,6 +149,31 @@ fun InvoiceCard(
                     color = readableSemanticColor(MzColors.Primary),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
+                )
+            }
+            // Terms & instructions in small text at the bottom of
+            // the invoice, directly above the footer band (owner
+            // note). Header/footer bands span the full card width
+            // edge-to-edge; only this strip keeps inner padding.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant
+                        .copy(alpha = 0.6f)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = tr("القواعد والتعليمات:") + " " + tr(
+                        "لا يمكن استرجاع أو استبدال البضائع بعد مرور 14 يوماً من تاريخ الشراء إلا في حالة وجود عيب مصنعي. يجب إحضار الفاتورة الأصلية عند الاسترجاع أو الاستبدال."
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             InvoiceFooter(phone = phone)
@@ -521,16 +551,24 @@ private fun InvoiceItemRow(
  * agree.
  */
 @Composable
-private fun InvoiceTotals(sale: Sale, currency: CurrencyInfo) {
+private fun InvoiceTotals(
+    sale: Sale,
+    currency: CurrencyInfo,
+    customerPointsBalance: Long? = null
+) {
     TotalRow(
         label = tr("المجموع الفرعي"),
         minor = sale.subtotalMinor,
         currency = currency
     )
-    if (sale.discountMinor > 0) {
+    // discountMinor is the total: manual + promo + loyalty.
+    val manualDiscountMinor = (sale.discountMinor -
+        sale.promoDiscountMinor - sale.loyaltyDiscountMinor)
+        .coerceAtLeast(0L)
+    if (manualDiscountMinor > 0) {
         TotalRow(
             label = tr("الخصم"),
-            minor = -sale.discountMinor,
+            minor = -manualDiscountMinor,
             currency = currency,
             color = readableSemanticColor(MzColors.Success)
         )
@@ -543,6 +581,17 @@ private fun InvoiceTotals(sale: Sale, currency: CurrencyInfo) {
                 tr("خصم الكود")
             },
             minor = -sale.promoDiscountMinor,
+            currency = currency,
+            color = readableSemanticColor(MzColors.Success)
+        )
+    }
+    if (sale.loyaltyDiscountMinor > 0) {
+        TotalRow(
+            label = trf(
+                "خصم نقاط الولاء (%s نقطة)",
+                sale.loyaltyPointsRedeemed
+            ),
+            minor = -sale.loyaltyDiscountMinor,
             currency = currency,
             color = readableSemanticColor(MzColors.Success)
         )
@@ -629,6 +678,28 @@ private fun InvoiceTotals(sale: Sale, currency: CurrencyInfo) {
             bold = true
         )
     }
+    if (sale.loyaltyPointsEarned > 0) {
+        TotalRow(
+            label = tr("نقاط ولاء مكتسبة"),
+            minor = sale.loyaltyPointsEarned,
+            currency = currency,
+            color = readableSemanticColor(MzColors.Success),
+            points = true
+        )
+    }
+    if (customerPointsBalance != null &&
+        (sale.loyaltyPointsEarned > 0 ||
+            sale.loyaltyPointsRedeemed > 0 ||
+            customerPointsBalance > 0)
+    ) {
+        TotalRow(
+            label = tr("رصيد نقاط الولاء"),
+            minor = customerPointsBalance,
+            currency = currency,
+            bold = true,
+            points = true
+        )
+    }
 }
 
 @Composable
@@ -638,7 +709,8 @@ private fun TotalRow(
     currency: CurrencyInfo,
     color: Color = Color.Unspecified,
     bold: Boolean = false,
-    indented: Boolean = false
+    indented: Boolean = false,
+    points: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -661,16 +733,29 @@ private fun TotalRow(
             },
             modifier = Modifier.weight(1f)
         )
-        MoneyText(
-            minor = minor,
-            currency = currency,
-            style = if (bold) {
-                MaterialTheme.typography.titleSmall
-            } else {
-                MaterialTheme.typography.bodyLarge
-            },
-            color = color
-        )
+        if (points) {
+            Text(
+                text = trf("%s نقطة", minor),
+                style = if (bold) {
+                    MaterialTheme.typography.titleSmall
+                } else {
+                    MaterialTheme.typography.bodyLarge
+                },
+                fontWeight = FontWeight.Bold,
+                color = color
+            )
+        } else {
+            MoneyText(
+                minor = minor,
+                currency = currency,
+                style = if (bold) {
+                    MaterialTheme.typography.titleSmall
+                } else {
+                    MaterialTheme.typography.bodyLarge
+                },
+                color = color
+            )
+        }
     }
 }
 

@@ -22,7 +22,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.ColumnScope
@@ -167,10 +168,21 @@ fun EditorSheet(
             decorFitsSystemWindows = false
         )
     ) {
+        // Edge-to-edge dialog: the scrim covers the FULL screen
+        // including under the transparent status bar; only the
+        // sheet height is capped below the status-bar inset, and
+        // the sheet column below applies ime + navigation-bar
+        // padding so the footer stays above keyboard/gesture bar.
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().statusBarsPadding()
+            modifier = Modifier.fillMaxSize()
         ) {
-            val maxSheetHeight = maxHeight * 0.96f
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val statusBarTop = with(density) {
+                WindowInsets.statusBars.getTop(density).toDp()
+            }
+            val maxSheetHeight =
+                ((maxHeight - statusBarTop) * 0.96f)
+                    .coerceAtLeast(0.dp)
             Box(
                 modifier = Modifier
                     .fillMaxSize()

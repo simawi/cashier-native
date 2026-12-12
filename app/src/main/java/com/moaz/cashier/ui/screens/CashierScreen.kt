@@ -48,6 +48,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Stars
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -114,6 +116,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.moaz.cashier.data.CartLine
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.HeldCart
+import com.moaz.cashier.data.LoyaltyMath
 import com.moaz.cashier.data.Product
 import com.moaz.cashier.data.ProductAddon
 import com.moaz.cashier.data.ProductVariant
@@ -126,6 +129,7 @@ import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.LocalWindowWidthClass
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.CalculatorDialog
 import com.moaz.cashier.ui.components.EditorSheet
 import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.AppTextField
@@ -184,6 +188,7 @@ fun CashierScreen(
     val pendingSelection by viewModel.pendingSelection.collectAsState()
     val pendingWeightProduct by viewModel.pendingWeightProduct.collectAsState()
     val appliedPromo by viewModel.appliedPromo.collectAsState()
+    val loyaltySettings by viewModel.loyaltySettings.collectAsState()
     val promoError by viewModel.promoError.collectAsState()
 
     var query by rememberSaveable { mutableStateOf("") }
@@ -192,6 +197,10 @@ fun CashierScreen(
     var paidText by rememberSaveable { mutableStateOf("") }
     var discountText by rememberSaveable { mutableStateOf("") }
     var selectedCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var redeemPointsText by rememberSaveable { mutableStateOf("") }
+    var invoicePointsBalance by remember {
+        mutableStateOf<Long?>(null)
+    }
     var invoiceText by rememberSaveable { mutableStateOf<String?>(null) }
     // Snapshot of the just-completed sale for printing (the dialog itself
     // only holds the invoice text; the cart is cleared on success).
@@ -219,6 +228,8 @@ fun CashierScreen(
     var splitTransferText by rememberSaveable { mutableStateOf("") }
     var splitCreditText by rememberSaveable { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
+    var showCalculator by remember { mutableStateOf(false) }
+    var calculatorForPaid by remember { mutableStateOf(false) }
     var showManualBarcode by remember { mutableStateOf(false) }
     var manualBarcodeText by remember { mutableStateOf("") }
     var showHoldDialog by remember { mutableStateOf(false) }
@@ -300,7 +311,42 @@ fun CashierScreen(
     val cartItemCount = cart.sumOf { it.quantity }
     val subtotalMinor = viewModel.cartSubtotalMinor()
     val promoDiscountMinor = viewModel.promoDiscountMinor()
-    val totalMinor = viewModel.cartTotalMinor()
+    // Loyalty redemption: discount capped by the selected
+    // customer's balance and the amount due after manual/promo
+    // discounts. The repository re-validates inside its
+    // transaction; invalid/excessive input blocks the sale below
+    // instead of silently changing the amount.
+    val totalBeforeLoyaltyMinor = viewModel.cartTotalMinor()
+    val selectedCustomer = customers.firstOrNull {
+        it.id == selectedCustomerId
+    }
+    val redeemParsed = redeemPointsText.trim().toLongOrNull()
+    val redeemInvalid = redeemPointsText.isNotBlank() &&
+        (redeemParsed == null || redeemParsed < 0L)
+    val maxRedeemablePoints = if (selectedCustomer != null) {
+        LoyaltyMath.maxRedeemablePoints(
+            loyaltySettings,
+            selectedCustomer.loyaltyPoints,
+            totalBeforeLoyaltyMinor
+        )
+    } else {
+        0L
+    }
+    val redeemPoints = if (redeemInvalid) {
+        0L
+    } else {
+        minOf(redeemParsed ?: 0L, maxRedeemablePoints)
+    }
+    val loyaltyDiscountMinor = LoyaltyMath.redeemDiscountMinor(
+        loyaltySettings, redeemPoints, totalBeforeLoyaltyMinor
+    )
+    val totalMinor = (totalBeforeLoyaltyMinor - loyaltyDiscountMinor)
+        .coerceAtLeast(0L)
+    val earnPreviewPoints = if (selectedCustomer != null) {
+        LoyaltyMath.earnedPoints(loyaltySettings, totalMinor)
+    } else {
+        0L
+    }
     val paidMinor = MoneyMath.parse(paidText, baseCurrency.digits) ?: 0L
     val changeMinor = SaleCalculator.change(paidMinor, totalMinor)
     val remainingMinor = (totalMinor - paidMinor).coerceAtLeast(0L)
@@ -367,6 +413,21 @@ fun CashierScreen(
             message = tr("راجع مبالغ الدفع المقسّم — أدخلها بالأرقام فقط")
             return@completeSale
         }
+        if (redeemInvalid) {
+            message = tr("عدد نقاط الاستبدال غير صحيح — أدخله بالأرقام فقط")
+            return@completeSale
+        }
+        if ((redeemParsed ?: 0L) > 0L && selectedCustomerId == null) {
+            message = tr("اختر العميل أولاً لاستبدال نقاط الولاء")
+            return@completeSale
+        }
+        if ((redeemParsed ?: 0L) > maxRedeemablePoints) {
+            message = trf(
+                "أقصى نقاط يمكن استبدالها في هذه الفاتورة هو %s نقطة",
+                maxRedeemablePoints
+            )
+            return@completeSale
+        }
         if (method == "credit" && selectedCustomerId == null) {
             message = tr("اختر العميل أولاً لإتمام البيع بالدين")
             return@completeSale
@@ -417,8 +478,19 @@ fun CashierScreen(
             it.id == selectedCustomerId
         }?.name
         val subtotalSnapshot = subtotalMinor
-        val discountSnapshot = discountMinorState
+        val manualDiscountSnapshot = discountMinorState
             .coerceIn(0L, subtotalMinor)
+        // Sale.discountMinor is the TOTAL discount (manual + promo
+        // + loyalty); renderers derive each part from it.
+        val discountSnapshot = manualDiscountSnapshot +
+            promoDiscountMinor + loyaltyDiscountMinor
+        val loyaltyDiscountSnapshot = loyaltyDiscountMinor
+        val loyaltyRedeemedSnapshot = redeemPoints
+        val loyaltyEarnedSnapshot = earnPreviewPoints
+        val pointsBalanceSnapshot = selectedCustomer?.let {
+            (it.loyaltyPoints - redeemPoints + earnPreviewPoints)
+                .coerceAtLeast(0L)
+        }
         val promoCodeSnapshot = if (promoDiscountMinor > 0L) {
             appliedPromo?.code ?: ""
         } else {
@@ -435,7 +507,8 @@ fun CashierScreen(
             paidMinor = paidAmount,
             cashPaidMinor = cashPaidAmount,
             transferPaidMinor = transferPaidAmount,
-            creditMinor = creditAmount
+            creditMinor = creditAmount,
+            loyaltyPointsRedeemed = loyaltyRedeemedSnapshot
         ) { saleId ->
             completingSale = false
             if (saleId > 0) {
@@ -448,6 +521,9 @@ fun CashierScreen(
                     discountMinor = discountSnapshot,
                     promoCode = promoCodeSnapshot,
                     promoDiscountMinor = promoDiscountSnapshot,
+                    loyaltyDiscountMinor = loyaltyDiscountSnapshot,
+                    loyaltyPointsRedeemed = loyaltyRedeemedSnapshot,
+                    loyaltyPointsEarned = loyaltyEarnedSnapshot,
                     totalMinor = totalSnapshot,
                     paidMinor = paidAmount,
                     cashPaidMinor = cashPaidAmount,
@@ -481,6 +557,8 @@ fun CashierScreen(
                     )
                 }
                 invoiceCustomerName = customerNameSnapshot
+                invoicePointsBalance = pointsBalanceSnapshot
+                redeemPointsText = ""
                 paidText = ""
                 splitCashText = ""
                 splitTransferText = ""
@@ -536,6 +614,14 @@ fun CashierScreen(
                     addons = allAddons,
                     onOpenSalesHistory = onOpenSalesHistory,
                     onOpenShift = onOpenShift,
+            onOpenCalculator = {
+                calculatorForPaid = false
+                showCalculator = true
+            },
+                    onOpenCalculator = {
+                        calculatorForPaid = false
+                        showCalculator = true
+                    },
                     onCheckout = {
                         message = null
                         showCheckout = true
@@ -602,6 +688,28 @@ fun CashierScreen(
                         onSplitCashChange = { splitCashText = sanitizeMoneyInput(it) },
                         onSplitTransferChange = { splitTransferText = sanitizeMoneyInput(it) },
                         onSplitCreditChange = { splitCreditText = sanitizeMoneyInput(it) },
+                        loyaltyEnabled = loyaltySettings.enabled,
+                        customerPointsBalance =
+                            selectedCustomer?.loyaltyPoints,
+                        redeemPointsText = redeemPointsText,
+                        maxRedeemablePoints = maxRedeemablePoints,
+                        loyaltyDiscountMinor = loyaltyDiscountMinor,
+                        earnPreviewPoints = earnPreviewPoints,
+                        pointValueMinor =
+                            loyaltySettings.pointValueMinor,
+                        onRedeemPointsChange = {
+                            redeemPointsText = it.filter { ch ->
+                                ch.isDigit()
+                            }
+                        },
+                        onUseMaxRedeem = {
+                            redeemPointsText =
+                                maxRedeemablePoints.toString()
+                        },
+                        onClearCustomer = {
+                            selectedCustomerId = null
+                            redeemPointsText = ""
+                        },
                         onPickCustomer = { showCustomerPicker = true },
                         onSelectDisplayCurrency = { viewModel.setDisplayCurrency(it) },
                         onDecrease = { viewModel.changeQuantity(it, -1) },
@@ -609,6 +717,10 @@ fun CashierScreen(
                         onRemove = { viewModel.removeFromCart(it) },
                         onCompleteSale = onCompleteSale,
                         completingSale = completingSale,
+                        onOpenCalculator = {
+                            calculatorForPaid = true
+                            showCalculator = true
+                        },
                         onHold = onHoldInvoice
                     )
                 }
@@ -700,6 +812,28 @@ fun CashierScreen(
                     onSplitCashChange = { splitCashText = sanitizeMoneyInput(it) },
                     onSplitTransferChange = { splitTransferText = sanitizeMoneyInput(it) },
                     onSplitCreditChange = { splitCreditText = sanitizeMoneyInput(it) },
+                    loyaltyEnabled = loyaltySettings.enabled,
+                    customerPointsBalance =
+                        selectedCustomer?.loyaltyPoints,
+                    redeemPointsText = redeemPointsText,
+                    maxRedeemablePoints = maxRedeemablePoints,
+                    loyaltyDiscountMinor = loyaltyDiscountMinor,
+                    earnPreviewPoints = earnPreviewPoints,
+                    pointValueMinor =
+                        loyaltySettings.pointValueMinor,
+                    onRedeemPointsChange = {
+                        redeemPointsText = it.filter { ch ->
+                            ch.isDigit()
+                        }
+                    },
+                    onUseMaxRedeem = {
+                        redeemPointsText =
+                            maxRedeemablePoints.toString()
+                    },
+                    onClearCustomer = {
+                        selectedCustomerId = null
+                        redeemPointsText = ""
+                    },
                     onPickCustomer = { showCustomerPicker = true },
                     onSelectDisplayCurrency = { viewModel.setDisplayCurrency(it) },
                     onDecrease = { viewModel.changeQuantity(it, -1) },
@@ -707,6 +841,10 @@ fun CashierScreen(
                     onRemove = { viewModel.removeFromCart(it) },
                     onCompleteSale = onCompleteSale,
                     completingSale = completingSale,
+                    onOpenCalculator = {
+                        calculatorForPaid = true
+                        showCalculator = true
+                    },
                     onHold = onHoldInvoice
                 )
             }
@@ -723,9 +861,22 @@ fun CashierScreen(
         )
     }
 
+    if (showCalculator) {
+        CalculatorDialog(
+            onDismiss = { showCalculator = false },
+            onUseResult = if (calculatorForPaid) {
+                { result -> paidText = sanitizeMoneyInput(result) }
+            } else {
+                null
+            },
+            onMessage = { viewModel.showMessage(it) }
+        )
+    }
+
     if (showManualBarcode) {
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             onDismissRequest = { showManualBarcode = false },
             title = {
                 Text(
@@ -819,6 +970,7 @@ fun CashierScreen(
     if (showHoldDialog) {
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             onDismissRequest = { showHoldDialog = false },
             title = {
                 Text(tr("تعليق الفاتورة"), modifier = Modifier.fillMaxWidth())
@@ -855,6 +1007,7 @@ fun CashierScreen(
                     splitTransferText = ""
                     splitCreditText = ""
                     discountText = ""
+                    redeemPointsText = ""
                     selectedCustomerId = null
                     message = null
                     showHoldDialog = false
@@ -1003,6 +1156,8 @@ fun CashierScreen(
                                                 viewModel.resumeHeldCart(held) {
                                                     customerId ->
                                                     selectedCustomerId = customerId
+                                                    redeemPointsText = ""
+
                                                 }
                                                 paidText = ""
                                                 splitCashText = ""
@@ -1065,6 +1220,8 @@ fun CashierScreen(
                     pendingResume = null
                     viewModel.resumeHeldCart(held) { customerId ->
                         selectedCustomerId = customerId
+                        redeemPointsText = ""
+
                     }
                     paidText = ""
                     splitCashText = ""
@@ -1087,6 +1244,7 @@ fun CashierScreen(
     if (showCustomerPicker) {
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
+            properties = DialogProperties(decorFitsSystemWindows = false),
             onDismissRequest = { showCustomerPicker = false },
             title = {
                 Text(tr("اختر العميل"), modifier = Modifier.fillMaxWidth())
@@ -1113,7 +1271,11 @@ fun CashierScreen(
                             }
                         }
                     }
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .imePadding()
+                            .verticalScroll(rememberScrollState())
+                    ) {
                         SearchField(
                             value = customerQuery,
                             onValueChange = { customerQuery = it },
@@ -1138,6 +1300,11 @@ fun CashierScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 contentPadding = PaddingValues(12.dp),
                                 onClick = {
+                                    if (selectedCustomerId !=
+                                        customer.id
+                                    ) {
+                                        redeemPointsText = ""
+                                    }
                                     selectedCustomerId = customer.id
                                     showCustomerPicker = false
                                 }
@@ -1151,6 +1318,17 @@ fun CashierScreen(
                                             style = MaterialTheme.typography.titleSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            trf(
+                                                "نقاط الولاء: %s نقطة",
+                                                customer.loyaltyPoints
+                                            ),
+                                            style = MaterialTheme
+                                                .typography.bodySmall,
+                                            color = MaterialTheme
+                                                .colorScheme
+                                                .onSurfaceVariant
                                         )
                                         if (customer.phone.isNotBlank()) {
                                             Text(
@@ -1198,6 +1376,7 @@ fun CashierScreen(
             invoicePrintSale = null
             invoicePrintItems = emptyList()
             invoiceCustomerName = null
+            invoicePointsBalance = null
         }
         // Custom dialog (v1.10.6): AlertDialog squeezed its text slot,
         // clipping the invoice card top and the PDF/share/copy row.
@@ -1276,7 +1455,9 @@ fun CashierScreen(
                                 currency = baseCurrency,
                                 sale = cardSale,
                                 items = invoicePrintItems,
-                                customerName = invoiceCustomerName
+                                customerName = invoiceCustomerName,
+                                customerPointsBalance =
+                                    invoicePointsBalance
                             )
                     } else {
                         Surface(
@@ -1428,6 +1609,7 @@ private fun ProductsPane(
     addons: List<ProductAddon>,
     onOpenSalesHistory: () -> Unit,
     onOpenShift: () -> Unit,
+    onOpenCalculator: () -> Unit = {},
     onCheckout: () -> Unit
 ) {
     // Short landscape windows: collapse the title header, the
@@ -1491,6 +1673,17 @@ private fun ProductsPane(
                                     }
                                 }
                             }
+                        }
+                        IconButton(
+                            onClick = onOpenCalculator,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Calculate,
+                                contentDescription = tr("الحاسبة"),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         StatusPill(
@@ -1682,6 +1875,16 @@ private fun CheckoutContent(
     onSplitCashChange: (String) -> Unit,
     onSplitTransferChange: (String) -> Unit,
     onSplitCreditChange: (String) -> Unit,
+    loyaltyEnabled: Boolean = false,
+    customerPointsBalance: Long? = null,
+    redeemPointsText: String = "",
+    maxRedeemablePoints: Long = 0L,
+    loyaltyDiscountMinor: Long = 0L,
+    earnPreviewPoints: Long = 0L,
+    pointValueMinor: Long = 0L,
+    onRedeemPointsChange: (String) -> Unit = {},
+    onUseMaxRedeem: () -> Unit = {},
+    onClearCustomer: () -> Unit = {},
     onPickCustomer: () -> Unit,
     onSelectDisplayCurrency: (String) -> Unit,
     onDecrease: (CartLine) -> Unit,
@@ -1689,6 +1892,7 @@ private fun CheckoutContent(
     onRemove: (CartLine) -> Unit,
     onCompleteSale: () -> Unit,
     completingSale: Boolean = false,
+    onOpenCalculator: () -> Unit = {},
     onHold: () -> Unit
 ) {
     // Reset the promo box when a sale/hold empties the cart, so a stale
@@ -2008,6 +2212,89 @@ private fun CheckoutContent(
             Spacer(modifier = Modifier.height(8.dp))
             AmountRow(tr("خصم كود الخصم"), -promoDiscountMinor, baseCurrency)
         }
+        if (loyaltyEnabled) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Stars,
+                    contentDescription = null,
+                    tint = MzColors.Accent,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    tr("نقاط الولاء"),
+                    style = MaterialTheme.typography.titleSmall
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (selectedCustomerId == null) {
+                Text(
+                    tr("اختر العميل بالأسفل ليكسب نقاطاً على هذه الفاتورة أو يستبدل رصيده خصماً."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    trf(
+                        "رصيد العميل: %s نقطة (قيمة النقطة %s)",
+                        customerPointsBalance ?: 0L,
+                        MoneyMath.format(pointValueMinor, baseCurrency)
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if ((customerPointsBalance ?: 0L) > 0L &&
+                    pointValueMinor > 0L
+                ) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppTextField(
+                            value = redeemPointsText,
+                            onValueChange = onRedeemPointsChange,
+                            label = tr("نقاط للاستبدال"),
+                            placeholder = "0",
+                            leadingIcon = Icons.Filled.Stars,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                autoCorrect = false,
+                                imeAction = ImeAction.Done
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        SecondaryButton(
+                            text = trf(
+                                "الأقصى (%s)",
+                                maxRedeemablePoints
+                            ),
+                            onClick = onUseMaxRedeem,
+                            enabled = maxRedeemablePoints > 0L
+                        )
+                    }
+                }
+                if (loyaltyDiscountMinor > 0L) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    AmountRow(
+                        tr("خصم نقاط الولاء"),
+                        -loyaltyDiscountMinor,
+                        baseCurrency
+                    )
+                }
+                if (earnPreviewPoints > 0L) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        trf(
+                            "سيكسب العميل %s نقطة على هذه الفاتورة",
+                            earnPreviewPoints
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = readableSemanticColor(MzColors.Success)
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(14.dp))
         Surface(
             shape = RoundedCornerShape(MzRadius.lg),
@@ -2116,16 +2403,33 @@ private fun CheckoutContent(
             )
         }
 
-        if (method == "credit" || (method == "split" && splitCreditMinor > 0)) {
+        if (loyaltyEnabled || method == "credit" ||
+            (method == "split" && splitCreditMinor > 0)
+        ) {
             Spacer(modifier = Modifier.height(12.dp))
+            val selectedCustomerName = customers.firstOrNull {
+                it.id == selectedCustomerId
+            }?.name
             SecondaryButton(
-                text = customers.firstOrNull {
-                    it.id == selectedCustomerId
-                }?.name ?: tr("اختر العميل للبيع بالدين"),
+                text = selectedCustomerName ?: if (
+                    method == "credit" ||
+                    (method == "split" && splitCreditMinor > 0)
+                ) {
+                    tr("اختر العميل للبيع بالدين")
+                } else {
+                    tr("اختر العميل (لنقاط الولاء)")
+                },
                 onClick = onPickCustomer,
                 modifier = Modifier.fillMaxWidth(),
                 icon = Icons.Filled.People
             )
+            if (selectedCustomerId != null && method != "credit" &&
+                splitCreditMinor <= 0L
+            ) {
+                TextButton(onClick = onClearCustomer) {
+                    Text(tr("إلغاء اختيار العميل"))
+                }
+            }
         }
 
         if (method == "split") {
@@ -2287,6 +2591,15 @@ private fun CheckoutContent(
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
                 label = { Text(tr("كامل المبلغ")) }
+            )
+            }
+            item {
+            FilterChip(
+                shape = RoundedCornerShape(MzRadius.pill),
+                selected = false,
+                onClick = onOpenCalculator,
+                modifier = Modifier.heightIn(min = 48.dp),
+                label = { Text(tr("الحاسبة")) }
             )
             }
             if (paidText.isNotBlank()) {
@@ -3048,6 +3361,7 @@ private fun WeightEntryDialog(
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
+        properties = DialogProperties(decorFitsSystemWindows = false),
         onDismissRequest = onDismiss,
         title = {
             Text(
