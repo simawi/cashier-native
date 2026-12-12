@@ -24,6 +24,10 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Sign with the debug key for now so the APK is installable and
+            // named app-release.apk. Replace with the owner's own keystore
+            // before publishing to Google Play.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
