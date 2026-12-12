@@ -89,6 +89,7 @@ dependencies {
     // ML Kit on-device barcode detection. No network needed to scan.
     val cameraXVersion = "1.3.4"
     implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("com.google.guava:guava:32.1.2-android")
     implementation("androidx.camera:camera-camera2:$cameraXVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
     implementation("androidx.camera:camera-view:$cameraXVersion")
