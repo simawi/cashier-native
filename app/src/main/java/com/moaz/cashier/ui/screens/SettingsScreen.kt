@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1039,16 +1041,108 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     com.moaz.cashier.printer.ThermalPrinter.usbDevices(context)
                 )
             }
+            var btRefreshing by remember { mutableStateOf(false) }
+            var usbRefreshing by remember { mutableStateOf(false) }
+            var btStatus by remember { mutableStateOf<String?>(null) }
+            var usbStatus by remember { mutableStateOf<String?>(null) }
+            val printerScope = rememberCoroutineScope()
+            fun reportBtRefresh() {
+                btDevices = com.moaz.cashier.printer.ThermalPrinter
+                    .pairedBluetoothDevices(context)
+                btStatus = if (btDevices.isEmpty()) {
+                    tr("تم التحديث — لا توجد أجهزة مقترنة")
+                } else {
+                    trf("تم التحديث — وُجد %s جهاز مقترن", btDevices.size)
+                }
+                viewModel.showMessage(btStatus!!)
+            }
+            fun reportUsbRefresh() {
+                usbDevices = com.moaz.cashier.printer.ThermalPrinter
+                    .usbDevices(context)
+                usbStatus = if (usbDevices.isEmpty()) {
+                    tr("تم التحديث — لا توجد طابعة USB موصلة")
+                } else {
+                    trf("تم التحديث — وُجد %s جهاز USB", usbDevices.size)
+                }
+                viewModel.showMessage(usbStatus!!)
+            }
+            val btEnableLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                val adapter = com.moaz.cashier.printer.ThermalPrinter
+                    .bluetoothAdapter(context)
+                if (adapter?.isEnabled == true) {
+                    reportBtRefresh()
+                } else {
+                    btStatus = tr("البلوتوث متوقف — شغّله وحاول مجدداً")
+                    viewModel.showMessage(btStatus!!)
+                }
+            }
             val btPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
                 if (granted) {
-                    btDevices = com.moaz.cashier.printer.ThermalPrinter
-                        .pairedBluetoothDevices(context)
+                    val adapter = com.moaz.cashier.printer.ThermalPrinter
+                        .bluetoothAdapter(context)
+                    when {
+                        adapter == null -> {
+                            btStatus = tr("هذا الجهاز لا يدعم البلوتوث")
+                            viewModel.showMessage(btStatus!!)
+                        }
+                        !adapter.isEnabled -> btEnableLauncher.launch(
+                            android.content.Intent(
+                                android.bluetooth.BluetoothAdapter
+                                    .ACTION_REQUEST_ENABLE
+                            )
+                        )
+                        else -> reportBtRefresh()
+                    }
                 } else {
-                    viewModel.showMessage(
-                        tr("إذن البلوتوث مرفوض — اسمح للتطبيق بالبلوتوث من إعدادات الهاتف")
+                    btStatus = tr(
+                        "إذن البلوتوث مرفوض — اسمح للتطبيق بالبلوتوث من إعدادات الهاتف"
                     )
+                    viewModel.showMessage(btStatus!!)
+                }
+            }
+            fun refreshBluetooth() {
+                if (btRefreshing) return
+                btRefreshing = true
+                btStatus = tr("جارٍ تحديث قائمة البلوتوث…")
+                printerScope.launch {
+                    delay(500)
+                    btRefreshing = false
+                    val adapter = com.moaz.cashier.printer.ThermalPrinter
+                        .bluetoothAdapter(context)
+                    when {
+                        adapter == null -> {
+                            btStatus = tr("هذا الجهاز لا يدعم البلوتوث")
+                            viewModel.showMessage(btStatus!!)
+                        }
+                        android.os.Build.VERSION.SDK_INT >=
+                            android.os.Build.VERSION_CODES.S &&
+                            !com.moaz.cashier.printer.ThermalPrinter
+                                .hasBluetoothPermission(context) ->
+                            btPermissionLauncher.launch(
+                                android.Manifest.permission.BLUETOOTH_CONNECT
+                            )
+                        !adapter.isEnabled -> btEnableLauncher.launch(
+                            android.content.Intent(
+                                android.bluetooth.BluetoothAdapter
+                                    .ACTION_REQUEST_ENABLE
+                            )
+                        )
+                        else -> reportBtRefresh()
+                    }
+                }
+            }
+            fun refreshUsb() {
+                if (usbRefreshing) return
+                usbRefreshing = true
+                usbStatus = tr("جارٍ تحديث قائمة USB…")
+                printerScope.launch {
+                    delay(500)
+                    usbRefreshing = false
+                    reportUsbRefresh()
                 }
             }
             SettingsSection(
@@ -1085,18 +1179,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 connection =
                                     com.moaz.cashier.printer.PrinterConnection.BLUETOOTH
                             )
-                            if (android.os.Build.VERSION.SDK_INT >=
-                                android.os.Build.VERSION_CODES.S &&
-                                !com.moaz.cashier.printer.ThermalPrinter
-                                    .hasBluetoothPermission(context)
-                            ) {
-                                btPermissionLauncher.launch(
-                                    android.Manifest.permission.BLUETOOTH_CONNECT
-                                )
-                            } else {
-                                btDevices = com.moaz.cashier.printer
-                                    .ThermalPrinter.pairedBluetoothDevices(context)
-                            }
+                            refreshBluetooth()
                         },
                         label = { Text(tr("بلوتوث")) }
                     )
@@ -1123,8 +1206,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 connection =
                                     com.moaz.cashier.printer.PrinterConnection.USB
                             )
-                            usbDevices = com.moaz.cashier.printer
-                                .ThermalPrinter.usbDevices(context)
+                            refreshUsb()
                         },
                         label = { Text("USB") }
                     )
@@ -1187,13 +1269,33 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             }
                         }
                         OutlinedButton(
-                            onClick = {
-                                btDevices = com.moaz.cashier.printer
-                                    .ThermalPrinter.pairedBluetoothDevices(context)
-                            },
+                            onClick = { refreshBluetooth() },
+                            enabled = !btRefreshing,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
-                            Text(tr("تحديث قائمة البلوتوث"))
+                            if (btRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                            }
+                            Text(
+                                if (btRefreshing) {
+                                    tr("جارٍ تحديث قائمة البلوتوث…")
+                                } else {
+                                    tr("تحديث قائمة البلوتوث")
+                                }
+                            )
+                        }
+                        btStatus?.let { status ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
                         }
                     }
                     com.moaz.cashier.printer.PrinterConnection.WIFI -> {
@@ -1302,13 +1404,33 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             }
                         }
                         OutlinedButton(
-                            onClick = {
-                                usbDevices = com.moaz.cashier.printer
-                                    .ThermalPrinter.usbDevices(context)
-                            },
+                            onClick = { refreshUsb() },
+                            enabled = !usbRefreshing,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
-                            Text(tr("تحديث قائمة USB"))
+                            if (usbRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                            }
+                            Text(
+                                if (usbRefreshing) {
+                                    tr("جارٍ تحديث قائمة USB…")
+                                } else {
+                                    tr("تحديث قائمة USB")
+                                }
+                            )
+                        }
+                        usbStatus?.let { status ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
                         }
                     }
                     com.moaz.cashier.printer.PrinterConnection.NONE -> {
