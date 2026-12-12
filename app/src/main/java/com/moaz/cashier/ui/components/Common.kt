@@ -18,6 +18,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -134,6 +141,95 @@ private fun rememberPressScale(interactionSource: MutableInteractionSource): Flo
         label = "pressScale"
     )
     return scale
+}
+
+
+/**
+ * Keyboard-safe editor sheet (v1.10.9). Material3 ModalBottomSheet in
+ * this Compose version does not deliver IME insets to its content, so
+ * the keyboard covered the phone field and save button in editors.
+ * This Dialog opts out of decor-fits-system-windows, applies imePadding
+ * to the whole sheet, scrolls the fields and keeps [footer] (save /
+ * cancel) pinned above the keyboard.
+ */
+@Composable
+fun EditorSheet(
+    onDismissRequest: () -> Unit,
+    footer: @Composable ColumnScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().statusBarsPadding()
+        ) {
+            val maxSheetHeight = maxHeight * 0.96f
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onDismissRequest() }
+            )
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .heightIn(max = maxSheetHeight),
+                shape = RoundedCornerShape(
+                    topStart = MzRadius.xl,
+                    topEnd = MzRadius.xl
+                ),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = MzElevation.hero
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 10.dp, bottom = 2.dp)
+                            .size(width = 44.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(MzRadius.pill))
+                            .background(
+                                MaterialTheme.colorScheme.outlineVariant
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        content = content
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 20.dp, end = 20.dp,
+                                top = 12.dp, bottom = 20.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        content = footer
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** Money with the currency symbol always visible and tabular digits. */

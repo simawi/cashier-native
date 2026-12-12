@@ -2245,6 +2245,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         var creating by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            modifier = Modifier.imePadding(),
             shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { if (!creating) showAddEmployee = false },
             title = { Text(tr("إنشاء حساب موظف")) },
@@ -2451,6 +2453,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         var confirmWord by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+            modifier = Modifier.imePadding(),
             shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showClearStep2 = false },
             title = { Text(tr("تأكيد المسح النهائي")) },
@@ -2529,6 +2533,7 @@ private fun auditActionLabel(action: String): String = when (action) {
     "PRODUCT_SAVE" -> tr("حفظ منتج/سعر")
     "PRODUCT_DELETE" -> tr("حذف منتج")
     "CUSTOMER_DELETE" -> tr("حذف عميل")
+    "CUSTOMER_EDIT" -> tr("تعديل عميل")
     "DEBT_PAYMENT" -> tr("دفعة دين")
     "EXPENSE_DELETE" -> tr("حذف مصروف")
     "SHIFT_OPEN" -> tr("فتح وردية")
@@ -2829,6 +2834,8 @@ private fun PromoEditorDialog(
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = {

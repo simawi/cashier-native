@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
@@ -49,13 +50,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,6 +81,7 @@ import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.EditorSheet
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
@@ -122,6 +122,7 @@ fun CustomersScreen(
     var filter by remember { mutableStateOf(CustomerFilter.ALL) }
     var showAdd by remember { mutableStateOf(false) }
     var paying by remember { mutableStateOf<Customer?>(null) }
+    var editing by remember { mutableStateOf<Customer?>(null) }
     var toDelete by remember { mutableStateOf<Customer?>(null) }
 
     LaunchedEffect(openAddSignal) {
@@ -430,6 +431,7 @@ fun CustomersScreen(
                                             .coerceAtLeast(0L)
                                     },
                                     onPay = { paying = entry },
+                                    onEdit = { editing = entry },
                                     onDelete = { toDelete = entry }
                                 )
                             }
@@ -445,12 +447,25 @@ fun CustomersScreen(
     }
 
     if (showAdd) {
-        AddCustomerSheet(
+        CustomerEditorSheet(
+            initial = null,
             onDismiss = { showAdd = false },
             onSave = { customer ->
                 viewModel.saveCustomer(customer)
                 viewModel.showMessage(tr("تمت إضافة العميل"))
                 showAdd = false
+            }
+        )
+    }
+
+    editing?.let { customer ->
+        CustomerEditorSheet(
+            initial = customer,
+            onDismiss = { editing = null },
+            onSave = { updated ->
+                viewModel.saveCustomer(updated)
+                viewModel.showMessage(tr("تم حفظ تعديلات العميل"))
+                editing = null
             }
         )
     }
@@ -559,6 +574,7 @@ private fun CustomerCard(
     shopName: String,
     debtAgeDays: Long?,
     onPay: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -567,7 +583,8 @@ private fun CustomerCard(
     val inCredit = debtMinor < 0
     AppCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(14.dp)
+        contentPadding = PaddingValues(14.dp),
+        onClick = if (isManager) onEdit else null
     ) {
       Column {
         Row(verticalAlignment = Alignment.Top) {
@@ -611,6 +628,16 @@ private fun CustomerCard(
                 }
             }
             if (isManager) {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Edit,
+                        contentDescription = trf("تعديل %s", customer.name),
+                        tint = cashierAccentTextColor()
+                    )
+                }
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier.size(48.dp)
@@ -758,35 +785,65 @@ private fun normalizeWhatsAppPhone(phone: String): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddCustomerSheet(
+private fun CustomerEditorSheet(
+    initial: Customer?,
     onDismiss: () -> Unit,
     onSave: (Customer) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var phone by remember(initial?.id) { mutableStateOf(initial?.phone ?: "") }
+    var note by remember(initial?.id) { mutableStateOf(initial?.note ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
+    EditorSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
-        containerColor = MaterialTheme.colorScheme.surface
+        footer = {
+        error?.let { ErrorBanner(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryButton(
+                text = tr("إلغاء"),
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f)
+            )
+            PrimaryButton(
+                text = if (initial == null) tr("حفظ العميل") else tr("حفظ التعديلات"),
+                onClick = {
+                    if (name.isBlank()) {
+                        error = tr("اكتب اسم العميل")
+                    } else {
+                        onSave(
+                            Customer(
+                                id = initial?.id ?: 0L,
+                                name = name.trim(),
+                                phone = phone.trim(),
+                                note = note.trim()
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier.weight(1.4f),
+                icon = Icons.Filled.Add
+            )
+        }
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 680.dp)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SheetTitle(
-                icon = Icons.Filled.PersonAdd,
-                title = tr("إضافة عميل جديد"),
+                icon = if (initial == null) {
+                    Icons.Filled.PersonAdd
+                } else {
+                    Icons.Filled.Edit
+                },
+                title = if (initial == null) {
+                    tr("إضافة عميل جديد")
+                } else {
+                    tr("تعديل بيانات العميل")
+                },
                 subtitle = tr("بيانات العميل لمتابعة الدين والدفعات")
             )
             AppTextField(
@@ -822,31 +879,6 @@ private fun AddCustomerSheet(
                 singleLine = false
             )
             error?.let { ErrorBanner(it) }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SecondaryButton(
-                    text = tr("إلغاء"),
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
-                )
-                PrimaryButton(
-                    text = tr("حفظ العميل"),
-                    onClick = {
-                        if (name.isBlank()) {
-                            error = tr("اكتب اسم العميل")
-                        } else {
-                            onSave(
-                                Customer(
-                                    name = name.trim(),
-                                    phone = phone.trim(),
-                                    note = note.trim()
-                                )
-                            )
-                        }
-                    },
-                    modifier = Modifier.weight(1.4f),
-                    icon = Icons.Filled.Add
-                )
-            }
         }
     }
 }
@@ -864,22 +896,12 @@ private fun RecordPaymentSheet(
     var error by remember { mutableStateOf<String?>(null) }
     val amountMinor = MoneyMath.parse(amount, currency.digits) ?: 0L
     val remainingMinor = (debtMinor - amountMinor).coerceAtLeast(0L)
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
+    EditorSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 680.dp)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SheetTitle(

@@ -412,6 +412,7 @@ object AuditActions {
     const val PRODUCT_SAVE = "PRODUCT_SAVE"
     const val PRODUCT_DELETE = "PRODUCT_DELETE"
     const val CUSTOMER_DELETE = "CUSTOMER_DELETE"
+    const val CUSTOMER_EDIT = "CUSTOMER_EDIT"
     const val DEBT_PAYMENT = "DEBT_PAYMENT"
     const val EXPENSE_DELETE = "EXPENSE_DELETE"
     const val SHIFT_OPEN = "SHIFT_OPEN"

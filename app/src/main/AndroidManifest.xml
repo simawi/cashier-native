@@ -35,7 +35,8 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="CASHIER"
-            android:theme="@style/Theme.Cashier">
+            android:theme="@style/Theme.Cashier"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

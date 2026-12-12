@@ -78,11 +78,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -128,6 +126,7 @@ import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.LocalWindowWidthClass
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.EditorSheet
 import com.moaz.cashier.ui.components.BarcodeScannerDialog
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
@@ -228,8 +227,6 @@ fun CashierScreen(
     var pendingResume by remember { mutableStateOf<HeldCart?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var completingSale by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val heldSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val categories = remember(products) {
         val collator = java.text.Collator.getInstance(
@@ -653,12 +650,7 @@ fun CashierScreen(
     // Content is fully scrollable and capped/centered on Medium, so the
     // complete-sale button stays reachable in short landscape windows.
     if (showCheckout && !isExpanded) {
-        ModalBottomSheet(
-            onDismissRequest = { showCheckout = false },
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
+        EditorSheet(onDismissRequest = { showCheckout = false }) {
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.TopCenter
@@ -667,10 +659,7 @@ fun CashierScreen(
                     modifier = Modifier
                         .widthIn(max = 640.dp)
                         .fillMaxWidth()
-                        .heightIn(max = 760.dp)
-                        .imePadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                        .padding(bottom = 8.dp),
                     cart = cart,
                     cartItemCount = cartItemCount,
                     customers = customers,
@@ -883,18 +872,11 @@ fun CashierScreen(
     }
 
     if (showHeldList) {
-        ModalBottomSheet(
-            onDismissRequest = { showHeldList = false },
-            sheetState = heldSheetState,
-            shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
+        EditorSheet(onDismissRequest = { showHeldList = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 760.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
+                    .padding(bottom = 8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconBadge(
@@ -1232,7 +1214,6 @@ fun CashierScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 24.dp)
                     .widthIn(max = 560.dp)
-                    .heightIn(max = 820.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -1285,7 +1266,6 @@ fun CashierScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
-                            .heightIn(max = 420.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
                     if (cardSale != null) {
@@ -2825,7 +2805,6 @@ private fun VariantAddonSheet(
     onDismiss: () -> Unit,
     onConfirm: (ProductVariant?, List<ProductAddon>) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedVariantId by remember(
         pending.product.id, pending.preselectedVariantId
     ) {
@@ -2847,20 +2826,13 @@ private fun VariantAddonSheet(
     val canConfirm = pending.variants.isEmpty() ||
         (selectedVariant != null && selectedVariant.stock > 0)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
+    EditorSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .heightIn(max = 760.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
+                .padding(bottom = 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 InitialAvatar(pending.product.name, size = 46.dp)

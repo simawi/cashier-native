@@ -1236,6 +1236,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             onDone(0L)
             return
         }
+        if (customer.id != 0L) {
+            audit(
+                AuditActions.CUSTOMER_EDIT,
+                customer.name + " — " + customer.phone
+            )
+        }
         viewModelScope.launch {
             val id = try {
                 repo.saveCustomer(customer)

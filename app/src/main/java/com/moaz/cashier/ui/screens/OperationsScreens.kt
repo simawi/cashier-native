@@ -63,10 +63,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -105,6 +103,7 @@ import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.rememberIsCompact
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.EditorSheet
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
 import com.moaz.cashier.ui.components.IconBadge
@@ -525,20 +524,11 @@ private fun SaleDetailSheet(
         items = viewModel.saleWithItems(sale.id).second
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
+    EditorSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 760.dp)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(bottom = 8.dp)
         ) {
             if (showReturn) {
                 ReturnForm(
@@ -1307,7 +1297,6 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             text = {
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     rows.forEach { (label, value) ->
@@ -2525,6 +2514,8 @@ private fun SupplierEditorDialog(
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = {
@@ -2535,7 +2526,6 @@ private fun SupplierEditorDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
                     .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2611,13 +2601,14 @@ private fun SupplierPaymentDialog(
     val amountMinor = MoneyMath.parse(amountText, currency.digits)
 
     AlertDialog(
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
         title = { Text(trf("دفعة للمورد — %s", supplier.name)) },
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
                     .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2725,7 +2716,6 @@ private fun ReceivePurchaseSheet(
     var paidText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val matchedProducts = remember(products, query) {
         val q = query.trim()
@@ -2748,19 +2738,11 @@ private fun ReceivePurchaseSheet(
         MoneyMath.parse(paidText, currency.digits)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = MzRadius.xl, topEnd = MzRadius.xl),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
+    EditorSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 820.dp)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
