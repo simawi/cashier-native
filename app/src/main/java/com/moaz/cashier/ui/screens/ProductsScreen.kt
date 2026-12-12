@@ -1,36 +1,52 @@
 package com.moaz.cashier.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,185 +54,341 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Product
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.IconBadge
+import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.MoneyText
+import com.moaz.cashier.ui.components.PrimaryButton
+import com.moaz.cashier.ui.components.ScreenHeader
+import com.moaz.cashier.ui.components.SearchField
+import com.moaz.cashier.ui.components.SecondaryButton
+import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MzColors
 
+private enum class ProductFilter { ALL, LOW_STOCK, OUT_OF_STOCK }
+
+/** Products and inventory, with manager-only editing preserved. */
 @Composable
-fun ProductsScreen(viewModel: CashierViewModel) {
+fun ProductsScreen(
+    viewModel: CashierViewModel,
+    openEditorSignal: Int = 0,
+    onOpenEditorConsumed: () -> Unit = {}
+) {
     val products by viewModel.products.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val isManager = currentUser?.isManager == true
+
     var query by remember { mutableStateOf("") }
-    var lowStockOnly by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(ProductFilter.ALL) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Product?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Product?>(null) }
 
-    val filtered = products.filter { product ->
-        val matchesQuery = query.isBlank() ||
-            product.name.contains(query, ignoreCase = true) ||
-            product.barcode.contains(query)
-        val matchesStock = !lowStockOnly ||
-            product.stock <= product.lowStockThreshold
-        matchesQuery && matchesStock
+    LaunchedEffect(openEditorSignal, isManager) {
+        if (openEditorSignal > 0) {
+            if (isManager) {
+                editing = null
+                showEditor = true
+            }
+            onOpenEditorConsumed()
+        }
+    }
+
+    val categories = remember(products) {
+        products.map { it.category.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+    }
+    LaunchedEffect(categories) {
+        if (selectedCategory != null && selectedCategory !in categories) {
+            selectedCategory = null
+        }
+    }
+    val lowStockCount = products.count {
+        it.stock in 1..it.lowStockThreshold
+    }
+    val outOfStockCount = products.count { it.stock <= 0 }
+    val inventoryUnits = products.sumOf { it.stock.coerceAtLeast(0) }
+    val inventoryValueMinor = products.sumOf {
+        it.priceMinor * it.stock.coerceAtLeast(0).toLong()
+    }
+    val filtered = remember(products, query, filter, selectedCategory) {
+        products.filter { product ->
+            val matchesQuery = query.isBlank() ||
+                product.name.contains(query, ignoreCase = true) ||
+                product.barcode.contains(query) ||
+                product.category.contains(query, ignoreCase = true)
+            val matchesFilter = when (filter) {
+                ProductFilter.ALL -> true
+                ProductFilter.LOW_STOCK ->
+                    product.stock in 1..product.lowStockThreshold
+                ProductFilter.OUT_OF_STOCK -> product.stock <= 0
+            }
+            val matchesCategory = selectedCategory == null ||
+                product.category.trim() == selectedCategory
+            matchesQuery && matchesFilter && matchesCategory
+        }.sortedWith(
+            compareBy<Product> { it.stock > it.lowStockThreshold }
+                .thenBy { it.name.lowercase() }
+        )
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            // Adding/editing products (and prices/cost) is manager-only.
             if (isManager) {
-                FloatingActionButton(onClick = {
-                    editing = null
-                    showEditor = true
-                }) { Icon(Icons.Filled.Add, contentDescription = "إضافة منتج") }
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        editing = null
+                        showEditor = true
+                    },
+                    containerColor = MzColors.Accent,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("منتج جديد")
+                }
             }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = 96.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("ابحث بالاسم أو الباركود…") },
-                singleLine = true
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row {
-                FilterChip(
-                    selected = !lowStockOnly,
-                    onClick = { lowStockOnly = false },
-                    label = { Text("الكل") }
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                FilterChip(
-                    selected = lowStockOnly,
-                    onClick = { lowStockOnly = true },
-                    label = { Text("منخفض المخزون") }
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            if (products.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Filled.Inventory,
-                    message = "لا توجد منتجات بعد — أضف أول منتج",
-                    actionLabel = if (isManager) "إضافة منتج" else null,
-                    onAction = if (isManager) {
-                        {
-                            editing = null
-                            showEditor = true
-                        }
+            item {
+                ScreenHeader(
+                    title = "المنتجات والمخزون",
+                    subtitle = if (isManager) {
+                        "إدارة الأصناف والأسعار وكميات المخزون"
                     } else {
-                        null
+                        "عرض الأصناف والأسعار وكميات المخزون"
+                    },
+                    trailing = {
+                        StatusPill(
+                            text = "${products.size} منتج",
+                            color = MzColors.Accent,
+                            icon = Icons.Filled.Inventory
+                        )
                     }
                 )
-            } else if (filtered.isEmpty()) {
-                Text("لا توجد منتجات مطابقة")
             }
-            LazyColumn {
-                items(filtered, key = { it.id }) { product ->
-                    val low = product.stock <= product.lowStockThreshold
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    InventorySummaryCard(
+                        label = "وحدات بالمخزون",
+                        value = inventoryUnits.toString(),
+                        icon = Icons.Filled.Inventory,
+                        color = MzColors.Accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    InventorySummaryCard(
+                        label = "قرب النفاد",
+                        value = lowStockCount.toString(),
+                        icon = Icons.Filled.WarningAmber,
+                        color = MzColors.Warning,
+                        modifier = Modifier.weight(1f),
+                        onClick = { filter = ProductFilter.LOW_STOCK }
+                    )
+                    InventorySummaryCard(
+                        label = "نفدت",
+                        value = outOfStockCount.toString(),
+                        icon = Icons.Filled.Delete,
+                        color = MzColors.Danger,
+                        modifier = Modifier.weight(1f),
+                        onClick = { filter = ProductFilter.OUT_OF_STOCK }
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                AppCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(
+                            icon = Icons.Filled.Payments,
+                            color = MzColors.Primary,
+                            size = 44.dp
                         )
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(product.name, fontWeight = FontWeight.Bold)
-                                    if (low) {
-                                        Icon(
-                                            Icons.Filled.WarningAmber,
-                                            contentDescription = "قرب النفاد",
-                                            tint = MzColors.Warning,
-                                            modifier = Modifier
-                                                .padding(start = 4.dp)
-                                                .size(18.dp)
-                                        )
-                                        Text(
-                                            "قرب النفاد",
-                                            color = MzColors.Warning,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("البيع: ", style = MaterialTheme.typography.bodySmall)
-                                    MoneyText(product.priceMinor, baseCurrency)
-                                    if (isManager) {
-                                        Text(
-                                            "  •  التكلفة: ",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                        MoneyText(product.costMinor, baseCurrency)
-                                    }
-                                }
-                                Text(
-                                    "المخزون: ${product.stock}" +
-                                        if (product.barcode.isNotBlank()) {
-                                            "  •  ${product.barcode}"
-                                        } else {
-                                            ""
-                                        },
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                if (product.category.isNotBlank()) {
-                                    Text(product.category, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            if (isManager) {
-                                IconButton(
-                                    onClick = {
-                                        editing = product
-                                        showEditor = true
-                                    },
-                                    modifier = Modifier.size(48.dp)
-                                ) { Icon(Icons.Filled.Edit, contentDescription = "تعديل") }
-                                IconButton(
-                                    onClick = { toDelete = product },
-                                    modifier = Modifier.size(48.dp)
-                                ) { Icon(Icons.Filled.Delete, contentDescription = "حذف") }
-                            }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "قيمة المخزون بسعر البيع",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            MoneyText(
+                                inventoryValueMinor,
+                                baseCurrency,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
                     }
+                }
+            }
+            item {
+                SearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "ابحث بالاسم أو الباركود أو الفئة…"
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        ProductFilterChip(
+                            label = "الكل (${products.size})",
+                            selected = filter == ProductFilter.ALL,
+                            onClick = { filter = ProductFilter.ALL }
+                        )
+                    }
+                    item {
+                        ProductFilterChip(
+                            label = "قرب النفاد ($lowStockCount)",
+                            selected = filter == ProductFilter.LOW_STOCK,
+                            onClick = { filter = ProductFilter.LOW_STOCK }
+                        )
+                    }
+                    item {
+                        ProductFilterChip(
+                            label = "نفدت ($outOfStockCount)",
+                            selected = filter == ProductFilter.OUT_OF_STOCK,
+                            onClick = { filter = ProductFilter.OUT_OF_STOCK }
+                        )
+                    }
+                    items(categories, key = { it }) { category ->
+                        ProductFilterChip(
+                            label = category,
+                            selected = selectedCategory == category,
+                            onClick = {
+                                selectedCategory =
+                                    if (selectedCategory == category) null else category
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (products.isEmpty()) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.Inventory,
+                            title = "لا توجد منتجات بعد",
+                            message = if (isManager) {
+                                "أضف أول منتج ليظهر في الكاشير والمخزون."
+                            } else {
+                                "لم يضف المدير أي منتجات بعد."
+                            },
+                            actionLabel = if (isManager) "إضافة منتج" else null,
+                            onAction = if (isManager) {
+                                {
+                                    editing = null
+                                    showEditor = true
+                                }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                }
+            } else if (filtered.isEmpty()) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.Inventory,
+                            title = "لا توجد منتجات مطابقة",
+                            message = "غيّر كلمة البحث أو الفلاتر المختارة."
+                        )
+                    }
+                }
+            } else {
+                items(filtered, key = { it.id }) { product ->
+                    ProductListCard(
+                        product = product,
+                        currency = baseCurrency,
+                        isManager = isManager,
+                        onEdit = {
+                            editing = product
+                            showEditor = true
+                        },
+                        onDelete = { toDelete = product }
+                    )
                 }
             }
         }
     }
 
     if (showEditor && isManager) {
-        ProductEditorDialog(
+        ProductEditorSheet(
             product = editing,
             currency = baseCurrency,
             onDismiss = { showEditor = false },
-            onSave = { viewModel.saveProduct(it); showEditor = false }
+            onSave = {
+                viewModel.saveProduct(it)
+                showEditor = false
+            }
         )
     }
 
     toDelete?.let { product ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(MzColors.Danger.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = null,
+                        tint = MzColors.Danger
+                    )
+                }
+            },
             title = { Text("حذف المنتج") },
-            text = { Text("هل تريد حذف \"${product.name}\" نهائياً؟") },
+            text = {
+                Text(
+                    "هل تريد حذف \"${product.name}\" نهائياً من المخزون؟ " +
+                        "لن تتأثر عمليات البيع السابقة."
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { viewModel.deleteProduct(product); toDelete = null }) {
-                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = {
+                        viewModel.deleteProduct(product)
+                        toDelete = null
+                    }
+                ) {
+                    Text("حذف نهائياً", color = MzColors.Danger)
                 }
             },
             dismissButton = {
@@ -227,75 +399,372 @@ fun ProductsScreen(viewModel: CashierViewModel) {
 }
 
 @Composable
-private fun ProductEditorDialog(
+private fun InventorySummaryCard(
+    label: String,
+    value: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    AppCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(13.dp),
+        onClick = onClick
+    ) {
+        Column {
+            IconBadge(icon = icon, color = color, size = 38.dp, iconSize = 20.dp)
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                value,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFeatureSettings = "tnum"
+                )
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProductFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MzColors.Accent
+        )
+    )
+}
+
+@Composable
+private fun ProductListCard(
+    product: Product,
+    currency: CurrencyInfo,
+    isManager: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val outOfStock = product.stock <= 0
+    val lowStock = !outOfStock && product.stock <= product.lowStockThreshold
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            InitialAvatar(product.name, size = 54.dp)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    product.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = listOf(product.category, product.barcode)
+                    .filter { it.isNotBlank() }
+                    .joinToString("  •  ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatusPill(
+                        text = when {
+                            outOfStock -> "نفد من المخزون"
+                            lowStock -> "قرب النفاد • ${product.stock}"
+                            else -> "المخزون ${product.stock}"
+                        },
+                        color = when {
+                            outOfStock -> MzColors.Danger
+                            lowStock -> MzColors.Warning
+                            else -> MzColors.Success
+                        },
+                        icon = if (lowStock || outOfStock) {
+                            Icons.Filled.WarningAmber
+                        } else {
+                            null
+                        }
+                    )
+                    if (isManager) {
+                        Text(
+                            "التكلفة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        MoneyText(
+                            product.costMinor,
+                            currency,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    "سعر البيع",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                MoneyText(
+                    product.priceMinor,
+                    currency,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (isManager) {
+                    Row {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "تعديل ${product.name}",
+                                tint = MzColors.Accent
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "حذف ${product.name}",
+                                tint = MzColors.Danger
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProductEditorSheet(
     product: Product?,
     currency: CurrencyInfo,
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
-    var name by remember { mutableStateOf(product?.name ?: "") }
-    var barcode by remember { mutableStateOf(product?.barcode ?: "") }
-    var category by remember { mutableStateOf(product?.category ?: "") }
-    var cost by remember {
+    var name by remember(product?.id) { mutableStateOf(product?.name ?: "") }
+    var barcode by remember(product?.id) { mutableStateOf(product?.barcode ?: "") }
+    var category by remember(product?.id) { mutableStateOf(product?.category ?: "") }
+    var cost by remember(product?.id) {
         mutableStateOf(
             product?.let { MoneyMath.formatPlain(it.costMinor, currency.digits) } ?: ""
         )
     }
-    var price by remember {
+    var price by remember(product?.id) {
         mutableStateOf(
             product?.let { MoneyMath.formatPlain(it.priceMinor, currency.digits) } ?: ""
         )
     }
-    var stock by remember { mutableStateOf(product?.stock?.toString() ?: "") }
-    var threshold by remember { mutableStateOf(product?.lowStockThreshold?.toString() ?: "5") }
+    var stock by remember(product?.id) {
+        mutableStateOf(product?.stock?.toString() ?: "")
+    }
+    var threshold by remember(product?.id) {
+        mutableStateOf(product?.lowStockThreshold?.toString() ?: "5")
+    }
     var error by remember { mutableStateOf<String?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(if (product == null) "إضافة منتج" else "تعديل منتج") },
-        text = {
-            Column {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم المنتج") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text("الباركود") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("الفئة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = cost, onValueChange = { cost = it }, label = { Text("سعر التكلفة (${currency.symbol})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = price, onValueChange = { price = it }, label = { Text("سعر البيع (${currency.symbol})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = stock, onValueChange = { stock = it }, label = { Text("المخزون") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = threshold, onValueChange = { threshold = it }, label = { Text("حد التنبيه للنفاد") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                error?.let {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error)
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 760.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(
+                    icon = Icons.Filled.Inventory,
+                    color = MzColors.Accent,
+                    size = 48.dp,
+                    iconSize = 25.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        if (product == null) "إضافة منتج جديد" else "تعديل المنتج",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Text(
+                        "بيانات المنتج والسعر والمخزون",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val costMinor = MoneyMath.parse(cost, currency.digits)
-                    val priceMinor = MoneyMath.parse(price, currency.digits)
-                    when {
-                        name.isBlank() -> error = "اكتب اسم المنتج"
-                        cost.isNotBlank() && costMinor == null ->
-                            error = "سعر التكلفة غير صحيح"
-                        price.isNotBlank() && priceMinor == null ->
-                            error = "سعر البيع غير صحيح"
-                        else -> onSave(
-                            (product ?: Product(name = name)).copy(
-                                name = name.trim(),
-                                barcode = barcode.trim(),
-                                category = category.trim(),
-                                costMinor = costMinor ?: 0L,
-                                priceMinor = priceMinor ?: 0L,
-                                stock = stock.toIntOrNull() ?: 0,
-                                lowStockThreshold = threshold.toIntOrNull() ?: 5
-                            )
-                        )
-                    }
+
+            AppTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = "اسم المنتج",
+                placeholder = "مثال: سكر 1 كيلو",
+                leadingIcon = Icons.Filled.Inventory,
+                isError = error == "اكتب اسم المنتج"
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppTextField(
+                    value = barcode,
+                    onValueChange = { barcode = it },
+                    label = "الباركود",
+                    leadingIcon = Icons.Filled.QrCode2,
+                    modifier = Modifier.weight(1f)
+                )
+                AppTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = "الفئة",
+                    leadingIcon = Icons.Filled.Category,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppTextField(
+                    value = cost,
+                    onValueChange = { cost = it },
+                    label = "التكلفة (${currency.symbol})",
+                    leadingIcon = Icons.Filled.Payments,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                AppTextField(
+                    value = price,
+                    onValueChange = { price = it },
+                    label = "سعر البيع (${currency.symbol})",
+                    leadingIcon = Icons.Filled.Sell,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppTextField(
+                    value = stock,
+                    onValueChange = { stock = it },
+                    label = "المخزون الحالي",
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                AppTextField(
+                    value = threshold,
+                    onValueChange = { threshold = it },
+                    label = "حد تنبيه النفاد",
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            error?.let {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        it,
+                        modifier = Modifier.padding(12.dp),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-            ) { Text("حفظ") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(
+                    text = "إلغاء",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryButton(
+                    text = if (product == null) "إضافة المنتج" else "حفظ التعديلات",
+                    onClick = {
+                        val costMinor = MoneyMath.parse(cost, currency.digits)
+                        val priceMinor = MoneyMath.parse(price, currency.digits)
+                        val stockValue = stock.toIntOrNull()
+                        val thresholdValue = threshold.toIntOrNull()
+                        when {
+                            name.isBlank() -> error = "اكتب اسم المنتج"
+                            cost.isNotBlank() && costMinor == null ->
+                                error = "سعر التكلفة غير صحيح"
+                            price.isNotBlank() && priceMinor == null ->
+                                error = "سعر البيع غير صحيح"
+                            stock.isNotBlank() &&
+                                (stockValue == null || stockValue < 0) ->
+                                error = "المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر"
+                            threshold.isNotBlank() &&
+                                (thresholdValue == null || thresholdValue < 0) ->
+                                error = "حد التنبيه يجب أن يكون رقماً صحيحاً لا يقل عن صفر"
+                            else -> onSave(
+                                (product ?: Product(name = name)).copy(
+                                    name = name.trim(),
+                                    barcode = barcode.trim(),
+                                    category = category.trim(),
+                                    costMinor = costMinor ?: 0L,
+                                    priceMinor = priceMinor ?: 0L,
+                                    stock = stockValue ?: 0,
+                                    lowStockThreshold = thresholdValue ?: 5
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1.4f),
+                    icon = Icons.Filled.Add
+                )
+            }
         }
-    )
+    }
 }

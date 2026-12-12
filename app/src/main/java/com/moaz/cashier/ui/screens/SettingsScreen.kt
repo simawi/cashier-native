@@ -8,19 +8,34 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -41,7 +58,12 @@ import com.moaz.cashier.data.User
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.IconBadge
+import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.PrimaryButton
+import com.moaz.cashier.ui.components.ScreenHeader
+import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.ThemeMode
 import java.text.SimpleDateFormat
@@ -91,12 +113,22 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Text("الإعدادات", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+            ScreenHeader(
+                title = "الإعدادات",
+                subtitle = "بيانات المحل والعملات والصلاحيات والمزامنة",
+                trailing = {
+                    StatusPill(
+                        text = "مدير",
+                        color = MzColors.Primary,
+                        icon = Icons.Filled.AdminPanelSettings
+                    )
+                }
+            )
         }
 
         // ---- Shop data ----
         item {
-            SettingsSection(title = "بيانات المحل") {
+            SettingsSection(title = "بيانات المحل", subtitle = "الاسم ورقم الهاتف الظاهران في الفواتير", icon = Icons.Filled.Store, color = MzColors.Accent) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -117,14 +149,15 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 PrimaryButton(
                     text = "حفظ بيانات المحل",
                     onClick = { viewModel.saveSettings(name, phoneValue) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.Filled.Save
                 )
             }
         }
 
         // ---- Appearance ----
         item {
-            SettingsSection(title = "المظهر") {
+            SettingsSection(title = "المظهر", subtitle = "اختر الوضع المناسب لعينك وجهازك", icon = Icons.Filled.DarkMode, color = Color(0xFF7C3AED)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = themeMode == ThemeMode.SYSTEM,
@@ -147,7 +180,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Currencies & rates ----
         item {
-            SettingsSection(title = "العملات وأسعار الصرف") {
+            SettingsSection(title = "العملات وأسعار الصرف", subtitle = "العملة الأساسية وأسعار التحويل للعرض", icon = Icons.Filled.CurrencyExchange, color = Color(0xFF0F766E)) {
                 Text(
                     "العملة الأساسية: ${baseCurrency.nameAr} (${baseCurrency.symbol}). " +
                         "كل المبالغ محفوظة بها، وباقي العملات للعرض والتحويل. " +
@@ -170,6 +203,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 if (!currency.isBase) pendingBaseCode = currency.code
                             }
                         )
+                        InitialAvatar(currency.code, size = 42.dp)
+                        Spacer(modifier = Modifier.size(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "${currency.nameAr} (${currency.code})",
@@ -204,22 +239,31 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Users & permissions ----
         item {
-            SettingsSection(title = "المستخدمون والصلاحيات") {
+            SettingsSection(title = "المستخدمون والصلاحيات", subtitle = "حسابات المدير والموظفين وأرقامهم السرية", icon = Icons.Filled.People, color = Color(0xFF2563EB)) {
                 users.forEach { user ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        InitialAvatar(user.name, size = 46.dp)
+                        Spacer(modifier = Modifier.size(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(user.name, fontWeight = FontWeight.Bold)
-                            Text(
-                                (if (user.role == Roles.MANAGER) "مدير" else "موظف") +
-                                    if (user.active) "" else " — معطّل",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (user.active) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            StatusPill(
+                                text = (if (user.role == Roles.MANAGER) "مدير" else "موظف") +
+                                    if (user.active) " • مفعّل" else " • معطّل",
+                                color = if (!user.active) {
                                     MzColors.Danger
+                                } else if (user.role == Roles.MANAGER) {
+                                    MzColors.Primary
+                                } else {
+                                    MzColors.Accent
+                                },
+                                icon = if (user.role == Roles.MANAGER) {
+                                    Icons.Filled.AdminPanelSettings
+                                } else {
+                                    Icons.Filled.People
                                 }
                             )
                         }
@@ -241,7 +285,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 OutlinedButton(
                     onClick = { showAddEmployee = true },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
-                ) { Text("إضافة موظف") }
+                ) {
+                    Icon(Icons.Filled.PersonAdd, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("إضافة موظف")
+                }
                 Text(
                     "الموظف يقدر يبيع ويشوف المنتجات والعملاء ويسجّل دفعات، " +
                         "وما يقدر يفتح التقارير والمصروفات والإعدادات ولا يعدّل الأسعار.",
@@ -253,17 +301,48 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Cloud sync ----
         item {
-            SettingsSection(title = "المزامنة السحابية") {
-                Text(
-                    when {
-                        !syncConfigured ->
-                            "غير مفعّلة — التطبيق يعمل دون إنترنت وكل البيانات محفوظة على الهاتف."
-                        pendingSync > 0 ->
-                            "بانتظار المزامنة: $pendingSync تغيير"
-                        else -> "متزامن ✓"
+            SettingsSection(title = "المزامنة السحابية", subtitle = "اختيارية — البيع يعمل دائماً دون إنترنت", icon = Icons.Filled.CloudSync, color = MzColors.Cyan) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    color = when {
+                        !syncConfigured -> MaterialTheme.colorScheme.surfaceVariant
+                        pendingSync > 0 -> MzColors.Warning.copy(alpha = 0.12f)
+                        else -> MzColors.Success.copy(alpha = 0.12f)
                     },
-                    fontWeight = FontWeight.Bold
-                )
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                !syncConfigured -> Icons.Filled.CloudOff
+                                pendingSync > 0 -> Icons.Filled.CloudSync
+                                else -> Icons.Filled.CloudDone
+                            },
+                            contentDescription = null,
+                            tint = when {
+                                !syncConfigured ->
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                pendingSync > 0 -> MzColors.Warning
+                                else -> MzColors.Success
+                            }
+                        )
+                        Spacer(modifier = Modifier.size(10.dp))
+                        Text(
+                            when {
+                                !syncConfigured ->
+                                    "غير مفعّلة — التطبيق يعمل دون إنترنت وكل البيانات محفوظة على الهاتف."
+                                pendingSync > 0 ->
+                                    "بانتظار المزامنة: $pendingSync تغيير"
+                                else -> "متزامن — كل البيانات محدثة"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
                 if (lastSyncAt > 0) {
                     Text(
                         "آخر مزامنة: " + SimpleDateFormat(
@@ -298,12 +377,17 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     OutlinedButton(
                         onClick = { viewModel.saveSyncConfig(supabaseUrl, supabaseKey) },
                         modifier = Modifier.weight(1f).height(52.dp)
-                    ) { Text("حفظ بيانات المزامنة") }
+                    ) {
+                        Icon(Icons.Filled.Save, contentDescription = null)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("حفظ بيانات المزامنة")
+                    }
                     PrimaryButton(
                         text = if (syncing) "جارٍ المزامنة…" else "مزامنة الآن",
                         onClick = { viewModel.syncNow() },
                         enabled = !syncing,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        icon = Icons.Filled.Sync
                     )
                 }
             }
@@ -311,25 +395,43 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Data ----
         item {
-            SettingsSection(title = "البيانات") {
+            SettingsSection(title = "البيانات", subtitle = "بيانات تجريبية للعرض أو بدء نظيف بعد البيع", icon = Icons.Filled.Settings, color = MzColors.Warning) {
                 OutlinedButton(
                     onClick = { viewModel.loadDemoData() },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
-                ) { Text("تحميل بيانات تجريبية (للعرض)") }
+                ) {
+                    Icon(Icons.Filled.Store, contentDescription = null)
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("تحميل بيانات تجريبية (للعرض)")
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showClearStep1 = true },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
+                    Icon(
+                        Icons.Filled.DeleteForever,
+                        contentDescription = null,
+                        tint = MzColors.Danger
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
                     Text("مسح كل البيانات (بعد البيع)", color = MzColors.Danger)
                 }
                 if (lowStock.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        "تنبيه: ${lowStock.size} منتجات قاربت على النفاد",
-                        color = MzColors.Warning,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = MzColors.Warning
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            "تنبيه: ${lowStock.size} منتجات قاربت على النفاد",
+                            color = MzColors.Warning,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     lowStock.forEach { product ->
                         Text("• ${product.name} — المتبقي: ${product.stock}")
                     }
@@ -528,21 +630,33 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 @Composable
 private fun SettingsSection(
     title: String,
+    subtitle: String,
+    icon: ImageVector,
+    color: Color,
     content: @Composable () -> Unit
 ) {
-    Card(
+    AppCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                title,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(icon = icon, color = color, size = 46.dp, iconSize = 24.dp)
+                Spacer(modifier = Modifier.size(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
             content()
         }
     }

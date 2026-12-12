@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Cashier</string>
+    <string name="app_name">CASHIER by MZ</string>
     <string name="nav_cashier">الكاشير</string>
     <string name="nav_products">المنتجات</string>
     <string name="nav_customers">العملاء</string>

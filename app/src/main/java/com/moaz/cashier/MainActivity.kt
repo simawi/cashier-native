@@ -4,42 +4,76 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Inventory
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
@@ -50,6 +84,8 @@ import com.moaz.cashier.data.Roles
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.screens.CashierScreen
 import com.moaz.cashier.ui.screens.CustomersScreen
+import com.moaz.cashier.ui.screens.DashboardAction
+import com.moaz.cashier.ui.screens.DashboardScreen
 import com.moaz.cashier.ui.screens.ExpensesScreen
 import com.moaz.cashier.ui.screens.LoginScreen
 import com.moaz.cashier.ui.screens.ProductsScreen
@@ -57,6 +93,13 @@ import com.moaz.cashier.ui.screens.ReportsScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
 import com.moaz.cashier.ui.theme.CashierTheme
 import com.moaz.cashier.ui.theme.MzColors
+
+private data class MainTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -69,7 +112,9 @@ class MainActivity : ComponentActivity() {
             val themeMode by viewModel.themeMode.collectAsState()
             CashierTheme(themeMode = themeMode) {
                 // Force RTL layout for the Arabic interface.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl
+                ) {
                     val authChecked by viewModel.authChecked.collectAsState()
                     val currentUser by viewModel.currentUser.collectAsState()
                     val snackbarHostState = remember { SnackbarHostState() }
@@ -83,18 +128,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                     when {
-                        !authChecked -> {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("جارٍ التحميل…")
-                            }
-                        }
+                        !authChecked -> LoadingScreen()
                         currentUser == null -> {
-                            // First-run manager setup or PIN login (spec 4.1).
                             Scaffold(
-                                snackbarHost = { SnackbarHost(snackbarHostState) }
+                                containerColor = MaterialTheme.colorScheme.background,
+                                snackbarHost = {
+                                    AppSnackbarHost(snackbarHostState)
+                                }
                             ) { padding ->
                                 Box(modifier = Modifier.padding(padding)) {
                                     LoginScreen(viewModel)
@@ -106,151 +146,358 @@ class MainActivity : ComponentActivity() {
                             val isManager = user.isManager
                             val navController = rememberNavController()
                             val shopName by viewModel.shopName.collectAsState()
-                            val pendingSync by viewModel.pendingSyncCount.collectAsState()
-                            val syncConfigured by viewModel.syncConfigured.collectAsState()
-                            val backStack by navController.currentBackStackEntryAsState()
+                            val pendingSync by
+                                viewModel.pendingSyncCount.collectAsState()
+                            val syncConfigured by
+                                viewModel.syncConfigured.collectAsState()
+                            val backStack by
+                                navController.currentBackStackEntryAsState()
                             val currentRoute = backStack?.destination?.route
 
-                            // If an employee somehow lands on a manager route
-                            // (e.g. after switching user), send them back.
+                            var productEditorSignal by rememberSaveable {
+                                mutableIntStateOf(0)
+                            }
+                            var customerAddSignal by rememberSaveable {
+                                mutableIntStateOf(0)
+                            }
+                            var expenseAddSignal by rememberSaveable {
+                                mutableIntStateOf(0)
+                            }
+
+                            // Employee route guard remains in place even
+                            // though manager destinations are not registered
+                            // for employees below.
                             LaunchedEffect(isManager, currentRoute) {
                                 if (!isManager && currentRoute in
                                     listOf("expenses", "reports", "settings")
                                 ) {
-                                    navController.navigate("cashier") {
-                                        popUpTo("cashier") { inclusive = true }
+                                    navController.navigate("home") {
+                                        popUpTo("home") { inclusive = true }
                                     }
                                 }
                             }
 
                             val tabs = if (isManager) {
                                 listOf(
-                                    Triple("cashier", "الكاشير", Icons.Filled.ShoppingCart),
-                                    Triple("products", "المنتجات", Icons.Filled.Inventory),
-                                    Triple("customers", "العملاء", Icons.Filled.People),
-                                    Triple("expenses", "المصروفات", Icons.Filled.ReceiptLong),
-                                    Triple("reports", "التقارير", Icons.Filled.BarChart)
+                                    MainTab(
+                                        "home",
+                                        "الرئيسية",
+                                        Icons.Filled.Home,
+                                        Icons.Outlined.Home
+                                    ),
+                                    MainTab(
+                                        "cashier",
+                                        "الكاشير",
+                                        Icons.Filled.ShoppingCart,
+                                        Icons.Outlined.ShoppingCart
+                                    ),
+                                    MainTab(
+                                        "products",
+                                        "المنتجات",
+                                        Icons.Filled.Inventory,
+                                        Icons.Outlined.Inventory
+                                    ),
+                                    MainTab(
+                                        "customers",
+                                        "العملاء",
+                                        Icons.Filled.People,
+                                        Icons.Outlined.People
+                                    ),
+                                    MainTab(
+                                        "reports",
+                                        "التقارير",
+                                        Icons.Filled.BarChart,
+                                        Icons.Outlined.BarChart
+                                    )
                                 )
                             } else {
-                                // Employee: cashier / products / customers only.
                                 listOf(
-                                    Triple("cashier", "الكاشير", Icons.Filled.ShoppingCart),
-                                    Triple("products", "المنتجات", Icons.Filled.Inventory),
-                                    Triple("customers", "العملاء", Icons.Filled.People)
+                                    MainTab(
+                                        "home",
+                                        "الرئيسية",
+                                        Icons.Filled.Home,
+                                        Icons.Outlined.Home
+                                    ),
+                                    MainTab(
+                                        "cashier",
+                                        "الكاشير",
+                                        Icons.Filled.ShoppingCart,
+                                        Icons.Outlined.ShoppingCart
+                                    ),
+                                    MainTab(
+                                        "products",
+                                        "المنتجات",
+                                        Icons.Filled.Inventory,
+                                        Icons.Outlined.Inventory
+                                    ),
+                                    MainTab(
+                                        "customers",
+                                        "العملاء",
+                                        Icons.Filled.People,
+                                        Icons.Outlined.People
+                                    )
                                 )
                             }
 
+                            fun navigateTo(route: String) {
+                                navController.navigate(route) {
+                                    popUpTo("home") { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+
                             Scaffold(
-                                snackbarHost = { SnackbarHost(snackbarHostState) },
+                                containerColor = MaterialTheme.colorScheme.background,
+                                snackbarHost = {
+                                    AppSnackbarHost(snackbarHostState)
+                                },
                                 topBar = {
                                     TopAppBar(
+                                        colors = TopAppBarDefaults.topAppBarColors(
+                                            containerColor =
+                                                MaterialTheme.colorScheme.surface,
+                                            titleContentColor =
+                                                MaterialTheme.colorScheme.onSurface,
+                                            actionIconContentColor =
+                                                MaterialTheme.colorScheme.onSurface
+                                        ),
                                         title = {
-                                            Column {
-                                                Text(
-                                                    shopName,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    user.name + " — " +
-                                                        if (user.role == Roles.MANAGER) {
-                                                            "مدير"
-                                                        } else {
-                                                            "موظف"
-                                                        },
-                                                    style = MaterialTheme.typography.bodySmall
-                                                )
+                                            Row(
+                                                verticalAlignment =
+                                                    Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(
+                                                            RoundedCornerShape(11.dp)
+                                                        )
+                                                        .background(Color.Black)
+                                                        .padding(
+                                                            horizontal = 6.dp,
+                                                            vertical = 3.dp
+                                                        )
+                                                ) {
+                                                    Image(
+                                                        painter = painterResource(
+                                                            R.drawable
+                                                                .file_000000007d488211985af202f3499654
+                                                        ),
+                                                        contentDescription =
+                                                            "شعار CASHIER by MZ",
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.width(76.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Column {
+                                                    Text(
+                                                        shopName,
+                                                        fontWeight = FontWeight.Bold,
+                                                        style = MaterialTheme
+                                                            .typography.titleMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        user.name + "  •  " +
+                                                            if (
+                                                                user.role ==
+                                                                Roles.MANAGER
+                                                            ) {
+                                                                "مدير"
+                                                            } else {
+                                                                "موظف"
+                                                            },
+                                                        style = MaterialTheme
+                                                            .typography.bodySmall,
+                                                        color = MaterialTheme
+                                                            .colorScheme
+                                                            .onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         },
                                         actions = {
-                                            // Sync status indicator (spec 3).
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.padding(horizontal = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = when {
-                                                        !syncConfigured ->
-                                                            Icons.Filled.CloudOff
-                                                        pendingSync > 0 ->
-                                                            Icons.Filled.CloudUpload
-                                                        else -> Icons.Filled.CloudDone
-                                                    },
-                                                    contentDescription = when {
-                                                        !syncConfigured -> "دون اتصال"
-                                                        pendingSync > 0 ->
-                                                            "بانتظار المزامنة"
-                                                        else -> "متزامن"
-                                                    },
-                                                    tint = when {
-                                                        !syncConfigured ->
-                                                            MaterialTheme.colorScheme
-                                                                .onSurfaceVariant
-                                                        pendingSync > 0 -> MzColors.Warning
-                                                        else -> MzColors.Success
-                                                    }
-                                                )
-                                                if (syncConfigured && pendingSync > 0) {
-                                                    Text(
-                                                        "$pendingSync",
-                                                        style = MaterialTheme.typography.bodySmall
-                                                    )
-                                                }
-                                            }
+                                            SyncStatusPill(
+                                                configured = syncConfigured,
+                                                pendingCount = pendingSync
+                                            )
                                             if (isManager) {
-                                                IconButton(
+                                                TopBarIconButton(
+                                                    icon = Icons.Filled.Settings,
+                                                    description = "الإعدادات",
+                                                    selected =
+                                                        currentRoute == "settings",
                                                     onClick = {
-                                                        navController.navigate("settings")
+                                                        navigateTo("settings")
                                                     }
-                                                ) {
-                                                    Icon(
-                                                        Icons.Filled.Settings,
-                                                        contentDescription = "الإعدادات"
-                                                    )
-                                                }
-                                            }
-                                            // Switch user without closing the app.
-                                            IconButton(onClick = { viewModel.logout() }) {
-                                                Icon(
-                                                    Icons.Filled.Logout,
-                                                    contentDescription = "تبديل المستخدم"
                                                 )
                                             }
+                                            TopBarIconButton(
+                                                icon = Icons.Filled.Logout,
+                                                description = "تبديل المستخدم",
+                                                selected = false,
+                                                onClick = { viewModel.logout() }
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
                                         }
                                     )
                                 },
                                 bottomBar = {
-                                    NavigationBar {
-                                        tabs.forEach { (route, label, icon) ->
-                                            NavigationBarItem(
-                                                selected = currentRoute == route,
-                                                onClick = {
-                                                    navController.navigate(route) {
-                                                        popUpTo("cashier") { saveState = true }
-                                                        launchSingleTop = true
-                                                        restoreState = true
-                                                    }
-                                                },
-                                                icon = {
-                                                    Icon(icon, contentDescription = label)
-                                                },
-                                                label = { Text(label) }
-                                            )
+                                    Surface(shadowElevation = 10.dp) {
+                                        NavigationBar(
+                                            containerColor =
+                                                MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 2.dp
+                                        ) {
+                                            tabs.forEach { tab ->
+                                                val selected =
+                                                    currentRoute == tab.route
+                                                NavigationBarItem(
+                                                    selected = selected,
+                                                    onClick = {
+                                                        navigateTo(tab.route)
+                                                    },
+                                                    icon = {
+                                                        Icon(
+                                                            imageVector = if (selected) {
+                                                                tab.selectedIcon
+                                                            } else {
+                                                                tab.unselectedIcon
+                                                            },
+                                                            contentDescription = tab.label
+                                                        )
+                                                    },
+                                                    label = { Text(tab.label) },
+                                                    colors =
+                                                        NavigationBarItemDefaults.colors(
+                                                            selectedIconColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSecondaryContainer,
+                                                            selectedTextColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurface,
+                                                            indicatorColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .secondaryContainer,
+                                                            unselectedIconColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurfaceVariant,
+                                                            unselectedTextColor =
+                                                                MaterialTheme
+                                                                    .colorScheme
+                                                                    .onSurfaceVariant
+                                                        )
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             ) { padding ->
                                 NavHost(
                                     navController = navController,
-                                    startDestination = "cashier",
-                                    modifier = Modifier.padding(padding)
+                                    startDestination = "home",
+                                    modifier = Modifier.padding(padding),
+                                    enterTransition = {
+                                        fadeIn(tween(220)) +
+                                            slideInHorizontally(tween(220)) { it / 14 }
+                                    },
+                                    exitTransition = {
+                                        fadeOut(tween(180)) +
+                                            slideOutHorizontally(tween(180)) { -it / 18 }
+                                    },
+                                    popEnterTransition = {
+                                        fadeIn(tween(220)) +
+                                            slideInHorizontally(tween(220)) { -it / 14 }
+                                    },
+                                    popExitTransition = {
+                                        fadeOut(tween(180)) +
+                                            slideOutHorizontally(tween(180)) { it / 18 }
+                                    }
                                 ) {
-                                    composable("cashier") { CashierScreen(viewModel) }
-                                    composable("products") { ProductsScreen(viewModel) }
-                                    composable("customers") { CustomersScreen(viewModel) }
+                                    composable("home") {
+                                        DashboardScreen(
+                                            viewModel = viewModel,
+                                            onAction = { action ->
+                                                when (action) {
+                                                    DashboardAction.NEW_SALE ->
+                                                        navigateTo("cashier")
+                                                    DashboardAction.ADD_PRODUCT -> {
+                                                        navigateTo("products")
+                                                        productEditorSignal++
+                                                    }
+                                                    DashboardAction.ADD_CUSTOMER -> {
+                                                        navigateTo("customers")
+                                                        customerAddSignal++
+                                                    }
+                                                    DashboardAction.ADD_EXPENSE -> {
+                                                        if (isManager) {
+                                                            navigateTo("expenses")
+                                                            expenseAddSignal++
+                                                        }
+                                                    }
+                                                    DashboardAction.OPEN_PRODUCTS ->
+                                                        navigateTo("products")
+                                                    DashboardAction.OPEN_CUSTOMERS ->
+                                                        navigateTo("customers")
+                                                    DashboardAction.OPEN_EXPENSES -> {
+                                                        if (isManager) {
+                                                            navigateTo("expenses")
+                                                        }
+                                                    }
+                                                    DashboardAction.OPEN_REPORTS -> {
+                                                        if (isManager) {
+                                                            navigateTo("reports")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                    composable("cashier") {
+                                        CashierScreen(viewModel)
+                                    }
+                                    composable("products") {
+                                        ProductsScreen(
+                                            viewModel = viewModel,
+                                            openEditorSignal = productEditorSignal,
+                                            onOpenEditorConsumed = {
+                                                productEditorSignal = 0
+                                            }
+                                        )
+                                    }
+                                    composable("customers") {
+                                        CustomersScreen(
+                                            viewModel = viewModel,
+                                            openAddSignal = customerAddSignal,
+                                            onOpenAddConsumed = {
+                                                customerAddSignal = 0
+                                            }
+                                        )
+                                    }
                                     if (isManager) {
-                                        composable("expenses") { ExpensesScreen(viewModel) }
-                                        composable("reports") { ReportsScreen(viewModel) }
-                                        composable("settings") { SettingsScreen(viewModel) }
+                                        composable("expenses") {
+                                            ExpensesScreen(
+                                                viewModel = viewModel,
+                                                openAddSignal = expenseAddSignal,
+                                                onOpenAddConsumed = {
+                                                    expenseAddSignal = 0
+                                                }
+                                            )
+                                        }
+                                        composable("reports") {
+                                            ReportsScreen(viewModel)
+                                        }
+                                        composable("settings") {
+                                            SettingsScreen(viewModel)
+                                        }
                                     }
                                 }
                             }
@@ -258,6 +505,133 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LoadingScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.Black)
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Image(
+                    painter = painterResource(
+                        R.drawable.file_000000007d488211985af202f3499654
+                    ),
+                    contentDescription = "شعار CASHIER by MZ",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.width(240.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+            CircularProgressIndicator(color = MzColors.Accent)
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                "جارٍ تجهيز CASHIER by MZ…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppSnackbarHost(hostState: SnackbarHostState) {
+    SnackbarHost(hostState = hostState) { data ->
+        Snackbar(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MzColors.PrimaryDark,
+            contentColor = Color.White
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = MzColors.Cyan,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(modifier = Modifier.width(9.dp))
+                Text(
+                    data.visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncStatusPill(
+    configured: Boolean,
+    pendingCount: Int
+) {
+    val icon = when {
+        !configured -> Icons.Filled.CloudOff
+        pendingCount > 0 -> Icons.Filled.CloudUpload
+        else -> Icons.Filled.CloudDone
+    }
+    val label = when {
+        !configured -> "دون اتصال"
+        pendingCount > 0 -> "$pendingCount بانتظار المزامنة"
+        else -> "متزامن"
+    }
+    val color = when {
+        !configured -> MaterialTheme.colorScheme.onSurfaceVariant
+        pendingCount > 0 -> MzColors.Warning
+        else -> MzColors.Success
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = color.copy(alpha = 0.11f),
+        contentColor = color,
+        modifier = Modifier.padding(horizontal = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun TopBarIconButton(
+    icon: ImageVector,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier.padding(horizontal = 2.dp)
+    ) {
+        IconButton(onClick = onClick, modifier = Modifier.size(42.dp)) {
+            Icon(icon, contentDescription = description, modifier = Modifier.size(21.dp))
         }
     }
 }

@@ -1,33 +1,52 @@
 package com.moaz.cashier.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,175 +55,287 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.Payment
+import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.EmptyState
+import com.moaz.cashier.ui.components.IconBadge
+import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.MoneyText
+import com.moaz.cashier.ui.components.PrimaryButton
+import com.moaz.cashier.ui.components.ScreenHeader
+import com.moaz.cashier.ui.components.SearchField
+import com.moaz.cashier.ui.components.SecondaryButton
+import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MzColors
 
+private enum class CustomerFilter { ALL, WITH_DEBT, NO_DEBT }
+
+/** Customers and debts with search, balances and quick payment entry. */
 @Composable
-fun CustomersScreen(viewModel: CashierViewModel) {
+fun CustomersScreen(
+    viewModel: CashierViewModel,
+    openAddSignal: Int = 0,
+    onOpenAddConsumed: () -> Unit = {}
+) {
     val customers by viewModel.customers.collectAsState()
+    val sales by viewModel.sales.collectAsState()
+    val uiMessage by viewModel.uiMessage.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val isManager = currentUser?.isManager == true
+
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(CustomerFilter.ALL) }
     var showAdd by remember { mutableStateOf(false) }
     var paying by remember { mutableStateOf<Customer?>(null) }
     var toDelete by remember { mutableStateOf<Customer?>(null) }
 
+    LaunchedEffect(openAddSignal) {
+        if (openAddSignal > 0) {
+            showAdd = true
+            onOpenAddConsumed()
+        }
+    }
+
+    val debts by produceState(
+        initialValue = emptyMap<Long, Long>(),
+        customers,
+        sales,
+        uiMessage
+    ) {
+        value = customers.associate { customer ->
+            customer.id to viewModel.customerDebt(customer.id)
+        }
+    }
+    val totalDebtMinor = debts.values.sumOf { it.coerceAtLeast(0L) }
+    val customersWithDebt = debts.values.count { it > 0 }
+    val filtered = remember(customers, debts, query, filter) {
+        customers.filter { customer ->
+            val matchesQuery = query.isBlank() ||
+                customer.name.contains(query, ignoreCase = true) ||
+                customer.phone.contains(query) ||
+                customer.note.contains(query, ignoreCase = true)
+            val debt = debts[customer.id] ?: 0L
+            val matchesFilter = when (filter) {
+                CustomerFilter.ALL -> true
+                CustomerFilter.WITH_DEBT -> debt > 0
+                CustomerFilter.NO_DEBT -> debt <= 0
+            }
+            matchesQuery && matchesFilter
+        }.sortedWith(
+            compareByDescending<Customer> { debts[it.id] ?: 0L }
+                .thenBy { it.name.lowercase() }
+        )
+    }
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAdd = true }) {
-                Icon(Icons.Filled.Add, contentDescription = "إضافة عميل")
+            ExtendedFloatingActionButton(
+                onClick = { showAdd = true },
+                containerColor = MzColors.Accent,
+                contentColor = Color.White,
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Icon(Icons.Filled.PersonAdd, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("عميل جديد")
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
-            if (customers.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Filled.People,
-                    message = "لا يوجد عملاء بعد — أضف أول عميل",
-                    actionLabel = "إضافة عميل",
-                    onAction = { showAdd = true }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = 96.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                ScreenHeader(
+                    title = "العملاء والديون",
+                    subtitle = "متابعة أرصدة العملاء وتسجيل الدفعات",
+                    trailing = {
+                        StatusPill(
+                            text = "${customers.size} عميل",
+                            color = MzColors.Accent,
+                            icon = Icons.Filled.People
+                        )
+                    }
                 )
             }
-            LazyColumn {
-                items(customers, key = { it.id }) { customer ->
-                    val debtMinor by produceState(initialValue = 0L, customer.id) {
-                        value = viewModel.customerDebt(customer.id)
-                    }
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        )
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppCard(
+                        modifier = Modifier.weight(1.25f),
+                        containerColor = if (totalDebtMinor > 0) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.62f)
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentPadding = PaddingValues(15.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(customer.name, fontWeight = FontWeight.Bold)
-                                if (customer.phone.isNotBlank()) {
-                                    Text(customer.phone, style = MaterialTheme.typography.bodySmall)
+                        Column {
+                            IconBadge(
+                                icon = Icons.Filled.Payments,
+                                color = if (totalDebtMinor > 0) {
+                                    MzColors.Danger
+                                } else {
+                                    MzColors.Success
+                                },
+                                size = 40.dp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                "إجمالي الديون المستحقة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            MoneyText(
+                                totalDebtMinor,
+                                baseCurrency,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (totalDebtMinor > 0) {
+                                    MzColors.Danger
+                                } else {
+                                    MzColors.Success
                                 }
-                                if (customer.note.isNotBlank()) {
-                                    Text(customer.note, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("الدين: ", fontWeight = FontWeight.Bold)
-                                    MoneyText(
-                                        debtMinor,
-                                        baseCurrency,
-                                        color = if (debtMinor > 0) {
-                                            MzColors.Danger
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                    )
-                                }
-                            }
-                            if (debtMinor > 0) {
-                                Button(
-                                    onClick = { paying = customer },
-                                    modifier = Modifier.height(48.dp)
-                                ) { Text("تسجيل دفعة") }
-                            }
-                            if (isManager) {
-                                IconButton(
-                                    onClick = { toDelete = customer },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "حذف")
-                                }
-                            }
+                            )
                         }
                     }
+                    AppCard(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(15.dp),
+                        onClick = { filter = CustomerFilter.WITH_DEBT }
+                    ) {
+                        Column {
+                            IconBadge(
+                                icon = Icons.Filled.People,
+                                color = MzColors.Warning,
+                                size = 40.dp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                customersWithDebt.toString(),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                            Text(
+                                "عميل لديه دين",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                SearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "ابحث باسم العميل أو رقم الهاتف…"
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        CustomerFilterChip(
+                            label = "الكل (${customers.size})",
+                            selected = filter == CustomerFilter.ALL,
+                            onClick = { filter = CustomerFilter.ALL }
+                        )
+                    }
+                    item {
+                        CustomerFilterChip(
+                            label = "لديهم دين ($customersWithDebt)",
+                            selected = filter == CustomerFilter.WITH_DEBT,
+                            onClick = { filter = CustomerFilter.WITH_DEBT }
+                        )
+                    }
+                    item {
+                        CustomerFilterChip(
+                            label = "بدون دين (${customers.size - customersWithDebt})",
+                            selected = filter == CustomerFilter.NO_DEBT,
+                            onClick = { filter = CustomerFilter.NO_DEBT }
+                        )
+                    }
+                }
+            }
+
+            if (customers.isEmpty()) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.People,
+                            title = "لا يوجد عملاء بعد",
+                            message = "أضف أول عميل لمتابعة مشترياته وديونه ودفعاته.",
+                            actionLabel = "إضافة عميل",
+                            onAction = { showAdd = true }
+                        )
+                    }
+                }
+            } else if (filtered.isEmpty()) {
+                item {
+                    AppCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyState(
+                            icon = Icons.Filled.People,
+                            title = "لا يوجد عملاء مطابقون",
+                            message = "غيّر كلمة البحث أو فلتر الديون المختار."
+                        )
+                    }
+                }
+            } else {
+                items(filtered, key = { it.id }) { customer ->
+                    CustomerCard(
+                        customer = customer,
+                        debtMinor = debts[customer.id] ?: 0L,
+                        currency = baseCurrency,
+                        isManager = isManager,
+                        onPay = { paying = customer },
+                        onDelete = { toDelete = customer }
+                    )
                 }
             }
         }
     }
 
     if (showAdd) {
-        var name by remember { mutableStateOf("") }
-        var phone by remember { mutableStateOf("") }
-        var note by remember { mutableStateOf("") }
-        var error by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { showAdd = false },
-            title = { Text("إضافة عميل") },
-            text = {
-                Column {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم العميل") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("ملاحظة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    error?.let {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(it, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (name.isBlank()) {
-                        error = "اكتب اسم العميل"
-                        return@Button
-                    }
-                    viewModel.saveCustomer(
-                        Customer(name = name.trim(), phone = phone.trim(), note = note.trim())
-                    )
-                    viewModel.showMessage("تمت إضافة العميل")
-                    showAdd = false
-                }) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAdd = false }) { Text("إلغاء") }
+        AddCustomerSheet(
+            onDismiss = { showAdd = false },
+            onSave = { customer ->
+                viewModel.saveCustomer(customer)
+                viewModel.showMessage("تمت إضافة العميل")
+                showAdd = false
             }
         )
     }
 
     paying?.let { customer ->
-        var amount by remember { mutableStateOf("") }
-        var error by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { paying = null },
-            title = { Text("تسجيل دفعة — ${customer.name}") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = amount,
-                        onValueChange = { amount = it },
-                        label = { Text("المبلغ (${baseCurrency.symbol})") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    error?.let {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(it, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val valueMinor = MoneyMath.parse(amount, baseCurrency.digits)
-                    if (valueMinor == null || valueMinor <= 0) {
-                        error = "أدخل مبلغاً صحيحاً أكبر من صفر"
-                        return@Button
-                    }
-                    viewModel.recordPayment(
-                        Payment(customerId = customer.id, amountMinor = valueMinor)
-                    )
-                    paying = null
-                }) { Text("حفظ الدفعة") }
-            },
-            dismissButton = {
-                TextButton(onClick = { paying = null }) { Text("إلغاء") }
+        RecordPaymentSheet(
+            customer = customer,
+            debtMinor = debts[customer.id] ?: 0L,
+            currency = baseCurrency,
+            onDismiss = { paying = null },
+            onSave = { amountMinor ->
+                viewModel.recordPayment(
+                    Payment(customerId = customer.id, amountMinor = amountMinor)
+                )
+                paying = null
             }
         )
     }
@@ -212,16 +343,439 @@ fun CustomersScreen(viewModel: CashierViewModel) {
     toDelete?.let { customer ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(MzColors.Danger.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = null,
+                        tint = MzColors.Danger
+                    )
+                }
+            },
             title = { Text("حذف العميل") },
-            text = { Text("هل تريد حذف \"${customer.name}\" نهائياً؟") },
+            text = {
+                Text(
+                    "هل تريد حذف \"${customer.name}\" نهائياً؟ " +
+                        "راجع رصيد الدين قبل الحذف."
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { viewModel.deleteCustomer(customer); toDelete = null }) {
-                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = {
+                        viewModel.deleteCustomer(customer)
+                        toDelete = null
+                    }
+                ) {
+                    Text("حذف نهائياً", color = MzColors.Danger)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { toDelete = null }) { Text("إلغاء") }
             }
+        )
+    }
+}
+
+@Composable
+private fun CustomerFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MzColors.Accent
+        )
+    )
+}
+
+@Composable
+private fun CustomerCard(
+    customer: Customer,
+    debtMinor: Long,
+    currency: CurrencyInfo,
+    isManager: Boolean,
+    onPay: () -> Unit,
+    onDelete: () -> Unit
+) {
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            InitialAvatar(customer.name, size = 54.dp)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    customer.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (customer.phone.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Phone,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            customer.phone,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (customer.note.isNotBlank()) {
+                    Text(
+                        customer.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                if (debtMinor > 0) {
+                    StatusPill(
+                        text = "عليه دين",
+                        color = MzColors.Danger,
+                        icon = Icons.Filled.Payments
+                    )
+                } else {
+                    StatusPill(
+                        text = "لا يوجد دين",
+                        color = MzColors.Success,
+                        icon = Icons.Filled.CheckCircle
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    "الرصيد المستحق",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                MoneyText(
+                    debtMinor,
+                    currency,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = if (debtMinor > 0) {
+                        MzColors.Danger
+                    } else {
+                        MzColors.Success
+                    }
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (debtMinor > 0) {
+                        TextButton(onClick = onPay) {
+                            Icon(
+                                Icons.Filled.Payments,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("تسجيل دفعة")
+                        }
+                    }
+                    if (isManager) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "حذف ${customer.name}",
+                                tint = MzColors.Danger
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddCustomerSheet(
+    onDismiss: () -> Unit,
+    onSave: (Customer) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SheetTitle(
+                icon = Icons.Filled.PersonAdd,
+                title = "إضافة عميل جديد",
+                subtitle = "بيانات العميل لمتابعة الدين والدفعات"
+            )
+            AppTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = "اسم العميل",
+                leadingIcon = Icons.Filled.Person,
+                isError = error != null && name.isBlank()
+            )
+            AppTextField(
+                value = phone,
+                onValueChange = { phone = it },
+                label = "رقم الهاتف",
+                leadingIcon = Icons.Filled.Phone,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+            )
+            AppTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = "ملاحظة (اختياري)",
+                singleLine = false
+            )
+            error?.let { ErrorBanner(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(
+                    text = "إلغاء",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryButton(
+                    text = "حفظ العميل",
+                    onClick = {
+                        if (name.isBlank()) {
+                            error = "اكتب اسم العميل"
+                        } else {
+                            onSave(
+                                Customer(
+                                    name = name.trim(),
+                                    phone = phone.trim(),
+                                    note = note.trim()
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1.4f),
+                    icon = Icons.Filled.Add
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RecordPaymentSheet(
+    customer: Customer,
+    debtMinor: Long,
+    currency: CurrencyInfo,
+    onDismiss: () -> Unit,
+    onSave: (Long) -> Unit
+) {
+    var amount by remember(customer.id) { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val amountMinor = MoneyMath.parse(amount, currency.digits) ?: 0L
+    val remainingMinor = (debtMinor - amountMinor).coerceAtLeast(0L)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SheetTitle(
+                icon = Icons.Filled.Payments,
+                title = "تسجيل دفعة",
+                subtitle = customer.name
+            )
+            AppCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.58f),
+                contentPadding = PaddingValues(15.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    InitialAvatar(customer.name, size = 48.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "الدين الحالي",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        MoneyText(
+                            debtMinor,
+                            currency,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MzColors.Danger
+                        )
+                    }
+                }
+            }
+            AppTextField(
+                value = amount,
+                onValueChange = { amount = it },
+                label = "مبلغ الدفعة (${currency.symbol})",
+                leadingIcon = Icons.Filled.Payments,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal
+                ),
+                isError = error != null
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = amountMinor == debtMinor && amount.isNotBlank(),
+                    onClick = {
+                        amount = MoneyMath.formatPlain(debtMinor, currency.digits)
+                    },
+                    label = { Text("سداد كامل الدين") }
+                )
+                FilterChip(
+                    selected = amountMinor == debtMinor / 2 && amount.isNotBlank(),
+                    onClick = {
+                        amount = MoneyMath.formatPlain(debtMinor / 2, currency.digits)
+                    },
+                    label = { Text("نصف الدين") }
+                )
+            }
+            if (amount.isNotBlank() && amountMinor > 0) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (remainingMinor == 0L) {
+                        MzColors.Success.copy(alpha = 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (remainingMinor == 0L) {
+                                "سيُسدد الدين بالكامل"
+                            } else {
+                                "المتبقي بعد الدفعة"
+                            },
+                            modifier = Modifier.weight(1f),
+                            fontWeight = FontWeight.Bold
+                        )
+                        MoneyText(
+                            remainingMinor,
+                            currency,
+                            color = if (remainingMinor == 0L) {
+                                MzColors.Success
+                            } else {
+                                Color.Unspecified
+                            }
+                        )
+                    }
+                }
+            }
+            error?.let { ErrorBanner(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(
+                    text = "إلغاء",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryButton(
+                    text = "حفظ الدفعة",
+                    onClick = {
+                        val valueMinor = MoneyMath.parse(amount, currency.digits)
+                        if (valueMinor == null || valueMinor <= 0) {
+                            error = "أدخل مبلغاً صحيحاً أكبر من صفر"
+                        } else {
+                            onSave(valueMinor)
+                        }
+                    },
+                    modifier = Modifier.weight(1.4f),
+                    icon = Icons.Filled.CheckCircle
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetTitle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconBadge(icon = icon, color = MzColors.Accent, size = 48.dp, iconSize = 25.dp)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ErrorBanner(message: String) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            message,
+            modifier = Modifier.padding(12.dp),
+            fontWeight = FontWeight.Bold
         )
     }
 }

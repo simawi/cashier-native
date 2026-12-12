@@ -1,0 +1,691 @@
+package com.moaz.cashier.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.moaz.cashier.data.Sale
+import com.moaz.cashier.ui.CashierViewModel
+import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.IconBadge
+import com.moaz.cashier.ui.components.InitialAvatar
+import com.moaz.cashier.ui.components.LoadingSkeleton
+import com.moaz.cashier.ui.components.MoneyText
+import com.moaz.cashier.ui.components.SalesBarChart
+import com.moaz.cashier.ui.components.SectionHeader
+import com.moaz.cashier.ui.components.StatCard
+import com.moaz.cashier.ui.components.StatusPill
+import com.moaz.cashier.ui.theme.MoneyLargeStyle
+import com.moaz.cashier.ui.theme.MzColors
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+enum class DashboardAction {
+    NEW_SALE,
+    ADD_PRODUCT,
+    ADD_CUSTOMER,
+    ADD_EXPENSE,
+    OPEN_PRODUCTS,
+    OPEN_CUSTOMERS,
+    OPEN_EXPENSES,
+    OPEN_REPORTS
+}
+
+/**
+ * Commercial home dashboard. Managers see today's trading position and
+ * alerts; employees get a focused work home without manager-only figures.
+ * All values come from existing flows/report data—no business logic here.
+ */
+@Composable
+fun DashboardScreen(
+    viewModel: CashierViewModel,
+    onAction: (DashboardAction) -> Unit
+) {
+    val currentUser by viewModel.currentUser.collectAsState()
+    val shopName by viewModel.shopName.collectAsState()
+    val baseCurrency by viewModel.baseCurrency.collectAsState()
+    val sales by viewModel.sales.collectAsState()
+    val expenses by viewModel.expenses.collectAsState()
+    val products by viewModel.products.collectAsState()
+    val customers by viewModel.customers.collectAsState()
+    val lowStock by viewModel.lowStockProducts.collectAsState()
+    val report by viewModel.report.collectAsState()
+    val reportPeriod by viewModel.reportPeriod.collectAsState()
+
+    val user = currentUser ?: return
+    val isManager = user.isManager
+
+    LaunchedEffect(user.id, isManager) {
+        if (isManager) {
+            viewModel.loadReport(CashierViewModel.ReportPeriod.TODAY)
+        }
+    }
+
+    val todayStart = remember { startOfToday() }
+    val validSales = remember(sales) { sales.filter { !it.voided } }
+    val todaySales = remember(validSales, todayStart) {
+        validSales.filter { it.createdAt >= todayStart }
+    }
+    val employeeTodaySales = remember(todaySales, user.name) {
+        todaySales.filter { it.soldByName == user.name }
+    }
+    val heroSales = if (isManager) todaySales else employeeTodaySales
+    val recentSales = if (isManager) {
+        validSales.take(5)
+    } else {
+        validSales.filter { it.soldByName == user.name }.take(5)
+    }
+    val todaySalesMinor = heroSales.sumOf { it.totalMinor }
+    val todayExpensesMinor = expenses
+        .filter { it.createdAt >= todayStart }
+        .sumOf { it.amountMinor }
+    val todayReport = report?.takeIf {
+        reportPeriod == CashierViewModel.ReportPeriod.TODAY
+    }
+    val dateText = remember {
+        SimpleDateFormat("EEEE، d MMMM yyyy", Locale("ar")).format(Date())
+    }
+    val greeting = remember {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hour < 12) "صباح الخير" else "مساء الخير"
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item {
+            DashboardHero(
+                greeting = greeting,
+                userName = user.name,
+                shopName = shopName,
+                dateText = dateText,
+                salesLabel = if (isManager) "مبيعات اليوم" else "مبيعاتك اليوم",
+                salesMinor = todaySalesMinor,
+                salesCount = heroSales.size,
+                currency = baseCurrency
+            )
+        }
+
+        item {
+            SectionHeader(
+                title = "إجراءات سريعة",
+                subtitle = "ابدأ أهم عملية في ثوانٍ"
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            if (isManager) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickActionCard(
+                        title = "بيع جديد",
+                        subtitle = "فتح الكاشير",
+                        icon = Icons.Filled.ShoppingCart,
+                        color = MzColors.Accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.NEW_SALE) }
+                    )
+                    QuickActionCard(
+                        title = "منتج جديد",
+                        subtitle = "إضافة للمخزون",
+                        icon = Icons.Filled.Add,
+                        color = Color(0xFF0F766E),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.ADD_PRODUCT) }
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickActionCard(
+                        title = "عميل جديد",
+                        subtitle = "تسجيل عميل",
+                        icon = Icons.Filled.PersonAdd,
+                        color = Color(0xFF7C3AED),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
+                    )
+                    QuickActionCard(
+                        title = "مصروف جديد",
+                        subtitle = "تسجيل مصروف",
+                        icon = Icons.Filled.ReceiptLong,
+                        color = Color(0xFFEA580C),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.ADD_EXPENSE) }
+                    )
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickActionCard(
+                        title = "بيع جديد",
+                        subtitle = "فتح الكاشير",
+                        icon = Icons.Filled.ShoppingCart,
+                        color = MzColors.Accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.NEW_SALE) }
+                    )
+                    QuickActionCard(
+                        title = "عميل جديد",
+                        subtitle = "تسجيل عميل",
+                        icon = Icons.Filled.PersonAdd,
+                        color = Color(0xFF7C3AED),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.ADD_CUSTOMER) }
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickActionCard(
+                        title = "المنتجات",
+                        subtitle = "${products.size} منتج",
+                        icon = Icons.Filled.Inventory,
+                        color = Color(0xFF0F766E),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
+                    )
+                    QuickActionCard(
+                        title = "العملاء",
+                        subtitle = "${customers.size} عميل",
+                        icon = Icons.Filled.People,
+                        color = Color(0xFF2563EB),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
+                    )
+                }
+            }
+        }
+
+        if (isManager) {
+            item {
+                SectionHeader(
+                    title = "نظرة اليوم",
+                    subtitle = "أهم مؤشرات المحل الآن",
+                    actionLabel = "التقارير",
+                    onAction = { onAction(DashboardAction.OPEN_REPORTS) }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (todayReport == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
+                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
+                        LoadingSkeleton(modifier = Modifier.weight(1f), height = 132.dp)
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatCard(
+                            label = "ربح اليوم",
+                            minor = todayReport.profitMinor,
+                            currency = baseCurrency,
+                            icon = Icons.Filled.TrendingUp,
+                            color = MzColors.Success,
+                            subtitle = "بعد تكلفة المنتجات",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onAction(DashboardAction.OPEN_REPORTS) }
+                        )
+                        StatCard(
+                            label = "مصروفات اليوم",
+                            minor = todayExpensesMinor,
+                            currency = baseCurrency,
+                            icon = Icons.Filled.ReceiptLong,
+                            color = Color(0xFFEA580C),
+                            subtitle = "كل مصروفات اليوم",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onAction(DashboardAction.OPEN_EXPENSES) }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatCard(
+                            label = "ديون العملاء",
+                            minor = todayReport.outstandingDebtMinor,
+                            currency = baseCurrency,
+                            icon = Icons.Filled.People,
+                            color = MzColors.Danger,
+                            subtitle = "مبالغ مستحقة للمحل",
+                            valueColor = if (todayReport.outstandingDebtMinor > 0) {
+                                MzColors.Danger
+                            } else {
+                                Color.Unspecified
+                            },
+                            modifier = Modifier.weight(1f),
+                            onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
+                        )
+                        StatCard(
+                            label = "صافي اليوم",
+                            minor = todaySalesMinor - todayExpensesMinor,
+                            currency = baseCurrency,
+                            icon = Icons.Filled.BarChart,
+                            color = MzColors.Primary,
+                            subtitle = "المبيعات ناقص المصروفات",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onAction(DashboardAction.OPEN_REPORTS) }
+                        )
+                    }
+                }
+            }
+
+            item {
+                AppCard(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        SectionHeader(
+                            title = "مبيعات آخر 7 أيام",
+                            subtitle = "اليوم مميّز باللون السماوي",
+                            actionLabel = "عرض الكل",
+                            onAction = { onAction(DashboardAction.OPEN_REPORTS) }
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        if (todayReport == null) {
+                            LoadingSkeleton(height = 176.dp)
+                        } else {
+                            SalesBarChart(
+                                daily = todayReport.dailyTotals.takeLast(7),
+                                currency = baseCurrency,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            item {
+                SectionHeader(
+                    title = "ملخص عملك",
+                    subtitle = "ما تحتاجه لإكمال يومك بسرعة"
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryCountCard(
+                        label = "عملياتك اليوم",
+                        value = employeeTodaySales.size.toString(),
+                        subtitle = "عملية بيع",
+                        icon = Icons.Filled.ShoppingCart,
+                        color = MzColors.Accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryCountCard(
+                        label = "قرب النفاد",
+                        value = lowStock.size.toString(),
+                        subtitle = "منتج يحتاج انتباه",
+                        icon = Icons.Filled.WarningAmber,
+                        color = MzColors.Warning,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
+                    )
+                }
+            }
+        }
+
+        if (lowStock.isNotEmpty()) {
+            item {
+                AppCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(
+                                icon = Icons.Filled.WarningAmber,
+                                color = MzColors.Warning,
+                                size = 44.dp
+                            )
+                            Spacer(modifier = Modifier.size(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "تنبيه مخزون",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    "${lowStock.size} منتجات وصلت حد التنبيه أو أقل",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            StatusPill(
+                                text = "مراجعة",
+                                color = MzColors.Warning
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        lowStock.take(3).forEach { product ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                InitialAvatar(product.name, size = 38.dp)
+                                Spacer(modifier = Modifier.size(10.dp))
+                                Text(
+                                    product.name,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                StatusPill(
+                                    text = if (product.stock <= 0) {
+                                        "نفد"
+                                    } else {
+                                        "المتبقي ${product.stock}"
+                                    },
+                                    color = if (product.stock <= 0) {
+                                        MzColors.Danger
+                                    } else {
+                                        MzColors.Warning
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionHeader(
+                title = "أحدث المبيعات",
+                subtitle = if (recentSales.isEmpty()) {
+                    "ستظهر هنا بعد أول عملية بيع"
+                } else {
+                    "آخر العمليات المسجلة في المحل"
+                },
+                actionLabel = if (isManager) "التقارير" else null,
+                onAction = if (isManager) {
+                    { onAction(DashboardAction.OPEN_REPORTS) }
+                } else {
+                    null
+                }
+            )
+        }
+        if (recentSales.isEmpty()) {
+            item {
+                AppCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(
+                            icon = Icons.Filled.Store,
+                            color = MzColors.Accent,
+                            size = 48.dp,
+                            iconSize = 25.dp
+                        )
+                        Spacer(modifier = Modifier.size(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "جاهز لأول عملية بيع",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                "أضف منتجاتك ثم افتح الكاشير لبدء البيع.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            items(recentSales, key = { it.id }) { sale ->
+                RecentSaleCard(sale = sale, currency = baseCurrency)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardHero(
+    greeting: String,
+    userName: String,
+    shopName: String,
+    dateText: String,
+    salesLabel: String,
+    salesMinor: Long,
+    salesCount: Int,
+    currency: com.moaz.cashier.money.CurrencyInfo
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        MzColors.PrimaryDark,
+                        MzColors.Primary,
+                        MzColors.Accent
+                    )
+                )
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 42.dp, y = (-54).dp)
+                .size(168.dp)
+                .clip(CircleShape)
+                .background(MzColors.Cyan.copy(alpha = 0.20f))
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = (-38).dp, y = 58.dp)
+                .size(132.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.10f))
+        )
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$greeting، $userName",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "$shopName  •  $dateText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                StatusPill(
+                    text = "CASHIER by MZ",
+                    color = Color.White
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+            Text(
+                salesLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.82f)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            MoneyText(
+                minor = salesMinor,
+                currency = currency,
+                style = MoneyLargeStyle.copy(fontSize = 34.sp),
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            StatusPill(
+                text = "$salesCount عملية بيع اليوم",
+                color = Color.White,
+                icon = Icons.Filled.ShoppingCart
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    AppCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(14.dp),
+        onClick = onClick
+    ) {
+        Column {
+            IconBadge(icon = icon, color = color, size = 46.dp, iconSize = 24.dp)
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryCountCard(
+    label: String,
+    value: String,
+    subtitle: String,
+    icon: ImageVector,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    AppCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(15.dp),
+        onClick = onClick
+    ) {
+        Column {
+            IconBadge(icon = icon, color = color, size = 40.dp, iconSize = 21.dp)
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontFeatureSettings = "tnum"
+                )
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentSaleCard(
+    sale: Sale,
+    currency: com.moaz.cashier.money.CurrencyInfo
+) {
+    val (label, icon, color) = when (sale.paymentMethod) {
+        "transfer" -> Triple("تحويل", Icons.Filled.SwapHoriz, Color(0xFF2563EB))
+        "credit" -> Triple("دين", Icons.Filled.CreditCard, MzColors.Warning)
+        else -> Triple("نقداً", Icons.Filled.Payments, MzColors.Success)
+    }
+    val time = remember(sale.createdAt) {
+        SimpleDateFormat("d/M  •  hh:mm a", Locale("ar")).format(Date(sale.createdAt))
+    }
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(icon = icon, color = color, size = 44.dp)
+            Spacer(modifier = Modifier.size(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "عملية بيع #${sale.id}",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    buildString {
+                        append(time)
+                        if (sale.soldByName.isNotBlank()) {
+                            append("  •  ")
+                            append(sale.soldByName)
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                MoneyText(sale.totalMinor, currency)
+                Spacer(modifier = Modifier.height(4.dp))
+                StatusPill(text = label, color = color)
+            }
+        }
+    }
+}
+
+private fun startOfToday(): Long {
+    val cal = Calendar.getInstance()
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
