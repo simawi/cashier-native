@@ -693,7 +693,7 @@ fun ShopLogoImage(
         logoPath,
         com.moaz.cashier.data.ShopLogoStore.logoVersion(logoPath)
     ) {
-        com.moaz.cashier.data.ShopLogoStore.loadBitmap(logoPath)
+        com.moaz.cashier.data.ShopLogoStore.loadPreviewBitmap(logoPath)
     }
     if (bitmap != null) {
         Image(
@@ -712,7 +712,7 @@ fun rememberHasShopLogo(logoPath: String?): Boolean {
         logoPath,
         com.moaz.cashier.data.ShopLogoStore.logoVersion(logoPath)
     ) {
-        com.moaz.cashier.data.ShopLogoStore.loadBitmap(logoPath) != null
+        com.moaz.cashier.data.ShopLogoStore.hasReadableLogo(logoPath)
     }
 }
 

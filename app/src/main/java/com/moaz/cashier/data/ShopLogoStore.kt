@@ -39,6 +39,14 @@ object ShopLogoStore {
     private const val MAX_DIMENSION = 1024
     private const val PREFIX = "shop_logo"
     private const val MAX_SOURCE_BYTES = 25L * 1024 * 1024
+    private const val PREVIEW_DIMENSION = 512
+
+    // Single cached preview bitmap (v1.10.14): the top bar, dashboard,
+    // settings and invoice card each decoded their own 1024px copy on
+    // the main thread, multiplying memory while browsing screens.
+    @Volatile private var cachedPreviewPath: String? = null
+    @Volatile private var cachedPreviewStamp: Long = 0L
+    @Volatile private var cachedPreview: Bitmap? = null
 
     /**
      * Copies the image at [uri] into filesDir and returns its absolute
@@ -137,6 +145,9 @@ object ShopLogoStore {
                 }
             }
             outFile.absolutePath
+        } catch (e: OutOfMemoryError) {
+            // A huge image must fail the save, never kill the app.
+            null
         } catch (e: Exception) {
             null
         }
@@ -205,6 +216,70 @@ object ShopLogoStore {
                 )
             }
             BitmapFactory.decodeFile(path, options)
+        } catch (e: OutOfMemoryError) {
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Cached 512px preview for Compose (v1.10.14). One bitmap is
+     * shared by every logo surface instead of a fresh 1024px decode
+     * per surface; invalidated when the file path/stamp changes.
+     */
+    @Synchronized
+    fun loadPreviewBitmap(path: String?): Bitmap? {
+        if (path.isNullOrBlank()) return null
+        val stamp = logoVersion(path)
+        val cached = cachedPreview
+        if (cached != null && cachedPreviewPath == path &&
+            cachedPreviewStamp == stamp && !cached.isRecycled
+        ) {
+            return cached
+        }
+        val decoded = decodeDownsampled(path, PREVIEW_DIMENSION)
+        cachedPreviewPath = path
+        cachedPreviewStamp = stamp
+        cachedPreview = decoded
+        return decoded
+    }
+
+    /** Bounds-only readability check; decodes no pixels. */
+    fun hasReadableLogo(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        return try {
+            val file = File(path)
+            if (!file.exists() || file.length() == 0L) return false
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeFile(path, bounds)
+            bounds.outWidth > 0 && bounds.outHeight > 0
+        } catch (e: OutOfMemoryError) {
+            false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun decodeDownsampled(path: String, maxDimension: Int): Bitmap? {
+        return try {
+            val file = File(path)
+            if (!file.exists() || file.length() == 0L) return null
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = calculateSampleSize(
+                    bounds.outWidth, bounds.outHeight, maxDimension
+                )
+            }
+            BitmapFactory.decodeFile(path, options)
+        } catch (e: OutOfMemoryError) {
+            null
         } catch (e: Exception) {
             null
         }

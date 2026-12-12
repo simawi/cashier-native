@@ -48,6 +48,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,28 +133,76 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Lists (Room Flows -> StateFlow) ----
     val products: StateFlow<List<Product>> = repo.products
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val customers: StateFlow<List<Customer>> = repo.customers
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val sales = repo.sales
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val expenses: StateFlow<List<Expense>> = repo.expenses
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val lowStockProducts: StateFlow<List<Product>> = repo.lowStockProducts
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // ---- Variants / addons / promo codes (v1.9.0) ----
     val variants: StateFlow<List<ProductVariant>> = repo.observeVariants()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val addons: StateFlow<List<ProductAddon>> = repo.observeAddons()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val promos: StateFlow<List<PromoCode>> = repo.observePromos()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun variantsFor(productId: Long): List<ProductVariant> =
@@ -164,19 +213,43 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Settings ----
     private val settingsMap = repo.settingsFlow()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val shopName: StateFlow<String> = settingsMap
         .map { it[SettingKeys.SHOP_NAME] ?: Defaults.SHOP_NAME }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Defaults.SHOP_NAME)
 
     val shopPhone: StateFlow<String> = settingsMap
         .map { it[SettingKeys.PHONE] ?: Defaults.PHONE }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Defaults.PHONE)
 
     /** Shop logo image path in internal storage (null = no logo). */
     val shopLogoPath: StateFlow<String?> = settingsMap
         .map { it[SettingKeys.SHOP_LOGO_PATH]?.takeIf { path -> path.isNotBlank() } }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /** UI language: "ar" (default) or "en". */
@@ -221,6 +294,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 else -> ThemeMode.SYSTEM
             }
         }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeMode.SYSTEM)
 
     fun saveSettings(name: String, phone: String) {
@@ -260,11 +339,23 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     // ---- Currencies ----
     val currencies: StateFlow<List<CurrencyInfo>> = repo.currencies
         .map { rows -> rows.map { it.toInfo() } }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** The accounting/base currency; all stored amounts are in its minor units. */
     val baseCurrency: StateFlow<CurrencyInfo> = currencies
         .map { list -> list.firstOrNull { it.isBase } ?: CurrencyInfo.SDG }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CurrencyInfo.SDG)
 
     /** Currency used to display a converted total on the cashier screen. */
@@ -332,6 +423,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     val users: StateFlow<List<User>> = _usersList
         .map { it ?: emptyList() }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _currentUser = MutableStateFlow<User?>(null)
@@ -1225,6 +1322,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun searchProducts(q: String): StateFlow<List<Product>> =
         repo.searchProducts(q)
+            .catch { e ->
+                if (e is CancellationException) throw e
+                if (e is Exception) showRepoError(
+                    e, tr("تعذّرت قراءة بيانات المحل")
+                )
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // ---- Customers (add + record payment allowed for employees) ----
@@ -1466,10 +1569,22 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     // stay on this device until the manager signs in), so shop data can
     // never fork into a second cloud copy.
     val pendingSyncCount: StateFlow<Int> = repo.pendingSyncCount
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val lastSyncAt: StateFlow<Long> = settingsMap
         .map { it[SettingKeys.LAST_SYNC_AT]?.toLongOrNull() ?: 0L }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     private val _syncing = MutableStateFlow(false)
@@ -1481,6 +1596,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     /** True once a sync has succeeded at least once on this device. */
     val syncEverSucceeded: StateFlow<Boolean> = lastSyncAt
         .map { it > 0L }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     // Set when sync is requested again while one is already running;
@@ -1686,6 +1807,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 usbName = map[SettingKeys.PRINTER_USB_NAME] ?: "",
                 paperWidthMm = if (map[SettingKeys.PRINTER_PAPER] == "58") 58 else 80,
                 autoPrint = map[SettingKeys.PRINTER_AUTO] == "1"
+            )
+        }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PrinterConfig())
@@ -1948,15 +2075,39 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- v1.6.0: returns, shifts, held carts, audit, backup/export ----
     val returns: StateFlow<List<SaleReturn>> = repo.returns
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val heldCarts: StateFlow<List<HeldCart>> = repo.heldCarts
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val auditLog: StateFlow<List<AuditLogEntry>> = repo.auditLog
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentShifts: StateFlow<List<Shift>> = repo.recentShifts
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _openShift = MutableStateFlow<Shift?>(null)

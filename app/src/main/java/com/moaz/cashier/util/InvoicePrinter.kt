@@ -943,6 +943,8 @@ object InvoicePrinter {
                 val encoded = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
                 "data:$mime;base64,$encoded"
             }
+        } catch (e: OutOfMemoryError) {
+            null
         } catch (e: Exception) {
             null
         }

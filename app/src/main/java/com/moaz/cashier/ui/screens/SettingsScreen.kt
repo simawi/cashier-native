@@ -2756,6 +2756,81 @@ private fun AboutSection() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        // Last crash report (v1.10.14): shown only when a crash was
+        // recorded, so the owner can copy/share it for diagnosis.
+        var crashReport by remember {
+            mutableStateOf(com.moaz.cashier.util.CrashLog.read(context))
+        }
+        var showCrash by remember { mutableStateOf(false) }
+        if (crashReport != null) {
+            TextButton(onClick = { showCrash = true }) {
+                Text(
+                    tr("آخر خطأ — اضغط للعرض والإرسال"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+        if (showCrash && crashReport != null) {
+            val report = crashReport!!
+            val clipboard =
+                androidx.compose.ui.platform.LocalClipboardManager.current
+            AlertDialog(
+                onDismissRequest = { showCrash = false },
+                title = { Text(tr("آخر خطأ")) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 400.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            report,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        try {
+                            val send = android.content.Intent(
+                                android.content.Intent.ACTION_SEND
+                            ).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    android.content.Intent.EXTRA_TEXT,
+                                    report
+                                )
+                            }
+                            context.startActivity(
+                                android.content.Intent.createChooser(
+                                    send, tr("آخر خطأ")
+                                )
+                            )
+                        } catch (e: Exception) {
+                            // No share target; copy still works.
+                        }
+                    }) { Text(tr("مشاركة")) }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = {
+                            clipboard.setText(
+                                androidx.compose.ui.text.AnnotatedString(report)
+                            )
+                        }) { Text(tr("نسخ")) }
+                        TextButton(onClick = {
+                            com.moaz.cashier.util.CrashLog.clear(context)
+                            crashReport = null
+                            showCrash = false
+                        }) { Text(tr("حذف السجل")) }
+                        TextButton(onClick = { showCrash = false }) {
+                            Text(tr("إغلاق"))
+                        }
+                    }
+                }
+            )
+        }
         TextButton(onClick = {
             try {
                 val intent = android.content.Intent(

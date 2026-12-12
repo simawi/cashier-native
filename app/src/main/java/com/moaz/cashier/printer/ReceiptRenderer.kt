@@ -435,6 +435,8 @@ object ReceiptRenderer {
                     inSampleSize = sampleSize
                 }
                 BitmapFactory.decodeFile(logoPath, options)
+            } catch (e: OutOfMemoryError) {
+                null
             } catch (e: Exception) {
                 // A broken logo must never block printing.
                 null
