@@ -556,7 +556,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         onClick = {
                             if (!CsvExporter.shareTextFile(context, "cashier-employees.csv", viewModel.buildEmployeeStatsCsv(), "text/csv", tr("تصدير تقرير الموظفين"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً"))
                         },
-                        modifier = buttonModifier.height(52.dp)
+                        modifier = buttonModifier.heightIn(min = 52.dp)
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -572,7 +572,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                 if (!CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً"))
                             }
                         },
-                        modifier = buttonModifier.height(52.dp)
+                        modifier = buttonModifier.heightIn(min = 52.dp)
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -738,7 +738,7 @@ private fun PeriodOption(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(52.dp),
+        modifier = modifier.heightIn(min = 52.dp),
         shape = RoundedCornerShape(MzRadius.sm),
         color = if (selected) {
             MzColors.Primary

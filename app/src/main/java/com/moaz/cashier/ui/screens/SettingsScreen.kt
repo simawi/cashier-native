@@ -289,7 +289,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedButton(
                     onClick = { showSignOutConfirm = true },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(
                         Icons.Filled.Logout,
@@ -606,7 +606,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showAddEmployee = true },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.PersonAdd, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -744,7 +744,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { restorePicker.launch(arrayOf("application/json", "*/*")) },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Restore, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -760,7 +760,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-sales.csv", viewModel.buildSalesCsv(), "text/csv", tr("تصدير المبيعات Excel/CSV"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -769,7 +769,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-products.csv", viewModel.buildProductsCsv(), "text/csv", tr("تصدير المنتجات"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -778,7 +778,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { scope.launch { if (!CsvExporter.shareTextFile(context, "cashier-customers.csv", viewModel.buildCustomersCsv(), "text/csv", tr("تصدير العملاء والديون"))) viewModel.showMessage(tr("تعذّرت مشاركة الملف — حاول مجدداً")) } },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -792,7 +792,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             SettingsSection(title = tr("البيانات"), subtitle = tr("بيانات تجريبية للعرض أو بدء نظيف بعد البيع"), icon = Icons.Filled.Settings, color = warningColor()) {
                 OutlinedButton(
                     onClick = { viewModel.loadDemoData() },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Store, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -801,7 +801,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { viewModel.removeDemoData() },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.DeleteForever, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -816,7 +816,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showClearStep1 = true },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(
                         Icons.Filled.DeleteForever,
@@ -900,7 +900,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { auditShown += 20 },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text(trf("عرض المزيد (%s متبقي)", auditLog.size - auditShown))
                         }
@@ -1097,7 +1097,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 btDevices = com.moaz.cashier.printer
                                     .ThermalPrinter.pairedBluetoothDevices(context)
                             },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text(tr("تحديث قائمة البلوتوث"))
                         }
@@ -1212,7 +1212,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 usbDevices = com.moaz.cashier.printer
                                     .ThermalPrinter.usbDevices(context)
                             },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text(tr("تحديث قائمة USB"))
                         }
@@ -1359,7 +1359,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 OutlinedButton(
                     onClick = { viewModel.testPrintThermal(context, draft) },
                     enabled = draft.isConfigured && printerDraftValid,
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Print, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
@@ -1764,7 +1764,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         editingPromo = null
                         showPromoEditor = true
                     },
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))

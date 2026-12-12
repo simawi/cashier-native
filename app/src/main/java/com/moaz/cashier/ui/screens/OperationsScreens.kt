@@ -1343,6 +1343,12 @@ private fun OpenShiftCard(
             ),
             modifier = Modifier.fillMaxWidth()
         )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = tr("ستُربط مبيعاتك ومرتجعاتك وحركات الكاش بهذه الوردية حتى إغلاقها وتقرير Z."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Spacer(Modifier.height(14.dp))
         PrimaryButton(
             text = tr("فتح الوردية"),
@@ -1350,12 +1356,6 @@ private fun OpenShiftCard(
             enabled = openingMinor != null && openingMinor >= 0,
             onClick = { openingMinor?.let(onOpen) },
             modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = tr("ستُربط مبيعاتك ومرتجعاتك وحركات الكاش بهذه الوردية حتى إغلاقها وتقرير Z."),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

@@ -213,7 +213,7 @@ fun AppCard(
             elevation = elevation,
             border = border
         ) {
-            Box(modifier = Modifier.padding(contentPadding)) { content() }
+            Column(modifier = Modifier.padding(contentPadding)) { content() }
         }
     } else {
         val interactionSource = remember { MutableInteractionSource() }
@@ -230,7 +230,7 @@ fun AppCard(
             border = border,
             interactionSource = interactionSource
         ) {
-            Box(modifier = Modifier.padding(contentPadding)) { content() }
+            Column(modifier = Modifier.padding(contentPadding)) { content() }
         }
     }
 }

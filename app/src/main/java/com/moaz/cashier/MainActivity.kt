@@ -520,7 +520,7 @@ class MainActivity : ComponentActivity() {
                                                 .outlineVariant.copy(alpha = 0.6f)
                                         )
                                         NavigationBar(
-                                            modifier = Modifier.height(86.dp),
+                                            modifier = Modifier.heightIn(min = 86.dp),
                                             containerColor =
                                                 MaterialTheme.colorScheme.surface,
                                             tonalElevation = MzElevation.card
