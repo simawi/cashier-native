@@ -234,7 +234,7 @@ class FirebaseAuthManager(
             "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" ->
                 tr("الإيميل أو كلمة السر غير صحيحة")
             "ERROR_USER_NOT_FOUND" ->
-                tr("لا يوجد حساب بهذا الإيميل — أنشئ حساباً جديداً")
+                tr("الإيميل أو كلمة السر غير صحيحة")
             "ERROR_USER_DISABLED" ->
                 tr("هذا الحساب معطّل — تواصل مع الدعم")
             "ERROR_USER_TOKEN_EXPIRED", "ERROR_INVALID_USER_TOKEN" ->

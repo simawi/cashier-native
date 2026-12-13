@@ -30,16 +30,17 @@ object CsvExporter {
      * Plain numbers (including negative amounts) are left untouched.
      */
     private fun esc(value: String): String {
-        val trimmed = value.trimStart(' ', '\t')
+        val trimmed = value.trimStart { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
         val isPlainNumber = value.matches(Regex("-?\\d+(\\.\\d+)?"))
         val guarded = if (!isPlainNumber && trimmed.isNotEmpty() &&
-            trimmed[0] in "=+-@"
+            trimmed[0] in "=+-@|%"
         ) {
             "'" + value
         } else {
             value
         }
-        return "\"" + guarded.replace("\"", "\"\"") + "\""
+        val safe = guarded.replace('\r', ' ').replace('\n', ' ')
+        return "\"" + safe.replace("\"", "\"\"") + "\""
     }
 
     private fun row(vararg cells: String): String =
@@ -172,7 +173,16 @@ object CsvExporter {
     ): Boolean {
         return try {
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val file = File(dir, fileName)
+            // Security: unique name per share so an old URI grant
+            // can never re-read a newer export; prune old exports.
+            dir.listFiles()?.filter {
+                System.currentTimeMillis() - it.lastModified() > 3_600_000L
+            }?.forEach { it.delete() }
+            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val stamp = System.currentTimeMillis().toString() + "-" +
+                (1000..9999).random()
+            val file = File(dir, "$stamp-$safeName")
+            require(file.canonicalPath.startsWith(dir.canonicalPath))
             file.writeText(content, Charsets.UTF_8)
             val uri = FileProvider.getUriForFile(
                 context, context.packageName + ".fileprovider", file

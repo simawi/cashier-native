@@ -135,7 +135,7 @@ class CashierRepository(private val db: AppDatabase) {
                 customer.copy(loyaltyPoints = stored.loyaltyPoints)
             } else {
                 customer.copy(
-                    loyaltyPoints = customer.loyaltyPoints.coerceAtLeast(0L)
+                    loyaltyPoints = 0L // security: never caller-supplied on create
                 )
             }
             id = db.customerDao().upsert(toSave)
@@ -1166,7 +1166,7 @@ class CashierRepository(private val db: AppDatabase) {
             val sql = db.openHelper.writableDatabase
             listOf(
                 "sale_return_items", "sale_returns", "cash_movements",
-                "shifts", "held_cart_items", "held_carts", "audit_log",
+                "shifts", "held_cart_items", "held_carts",
                 "sale_items", "sales", "payments", "expenses",
                 "customers", "products", "purchase_items", "purchases",
                 "supplier_payments", "suppliers", "promo_codes",
@@ -1961,8 +1961,26 @@ class CashierRepository(private val db: AppDatabase) {
             valid.add(product to line)
         }
         if (valid.isEmpty()) return -1L
-        val total = valid.sumOf { (_, line) ->
-            line.costMinor.coerceAtLeast(0L) * line.quantity.toLong()
+        val total = try {
+            valid.fold(0L) { acc, (_, line) ->
+                Math.addExact(
+                    acc,
+                    Math.multiplyExact(
+                        line.costMinor.coerceAtLeast(0L),
+                        line.quantity.toLong()
+                    )
+                )
+            }
+        } catch (e: ArithmeticException) {
+            throw IllegalStateException("قيمة المشتريات كبيرة جداً — راجع الكميات والتكلفة")
+        }
+        // Stock is Int: refuse receiving that would overflow it.
+        valid.forEach { (product, line) ->
+            if (line.quantity > 1_000_000 ||
+                product.stock > Int.MAX_VALUE - line.quantity
+            ) {
+                throw IllegalStateException("الكمية كبيرة جداً لهذا المنتج — راجع الكمية")
+            }
         }
         var purchaseId = -1L
         db.withTransaction {
@@ -2219,7 +2237,7 @@ class CashierRepository(private val db: AppDatabase) {
             val sql = db.openHelper.writableDatabase
             listOf(
                 "sale_return_items", "sale_returns", "cash_movements",
-                "shifts", "held_cart_items", "held_carts", "audit_log",
+                "shifts", "held_cart_items", "held_carts", // audit_log preserved (security)
                 "sale_items", "sales", "payments", "expenses",
                 "customers", "purchase_items", "purchases",
                 "supplier_payments", "suppliers", "promo_codes",
@@ -2259,14 +2277,21 @@ class CashierRepository(private val db: AppDatabase) {
             if (data.heldCartItems.isNotEmpty()) {
                 db.heldCartDao().upsertItems(data.heldCartItems)
             }
-            data.auditLog.forEach { db.auditLogDao().upsert(it) }
+            // Security (v1.10.21): audit log is NOT restored from a
+            // file — a doctored backup must not fabricate/erase
+            // history. Local log is preserved; caller appends the
+            // BACKUP_RESTORE entry after restore.
             data.stocktakes.forEach { db.stocktakeDao().upsert(it) }
             if (data.stocktakeItems.isNotEmpty()) {
                 db.stocktakeDao().upsertItems(data.stocktakeItems)
             }
             data.currencies.forEach { db.currencyDao().upsert(it) }
             data.settings.forEach { (key, value) ->
-                db.settingDao().upsert(Setting(key, value))
+                if (key in SettingKeys.SYNCED_KEYS &&
+                    value.length <= 500
+                ) {
+                    db.settingDao().upsert(Setting(key, value))
+                }
             }
 
             // Cloud deletes for pre-restore rows not in the backup.
@@ -2603,6 +2628,45 @@ object BackupValidator {
         checkIds("سجل التدقيق", data.auditLog.map { it.id })
         checkIds("جلسات الجرد", data.stocktakes.map { it.id })
         checkIds("بنود الجرد", data.stocktakeItems.map { it.id })
+
+        // Security caps (v1.10.21): bounded restore work and values.
+        val rowCounts = listOf(
+            data.products.size, data.customers.size, data.sales.size,
+            data.saleItems.size, data.expenses.size, data.payments.size,
+            data.returns.size, data.returnItems.size, data.variants.size,
+            data.addons.size, data.promoCodes.size, data.suppliers.size,
+            data.purchases.size, data.purchaseItems.size,
+            data.heldCarts.size, data.heldCartItems.size,
+            data.stocktakes.size, data.stocktakeItems.size
+        )
+        if (rowCounts.any { it > 100_000 }) fail("عدد صفوف كبير جداً")
+        if (data.products.any {
+                it.name.length > 500 || it.barcode.length > 128 ||
+                    it.stock < 0 || it.stock > 10_000_000 ||
+                    it.lowStockThreshold < 0 ||
+                    it.priceMinor > 1_000_000_000_000L ||
+                    it.costMinor > 1_000_000_000_000L
+            } || data.customers.any {
+                it.name.length > 500 || it.phone.length > 64 ||
+                    it.loyaltyPoints > 1_000_000_000L
+            } || data.variants.any { it.stock < 0 || it.name.length > 500 }
+        ) {
+            fail("قيم خارج الحدود الآمنة")
+        }
+        val barcodes = data.products.map { it.barcode.trim() }
+            .filter { it.isNotEmpty() }
+        if (barcodes.size != barcodes.toSet().size) {
+            fail("باركود مكرر في المنتجات")
+        }
+        val promoCodes = data.promoCodes.map { it.code.trim().lowercase() }
+        if (promoCodes.size != promoCodes.toSet().size ||
+            data.promoCodes.any {
+                (it.type == "percent" && it.value > 10_000L) ||
+                    it.type !in setOf("percent", "fixed")
+            }
+        ) {
+            fail("أكواد خصم مكررة أو غير صالحة")
+        }
 
         checkMoney(
             "المنتجات",

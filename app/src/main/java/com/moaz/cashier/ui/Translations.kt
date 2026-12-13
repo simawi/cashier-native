@@ -8,6 +8,9 @@ package com.moaz.cashier.ui
  */
 object Translations {
     val en: Map<String, String> = mapOf(
+        "تعذّرت قراءة بيانات الموردين — أعد فتح القسم" to "Could not read suppliers — reopen this section",
+        "تعذّرت قراءة المشتريات — أعد فتح القسم" to "Could not read purchases — reopen this section",
+        "تعذّر حساب مستحقات الموردين — حاول مجدداً" to "Could not calculate supplier balances — try again",
         "تعذّرت قراءة بيانات المحل" to "Could not read shop data",
         "حذف السجل" to "Delete log",
         "آخر خطأ — اضغط للعرض والإرسال" to "Last error — tap to view and send",

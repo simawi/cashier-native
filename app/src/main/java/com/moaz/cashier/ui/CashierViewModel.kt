@@ -587,7 +587,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         MutableStateFlow<AccountState>(AccountState.Loading)
     val accountState: StateFlow<AccountState> = _accountState.asStateFlow()
 
-    fun isManager(): Boolean = _currentUser.value?.isManager == true
+    fun isManager(): Boolean =
+        _currentUser.value?.let { it.isManager && it.active } == true
 
     /**
      * Clears state that belongs to the signed-in user (cart, report,
@@ -1056,10 +1057,17 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 manager.copy(active = true, ownerUid = manager.uid)
             )
         }
-        val employees = users.value
-            .filter { it.role == Roles.EMPLOYEE }
+        // Security (v1.10.21): never reassign employees that belong
+        // to another shop (shared device), and never overwrite an
+        // existing cloud membership from stale local state — that
+        // resurrected employees disabled on another phone. Only
+        // create memberships that are missing in the cloud.
+        val employees = users.value.filter {
+            it.role == Roles.EMPLOYEE &&
+                (it.ownerUid.isBlank() || it.ownerUid == manager.uid)
+        }
         employees.forEach { employee ->
-            if (employee.ownerUid != manager.uid) {
+            if (employee.ownerUid.isBlank()) {
                 repo.updateUser(
                     employee.copy(ownerUid = manager.uid)
                 )
@@ -1076,6 +1084,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             )
         )?.let { return it }
         for (employee in employees) {
+            val existing = memberships.fetchMembership(employee.uid)
+            if (existing is MembershipLookup.Found) continue
+            if (existing is MembershipLookup.Failed) {
+                return existing.message
+            }
             memberships.writeMembership(
                 ShopMembership(
                     uid = employee.uid,
@@ -1767,6 +1780,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             linePriceMinor = embeddedPriceMinor.coerceAtLeast(0L)
         )
         _cart.value = _cart.value + line
+        audit(
+            "SCALE_PRICE_LINE",
+            product.name + " embedded=" + embeddedPriceMinor
+        )
         showMessage(trf("تمت إضافة %s", product.name))
     }
 

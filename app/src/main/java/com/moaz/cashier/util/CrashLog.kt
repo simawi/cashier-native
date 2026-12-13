@@ -64,7 +64,11 @@ object CrashLog {
             .format(Date())
         val stack = StringWriter().also { writer ->
             throwable.printStackTrace(PrintWriter(writer))
-        }.toString()
+        }.toString().take(MAX_CHARS)
+            // Security: redact emails/URIs/paths before sharing.
+            .replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"), "<email>")
+            .replace(Regex("(content|file)://\\S+"), "<uri>")
+            .replace(Regex("/(data|storage|sdcard)/\\S+"), "<path>")
         val report = buildString {
             appendLine("CASHIER crash report")
             appendLine("Time: $stamp")
@@ -82,7 +86,7 @@ object CrashLog {
         return try {
             val file = File(context.applicationContext.filesDir, FILE_NAME)
             if (file.exists() && file.length() > 0L) {
-                file.readText().takeIf { it.isNotBlank() }
+                file.readText().take(64_000).takeIf { it.isNotBlank() }
             } else {
                 null
             }

@@ -1,6 +1,8 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.tr
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
 import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.ui.trf
 
@@ -127,7 +129,6 @@ import com.moaz.cashier.util.InvoicePrinter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -1945,8 +1946,18 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     val currency by viewModel.baseCurrency.collectAsState()
     val products by viewModel.products.collectAsState()
     val suppliers by repository.observeSuppliers()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            viewModel.showMessage(tr("تعذّرت قراءة بيانات الموردين — أعد فتح القسم"))
+            emit(emptyList())
+        }
         .collectAsState(initial = emptyList())
     val purchases by repository.observePurchases()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            viewModel.showMessage(tr("تعذّرت قراءة المشتريات — أعد فتح القسم"))
+            emit(emptyList())
+        }
         .collectAsState(initial = emptyList())
 
     // Balances are computed per supplier; refresh after payments too
@@ -1954,8 +1965,15 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     var balanceRefresh by remember { mutableStateOf(0) }
     var balances by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
     LaunchedEffect(suppliers, purchases, balanceRefresh) {
-        balances = suppliers.associate { supplier ->
-            supplier.id to repository.supplierBalance(supplier.id)
+        balances = try {
+            suppliers.associate { supplier ->
+                supplier.id to repository.supplierBalance(supplier.id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            viewModel.showMessage(tr("تعذّر حساب مستحقات الموردين — حاول مجدداً"))
+            emptyMap()
         }
     }
     val totalOwedMinor = balances.values.filter { it > 0 }.sum()
@@ -2827,8 +2845,12 @@ private fun ReceivePurchaseSheet(
     val lineCosts = lines.map { line ->
         MoneyMath.parse(line.costText, currency.digits)
     }
-    val totalMinor = lines.indices.sumOf { index ->
-        (lineCosts[index] ?: 0L) * lines[index].quantity.toLong()
+    val totalMinor = lines.indices.fold(0L) { acc, index ->
+        try {
+            Math.addExact(acc, Math.multiplyExact(lineCosts[index] ?: 0L, lines[index].quantity.toLong()))
+        } catch (e: ArithmeticException) {
+            Long.MAX_VALUE
+        }
     }
     val paidMinor = if (paidText.isBlank()) {
         0L
@@ -2901,7 +2923,7 @@ private fun ReceivePurchaseSheet(
                                 lines.map { line ->
                                     if (line.productId == product.id) {
                                         line.copy(
-                                            quantity = line.quantity + 1
+                                            quantity = (line.quantity + 1).coerceAtMost(1_000_000)
                                         )
                                     } else {
                                         line
@@ -3030,7 +3052,7 @@ private fun ReceivePurchaseSheet(
                                         lines = lines.mapIndexed { i, item ->
                                             if (i == index) {
                                                 item.copy(
-                                                    quantity = item.quantity + 1
+                                                    quantity = (item.quantity + 1).coerceAtMost(1_000_000)
                                                 )
                                             } else {
                                                 item

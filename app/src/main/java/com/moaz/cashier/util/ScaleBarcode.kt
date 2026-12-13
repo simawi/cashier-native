@@ -57,6 +57,16 @@ object ScaleBarcode {
         if (!config.enabled) return null
         val code = normalizeDigits(barcode.trim())
         if (code.isEmpty() || !code.all { it.isDigit() }) return null
+        // Security (v1.10.21): verify EAN-13 check digit so a
+        // fabricated typed scale code is rejected.
+        if (code.length == 13) {
+            var sum = 0
+            for (i in 0 until 12) {
+                val d = code[i] - '0'
+                sum += if (i % 2 == 0) d else d * 3
+            }
+            if ((10 - sum % 10) % 10 != code[12] - '0') return null
+        }
 
         // Longest configured prefix wins so shops can use 1-3 digit
         // prefixes; the standard setup uses 2-digit prefixes.

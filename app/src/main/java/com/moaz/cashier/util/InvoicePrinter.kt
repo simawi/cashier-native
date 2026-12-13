@@ -53,6 +53,20 @@ object InvoicePrinter {
     /** Keeps the WebView alive until the print job has been handed over. */
     private var pendingWebView: WebView? = null
 
+    /** Security (v1.10.21): invoice HTML is local data only. */
+    private fun hardenWebView(webView: WebView) {
+        webView.settings.allowFileAccess = false
+        webView.settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        webView.settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        webView.settings.allowUniversalAccessFromFileURLs = false
+        webView.settings.domStorageEnabled = false
+        webView.settings.blockNetworkLoads = true
+        webView.settings.mixedContentMode =
+            android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    }
+
     private const val MAX_LOGO_BYTES = 1_500_000L
     private const val MAX_LOGO_DIMENSION = 512
 
@@ -74,6 +88,7 @@ object InvoicePrinter {
             val webView = WebView(context)
             pendingWebView = webView
             webView.settings.javaScriptEnabled = false
+            hardenWebView(webView)
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     try {
@@ -122,6 +137,7 @@ object InvoicePrinter {
             val webView = WebView(context)
             pendingWebView = webView
             webView.settings.javaScriptEnabled = false
+            hardenWebView(webView)
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     try {
@@ -321,7 +337,14 @@ object InvoicePrinter {
         onResult: (Boolean) -> Unit
     ) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, fileName)
+        dir.listFiles()?.filter {
+            System.currentTimeMillis() - it.lastModified() > 3_600_000L
+        }?.forEach { it.delete() }
+        val file = File(
+            dir,
+            System.currentTimeMillis().toString() + "-" +
+                fileName.replace(Regex("[^\p{L}\p{N}._-]"), "_")
+        )
         renderHtmlToPdf(
             context, html,
             openStream = { FileOutputStream(file) },
@@ -393,6 +416,7 @@ object InvoicePrinter {
             val pageHeightPx = (cssPageHeight * density).roundToInt()
             webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
             webView.settings.javaScriptEnabled = true
+            hardenWebView(webView)
             webView.settings.textZoom = 100
             webView.settings.useWideViewPort = false
             webView.settings.loadWithOverviewMode = false

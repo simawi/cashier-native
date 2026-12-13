@@ -178,7 +178,10 @@ object ShopLogoStore {
     fun deleteLogo(path: String?) {
         if (path.isNullOrBlank()) return
         try {
-            File(path).delete()
+            val file = File(path)
+            // Security: only our own logo files may be deleted.
+            if (!file.name.startsWith(PREFIX)) return
+            file.delete()
         } catch (e: Exception) {
             // Best effort only — a leftover file is harmless.
         }
@@ -300,7 +303,8 @@ object ShopLogoStore {
         if (path.isNullOrBlank()) return null
         return try {
             val file = File(path)
-            if (!file.exists() || file.length() == 0L ||
+            if (!file.name.startsWith(PREFIX) ||
+                !file.exists() || file.length() == 0L ||
                 file.length() > MAX_SOURCE_BYTES
             ) {
                 null

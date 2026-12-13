@@ -105,7 +105,7 @@ object ProductImporter {
                     listOf("لا توجد ورقة عمل في ملف XLSX")
             val rows = parseSheet(entries.getValue(sheetName), sharedStrings)
             rowsToProducts(rows, digits)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             emptyList<ImportedProduct>() to
                 listOf(
                     "تعذّرت قراءة ملف XLSX: %s\u0001" +
@@ -365,9 +365,15 @@ object ProductImporter {
     private fun unzipEntries(bytes: ByteArray): Map<String, ByteArray> {
         val entries = mutableMapOf<String, ByteArray>()
         var totalRead = 0L
+        var entryCount = 0
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
+                // Security: count ALL entries incl. skipped ones;
+                // nextEntry() inflates/discards them otherwise.
+                if (++entryCount > 100) {
+                    throw IllegalStateException("XLSX has too many entries")
+                }
                 val name = entry.name.replace('\\', '/')
                 if (name == "xl/sharedStrings.xml" ||
                     name == "xl/workbook.xml" ||
@@ -383,6 +389,19 @@ object ProductImporter {
                         )
                     }
                     entries[name] = data
+                } else {
+                    // Drain skipped entry under the same total cap.
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val read = zip.read(buffer)
+                        if (read < 0) break
+                        totalRead += read
+                        if (totalRead > MAX_TOTAL_BYTES) {
+                            throw IllegalStateException(
+                                "XLSX file too large when uncompressed"
+                            )
+                        }
+                    }
                 }
                 entry = zip.nextEntry
             }
@@ -590,10 +609,22 @@ object ProductImporter {
     }
 
     /** Excel's maximum column index (XFD). */
-    private const val MAX_COLUMN_INDEX = 16383
+    private const val MAX_COLUMN_INDEX = 63
 
     private fun newParser(xml: ByteArray): XmlPullParser {
+        // Security: reject DOCTYPE/entity expansion outright.
+        val head = String(xml, 0, minOf(xml.size, 4096), Charsets.UTF_8)
+        require(!head.contains("<!DOCTYPE", ignoreCase = true)) {
+            "DOCTYPE not allowed in XLSX"
+        }
         val parser = Xml.newPullParser()
+        try {
+            parser.setFeature(
+                XmlPullParser.FEATURE_PROCESS_DOCDECL, false
+            )
+        } catch (e: Exception) {
+            // Parser without docdecl support is safe by default.
+        }
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(ByteArrayInputStream(xml), "UTF-8")
         return parser

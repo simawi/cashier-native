@@ -40,12 +40,25 @@ service cloud.firestore {
       return signedIn()
         && request.auth.token.email_verified == true;
     }
+    function isManagerOf(ownerUid) {
+      return emailVerified() && request.auth.uid == ownerUid;
+    }
+    function isActiveEmployee(ownerUid) {
+      return emailVerified()
+        && exists(/databases/$(database)/documents/memberships/$(request.auth.uid))
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.ownerUid == ownerUid
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == 'EMPLOYEE'
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.active == true;
+    }
     function validMembership(data, uid) {
       return data.keys().hasOnly(
           ['ownerUid', 'role', 'name', 'email', 'active'])
-        && data.ownerUid is string && data.ownerUid.size() > 0
-        && data.name is string && data.name.size() > 0
-        && data.email is string
+        && data.ownerUid is string
+        && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128
+        && data.name is string
+        && data.name.size() > 0 && data.name.size() <= 100
+        && data.email is string && data.email.size() <= 254
+        && data.email == data.email.lower()
         && data.active is bool
         && ((data.ownerUid == uid && data.role == 'MANAGER')
           || (data.ownerUid != uid && data.role == 'EMPLOYEE'));
@@ -53,14 +66,14 @@ service cloud.firestore {
     function validInvite(data, email) {
       return data.keys().hasOnly(
           ['ownerUid', 'role', 'name', 'email', 'active'])
-        && data.ownerUid is string && data.ownerUid.size() > 0
+        && data.ownerUid is string
+        && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128
         && data.role == 'EMPLOYEE'
-        && data.name is string && data.name.size() > 0
-        && data.email == email
+        && data.name is string
+        && data.name.size() > 0 && data.name.size() <= 100
+        && data.email == email && email == email.lower()
         && data.active is bool;
     }
-    // Employee claiming an invite: the membership written must match
-    // the invite addressed to their verified email EXACTLY.
     function isInviteClaim(uid) {
       let invite = get(
         /databases/$(database)/documents/invites/$(myEmail()));
@@ -72,76 +85,92 @@ service cloud.firestore {
         && request.resource.data.role == invite.data.role
         && request.resource.data.name == invite.data.name
         && request.resource.data.email == invite.data.email
-        && request.resource.data.active == invite.data.active;
+        && request.resource.data.active == invite.data.active
+        // Claim is valid only in a batch that deletes the invite,
+        // so it can never be re-claimed after deactivation.
+        && getAfter(
+          /databases/$(database)/documents/invites/$(myEmail())) == null;
+    }
+    function hasManagerMembership() {
+      return emailVerified()
+        && exists(/databases/$(database)/documents/memberships/$(request.auth.uid))
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.ownerUid == request.auth.uid
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.role == 'MANAGER'
+        && get(/databases/$(database)/documents/memberships/$(request.auth.uid)).data.active == true;
     }
 
-    // Cloud shop membership: memberships/{uid}
     match /memberships/{uid} {
-      // Own row, or a row of my shop (manager).
       allow get: if signedIn()
         && (request.auth.uid == uid
           || resource.data.ownerUid == request.auth.uid);
-      // Manager lists own shop members (query filters ownerUid).
       allow list: if signedIn()
         && resource.data.ownerUid == request.auth.uid;
-      // Manager creates own row / an employee row for own shop;
-      // or an employee claims their invite.
-      allow create: if signedIn()
+      allow create: if emailVerified()
         && validMembership(request.resource.data, uid)
         && (request.resource.data.ownerUid == request.auth.uid
           || isInviteClaim(uid));
-      // Owner updates own shop rows (owner/role never change);
-      // or a deactivated employee re-claims a fresh invite.
-      // An existing membership of another shop can never be
-      // stolen: its ownerUid differs from the caller.
-      allow update: if signedIn()
+      allow update: if emailVerified()
         && validMembership(request.resource.data, uid)
         && ((resource.data.ownerUid == request.auth.uid
             && request.resource.data.ownerUid
               == resource.data.ownerUid
             && request.resource.data.role == resource.data.role)
           || isInviteClaim(uid));
-      // Deactivate instead of deleting.
       allow delete: if false;
     }
 
-    // Link-existing-account invites: invites/{normalizedEmail}
     match /invites/{email} {
       allow get: if signedIn()
         && (resource.data.ownerUid == request.auth.uid
           || (emailVerified() && email == myEmail()));
       allow list: if signedIn()
         && resource.data.ownerUid == request.auth.uid;
-      allow create: if signedIn()
+      // Only a verified manager with a real shop may invite.
+      allow create: if hasManagerMembership()
         && validInvite(request.resource.data, email)
         && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if signedIn()
+      allow update: if hasManagerMembership()
         && validInvite(request.resource.data, email)
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid
           == resource.data.ownerUid;
-      // Manager cancels, or the invited employee deletes it in
-      // the same batch that claims it.
       allow delete: if signedIn()
         && (resource.data.ownerUid == request.auth.uid
           || (emailVerified() && email == myEmail()));
     }
 
-    // Shop data: owner, or an ACTIVE employee member of the shop.
-    match /shops/{ownerUid}/{document=**} {
-      allow read, write: if signedIn()
-        && (request.auth.uid == ownerUid
-          || (exists(
-                /databases/$(database)/documents/memberships/$(request.auth.uid))
-              && get(
-                /databases/$(database)/documents/memberships/$(request.auth.uid)
-              ).data.ownerUid == ownerUid
-              && get(
-                /databases/$(database)/documents/memberships/$(request.auth.uid)
-              ).data.role == 'EMPLOYEE'
-              && get(
-                /databases/$(database)/documents/memberships/$(request.auth.uid)
-              ).data.active == true));
+    // Shop data, least privilege (v1.10.21):
+    // - Manager: full access to own shop.
+    // - Active employee: read what selling needs; create/update
+    //   sales, customers, stock; NEVER delete anything; never
+    //   write settings/currencies/promos/suppliers/purchases/
+    //   expenses. Email must be verified for any shop access.
+    match /shops/{ownerUid}/{collection}/{docId} {
+      allow read: if isManagerOf(ownerUid)
+        || (isActiveEmployee(ownerUid)
+          && collection in [
+            'settings', 'currencies', 'products',
+            'product_variants', 'product_addons', 'customers',
+            'promo_codes', 'sales', 'sale_items', 'payments',
+            'sale_returns', 'sale_return_items',
+            'stocktakes', 'stocktake_items'
+          ]);
+      allow create, update: if isManagerOf(ownerUid)
+        || (isActiveEmployee(ownerUid)
+          && collection in [
+            'products', 'product_variants', 'customers',
+            'sales', 'sale_items', 'payments',
+            'sale_returns', 'sale_return_items',
+            'stocktakes', 'stocktake_items'
+          ]);
+      // Employee may only increment a promo usage counter by one.
+      allow update: if isActiveEmployee(ownerUid)
+        && collection == 'promo_codes'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['usedCount'])
+        && request.resource.data.usedCount
+          == resource.data.usedCount + 1;
+      allow delete: if isManagerOf(ownerUid);
     }
   }
 }

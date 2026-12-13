@@ -245,7 +245,20 @@ class SyncEngine(private val db: AppDatabase) {
                 } ?: return@withContext failureResult(
                     pushed, pulled, TIMEOUT_MESSAGE, quarantinedIds.size
                 )
-                val rows = snapshot.documents.mapNotNull { it.data }
+                val rows = snapshot.documents.mapNotNull { doc ->
+                    val data = doc.data ?: return@mapNotNull null
+                    // Security: payload identity must match the
+                    // document id, else one doc could overwrite
+                    // a different local row (pull poisoning).
+                    val payloadId = (data["id"] as? Number)?.toLong()
+                    val ok = when (collection) {
+                        "currencies" -> data["code"]?.toString() == doc.id
+                        "settings" -> data["key"]?.toString() == doc.id
+                        else -> payloadId != null &&
+                            payloadId.toString() == doc.id
+                    }
+                    if (ok) data else null
+                }
                 pulled += applyPulledRows(collection, rows, pendingKeys)
             }
 
