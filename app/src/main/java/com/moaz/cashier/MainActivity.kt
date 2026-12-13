@@ -62,7 +62,6 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -434,15 +433,15 @@ class MainActivity : ComponentActivity() {
                                 },
                                 topBar = {
                                   Column {
-                                    // Custom compact top bar (50dp):
+                                    // Custom compact top bar (56dp, equal to bottom bar):
                                     // Material TopAppBar is fixed at
                                     // 64dp in this version.
-                                    Surface(color = MzColors.Navy, contentColor = Color.White) {
+                                    Surface(color = MzColors.Navy, contentColor = Color.White, tonalElevation = 0.dp, shadowElevation = 0.dp) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .statusBarsPadding()
-                                            .height(50.dp)
+                                            .height(56.dp)
                                             .padding(horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -580,32 +579,24 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     }
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme
-                                            .outlineVariant.copy(alpha = 0.6f)
-                                    )
                                   }
                                 },
                                 bottomBar = {
                                     // Bottom bar only on Compact; wider
                                     // windows use the navigation rail.
                                     if (isCompact) {
-                                    Surface(shadowElevation = MzElevation.raised) {
+                                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface) {
                                       Column {
-                                        HorizontalDivider(
-                                            color = MaterialTheme.colorScheme
-                                                .outlineVariant.copy(alpha = 0.6f)
-                                        )
                                         NavigationBar(
                                             // Surface extends under the
                                             // transparent navigation bar;
                                             // items sit above its inset.
                                             windowInsets =
                                                 WindowInsets.navigationBars,
-                                            modifier = Modifier.heightIn(min = 64.dp),
+                                            modifier = Modifier.height(56.dp),
                                             containerColor =
                                                 MaterialTheme.colorScheme.surfaceContainerLow,
-                                            tonalElevation = MzElevation.card
+                                            tonalElevation = 0.dp
                                         ) {
                                             tabs.forEach { tab ->
                                                 val selected =

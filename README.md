@@ -1,3 +1,7 @@
+## v1.11.3
+
+- Removed white edge lines around top/bottom bars (light dividers and default white surface); navy top bar and pale bottom nav are full-bleed edge-to-edge with no tonal/shadow strips, both bars equal compact 56dp content height, small icons kept.
+
 # CASHIER by MZ — Android Studio Project
 
 تطبيق **CASHIER by MZ** التجاري لإدارة المحلات التجارية — كاشير ونقاط بيع عربي (RTL) يعمل
