@@ -216,37 +216,12 @@ fun DashboardScreen(
         appearance.dashboardLayout == DashboardLayout.KPI_FIRST
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    AdaptiveMaxWidth(maxWidth = 1200.dp) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = MzSpacing.screen, end = MzSpacing.screen, top = MzSpacing.md, bottom = MzSpacing.xxl),
-        verticalArrangement = Arrangement.spacedBy(MzSpacing.lg)
-    ) {
-        item {
-            DashboardHero(
-                greeting = greeting,
-                userName = user.name,
-                shopName = shopName,
-                dateText = dateText,
-                salesLabel = if (isManager) tr("مبيعات اليوم") else tr("مبيعاتك اليوم"),
-                salesMinor = todaySalesMinor,
-                salesCount = heroSales.size,
-                currency = baseCurrency,
-                shopLogoPath = shopLogoPath
-            )
-        }
 
-        if (appearance.dashboardLayout == DashboardLayout.SALES_FIRST) {
-            recentSalesItems(
-                recentSales, baseCurrency, isManager,
-                onOpenReports = { onAction(DashboardAction.OPEN_REPORTS) },
-                onPrint = { sale ->
-                    viewModel.printInvoiceSmart(context, sale.id)
-                }
-            )
-        }
-
-        item {
+    // v1.12.3: home sections as composable blocks so the chosen
+    // layout truly reorders them (previously «مؤشرات أولاً» still put
+    // quick actions before the indicators, so the buttons looked
+    // broken). Manager and employee both get the same ordering.
+    val quickActionsSection: @Composable () -> Unit = {
             SectionHeader(
                 title = tr("إجراءات سريعة"),
                 subtitle = tr("ابدأ أهم عملية في ثوانٍ")
@@ -411,10 +386,9 @@ fun DashboardScreen(
                     }
                 }
             }
-        }
-
+            }
+    val summarySection: @Composable () -> Unit = {
         if (isManager) {
-            item {
                 SectionHeader(
                     title = tr("نظرة اليوم"),
                     subtitle = tr("أهم مؤشرات المحل الآن"),
@@ -515,10 +489,40 @@ fun DashboardScreen(
                         }
                     }
                 }
-            }
-
-            if (appearance.dashboardLayout != DashboardLayout.COMPACT) {
-            item {
+                    } else {
+                SectionHeader(
+                    title = tr("ملخص عملك"),
+                    subtitle = tr("ما تحتاجه لإكمال يومك بسرعة")
+                )
+                Spacer(modifier = Modifier.height(MzSpacing.sm))
+                Row(
+                    modifier = Modifier.height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(MzSpacing.sm)
+                ) {
+                    SummaryCountCard(
+                        label = tr("عملياتك اليوم"),
+                        value = cashierGrouped(employeeTodaySales.size),
+                        subtitle = tr("عملية بيع"),
+                        icon = Icons.Filled.ShoppingCart,
+                        color = MzColors.Accent,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                    SummaryCountCard(
+                        label = tr("قرب النفاد"),
+                        value = cashierGrouped(lowStock.size),
+                        subtitle = tr("منتج يحتاج انتباه"),
+                        icon = Icons.Filled.WarningAmber,
+                        color = MzColors.Warning,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
+                    )
+                }
+                    }
+    }
+    val chartSection: @Composable () -> Unit = {
+        if (isManager &&
+            appearance.dashboardLayout != DashboardLayout.COMPACT
+        ) {
                 if (chartBesideRecent) {
                     // Expanded (manager): chart and recent sales side by
                     // side; the recent-sales section below is then skipped.
@@ -559,39 +563,66 @@ fun DashboardScreen(
                         }
                     )
                 }
+                    }
+    }
+
+    AdaptiveMaxWidth(maxWidth = 1200.dp) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = MzSpacing.screen, end = MzSpacing.screen, top = MzSpacing.md, bottom = MzSpacing.xxl),
+        verticalArrangement = Arrangement.spacedBy(
+            if (appearance.dashboardLayout == DashboardLayout.COMPACT) {
+                MzSpacing.md
+            } else {
+                MzSpacing.lg
             }
-            }
-        } else {
-            item {
-                SectionHeader(
-                    title = tr("ملخص عملك"),
-                    subtitle = tr("ما تحتاجه لإكمال يومك بسرعة")
-                )
-                Spacer(modifier = Modifier.height(MzSpacing.sm))
-                Row(
-                    modifier = Modifier.height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(MzSpacing.sm)
-                ) {
-                    SummaryCountCard(
-                        label = tr("عملياتك اليوم"),
-                        value = cashierGrouped(employeeTodaySales.size),
-                        subtitle = tr("عملية بيع"),
-                        icon = Icons.Filled.ShoppingCart,
-                        color = MzColors.Accent,
-                        modifier = Modifier.weight(1f).fillMaxHeight()
-                    )
-                    SummaryCountCard(
-                        label = tr("قرب النفاد"),
-                        value = cashierGrouped(lowStock.size),
-                        subtitle = tr("منتج يحتاج انتباه"),
-                        icon = Icons.Filled.WarningAmber,
-                        color = MzColors.Warning,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        onClick = { onAction(DashboardAction.OPEN_PRODUCTS) }
-                    )
+        )
+    ) {
+        item {
+            DashboardHero(
+                greeting = greeting,
+                userName = user.name,
+                shopName = shopName,
+                dateText = dateText,
+                salesLabel = if (isManager) tr("مبيعات اليوم") else tr("مبيعاتك اليوم"),
+                salesMinor = todaySalesMinor,
+                salesCount = heroSales.size,
+                currency = baseCurrency,
+                shopLogoPath = shopLogoPath
+            )
+        }
+
+        if (appearance.dashboardLayout == DashboardLayout.SALES_FIRST) {
+            recentSalesItems(
+                recentSales, baseCurrency, isManager,
+                onOpenReports = { onAction(DashboardAction.OPEN_REPORTS) },
+                onPrint = { sale ->
+                    viewModel.printInvoiceSmart(context, sale.id)
                 }
+            )
+        }
+
+        // v1.12.3 ordering: indicators first really puts the
+        // indicators/summary first; sales first puts recent sales
+        // under the hero (above); compact is actions + summary +
+        // alerts + 3 recent sales, no chart, tighter spacing.
+        when (appearance.dashboardLayout) {
+            DashboardLayout.KPI_FIRST -> {
+                item { summarySection() }
+                item { quickActionsSection() }
+                if (isManager) item { chartSection() }
+            }
+            DashboardLayout.SALES_FIRST -> {
+                item { quickActionsSection() }
+                item { summarySection() }
+                if (isManager) item { chartSection() }
+            }
+            DashboardLayout.COMPACT -> {
+                item { quickActionsSection() }
+                item { summarySection() }
             }
         }
+
 
         if (lowStock.isNotEmpty()) {
             item {

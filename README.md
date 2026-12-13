@@ -1,3 +1,17 @@
+## v1.12.3
+
+- Home-layout buttons fixed: «مؤشرات أولاً» previously still placed
+  quick actions above the indicators, «مختصر» barely differed, and
+  the Settings preview never showed the order — so the buttons looked
+  broken. Dashboard sections are now composable blocks truly
+  reordered per layout for manager and employee (indicators first /
+  recent sales under the hero / compact: actions + summary + alerts +
+  3 recent sales, no chart, tighter spacing). Appearance choices now
+  apply optimistically the moment a chip is tapped (all style chips
+  verified: preset, font, icons, density, card shape, layout), then
+  persist to settings; a failed save reverts with an Arabic error.
+  Settings shows a live mini-preview of the home order.
+
 ## v1.12.2
 
 - Compact list FABs: «منتج جديد» on Products shrunk from the default

@@ -450,140 +450,130 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Appearance customization (v1.12.0), persisted in settings. */
-    val appearance: StateFlow<AppearanceSettings> = settingsMap
-        .map {
-            AppearanceSettings(
-                preset = when (it["style_preset"]) {
-                    "royal_blue" -> StylePreset.ROYAL_BLUE
-                    "purple" -> StylePreset.PURPLE
-                    "warm_orange" -> StylePreset.WARM_ORANGE
-                    "emerald" -> StylePreset.EMERALD
-                    "burgundy" -> StylePreset.BURGUNDY
-                    "gold" -> StylePreset.GOLD
-                    "dark" -> StylePreset.DARK
-                    // Removed presets (rose/sky/slate/coffee) fall back to teal.
-                    else -> StylePreset.TEAL
-                },
-                fontScale = when (it["font_scale"]) {
-                    "small" -> FontScaleOption.SMALL
-                    "large" -> FontScaleOption.LARGE
-                    else -> FontScaleOption.MEDIUM
-                },
-                iconScale = when (it["icon_scale"]) {
-                    "small" -> IconScaleOption.SMALL
-                    "large" -> IconScaleOption.LARGE
-                    else -> IconScaleOption.MEDIUM
-                },
-                density = if (it["display_density"] == "compact") {
-                    DisplayDensity.COMPACT
-                } else {
-                    DisplayDensity.COMFORTABLE
-                },
-                cardShape = if (it["card_shape"] == "sharp") {
-                    CardShapeOption.SHARP
-                } else {
-                    CardShapeOption.ROUNDED
-                },
-                dashboardLayout = when (it["dashboard_layout"]) {
-                    "sales_first" -> DashboardLayout.SALES_FIRST
-                    "compact" -> DashboardLayout.COMPACT
-                    else -> DashboardLayout.KPI_FIRST
-                }
-            )
+    /**
+     * Appearance customization (v1.12.0), persisted in settings.
+     * v1.12.3: held in a MutableStateFlow updated optimistically the
+     * moment a chip is tapped, so every style choice (including home
+     * layout) applies immediately everywhere; the settings flow then
+     * confirms the same value from the database, and a failed save
+     * reverts to the stored value with an Arabic error.
+     */
+    private val _appearance = MutableStateFlow(AppearanceSettings())
+    val appearance: StateFlow<AppearanceSettings> =
+        _appearance.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            settingsMap.collect { _appearance.value = parseAppearance(it) }
         }
-        .catch { e ->
-            if (e is CancellationException) throw e
-            if (e is Exception) showRepoError(
-                e, tr("تعذّرت قراءة بيانات المحل")
-            )
-        }
-        .stateIn(
-            viewModelScope, SharingStarted.WhileSubscribed(5000),
-            AppearanceSettings()
+    }
+
+    private fun parseAppearance(it: Map<String, String>) =
+        AppearanceSettings(
+            preset = when (it["style_preset"]) {
+                "royal_blue" -> StylePreset.ROYAL_BLUE
+                "purple" -> StylePreset.PURPLE
+                "warm_orange" -> StylePreset.WARM_ORANGE
+                "emerald" -> StylePreset.EMERALD
+                "burgundy" -> StylePreset.BURGUNDY
+                "gold" -> StylePreset.GOLD
+                "dark" -> StylePreset.DARK
+                // Removed presets (rose/sky/slate/coffee) fall back to teal.
+                else -> StylePreset.TEAL
+            },
+            fontScale = when (it["font_scale"]) {
+                "small" -> FontScaleOption.SMALL
+                "large" -> FontScaleOption.LARGE
+                else -> FontScaleOption.MEDIUM
+            },
+            iconScale = when (it["icon_scale"]) {
+                "small" -> IconScaleOption.SMALL
+                "large" -> IconScaleOption.LARGE
+                else -> IconScaleOption.MEDIUM
+            },
+            density = if (it["display_density"] == "compact") {
+                DisplayDensity.COMPACT
+            } else {
+                DisplayDensity.COMFORTABLE
+            },
+            cardShape = if (it["card_shape"] == "sharp") {
+                CardShapeOption.SHARP
+            } else {
+                CardShapeOption.ROUNDED
+            },
+            dashboardLayout = when (it["dashboard_layout"]) {
+                "sales_first" -> DashboardLayout.SALES_FIRST
+                "compact" -> DashboardLayout.COMPACT
+                else -> DashboardLayout.KPI_FIRST
+            }
         )
 
-    fun saveStylePreset(preset: StylePreset) {
+    private fun saveAppearance(
+        key: String,
+        value: String,
+        error: String,
+        apply: (AppearanceSettings) -> AppearanceSettings
+    ) {
         if (!isManager()) return
-        viewModelScope.launch {
-            try {
-                repo.saveSetting(
-                    "style_preset",
-                    when (preset) {
-                        StylePreset.TEAL -> "teal"
-                        StylePreset.ROYAL_BLUE -> "royal_blue"
-                        StylePreset.PURPLE -> "purple"
-                        StylePreset.WARM_ORANGE -> "warm_orange"
-                        StylePreset.EMERALD -> "emerald"
-                        StylePreset.BURGUNDY -> "burgundy"
-                        StylePreset.GOLD -> "gold"
-                        StylePreset.DARK -> "dark"
-                    }
-                )
-            } catch (e: Exception) {
-                showRepoError(e, tr("تعذّر حفظ الاستايل — حاول مجدداً"))
-            }
-        }
-    }
-
-    fun saveFontScale(option: FontScaleOption) {
-        if (!isManager()) return
-        viewModelScope.launch {
-            try {
-                repo.saveSetting(
-                    "font_scale",
-                    when (option) {
-                        FontScaleOption.SMALL -> "small"
-                        FontScaleOption.MEDIUM -> "medium"
-                        FontScaleOption.LARGE -> "large"
-                    }
-                )
-            } catch (e: Exception) {
-                showRepoError(e, tr("تعذّر حفظ حجم الخط — حاول مجدداً"))
-            }
-        }
-    }
-
-    fun saveIconScale(option: IconScaleOption) {
-        if (!isManager()) return
-        viewModelScope.launch {
-            try {
-                repo.saveSetting(
-                    "icon_scale",
-                    when (option) {
-                        IconScaleOption.SMALL -> "small"
-                        IconScaleOption.MEDIUM -> "medium"
-                        IconScaleOption.LARGE -> "large"
-                    }
-                )
-            } catch (e: Exception) {
-                showRepoError(e, tr("تعذّر حفظ حجم الأيقونات — حاول مجدداً"))
-            }
-        }
-    }
-
-    private fun saveAppearance(key: String, value: String, error: String) {
-        if (!isManager()) return
+        _appearance.value = apply(_appearance.value)
         viewModelScope.launch {
             try {
                 repo.saveSetting(key, value)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                _appearance.value = parseAppearance(settingsMap.value)
                 showRepoError(e, tr(error))
             }
         }
     }
 
+    fun saveStylePreset(preset: StylePreset) = saveAppearance(
+        "style_preset",
+        when (preset) {
+            StylePreset.TEAL -> "teal"
+            StylePreset.ROYAL_BLUE -> "royal_blue"
+            StylePreset.PURPLE -> "purple"
+            StylePreset.WARM_ORANGE -> "warm_orange"
+            StylePreset.EMERALD -> "emerald"
+            StylePreset.BURGUNDY -> "burgundy"
+            StylePreset.GOLD -> "gold"
+            StylePreset.DARK -> "dark"
+        },
+        "تعذّر حفظ الاستايل — حاول مجدداً"
+    ) { it.copy(preset = preset) }
+
+    fun saveFontScale(option: FontScaleOption) = saveAppearance(
+        "font_scale",
+        when (option) {
+            FontScaleOption.SMALL -> "small"
+            FontScaleOption.MEDIUM -> "medium"
+            FontScaleOption.LARGE -> "large"
+        },
+        "تعذّر حفظ حجم الخط — حاول مجدداً"
+    ) { it.copy(fontScale = option) }
+
+    fun saveIconScale(option: IconScaleOption) = saveAppearance(
+        "icon_scale",
+        when (option) {
+            IconScaleOption.SMALL -> "small"
+            IconScaleOption.MEDIUM -> "medium"
+            IconScaleOption.LARGE -> "large"
+        },
+        "تعذّر حفظ حجم الأيقونات — حاول مجدداً"
+    ) { it.copy(iconScale = option) }
+
     fun saveDisplayDensity(option: DisplayDensity) = saveAppearance(
         "display_density",
         if (option == DisplayDensity.COMPACT) "compact" else "comfortable",
         "تعذّر حفظ كثافة العرض — حاول مجدداً"
-    )
+    ) { it.copy(density = option) }
 
     fun saveCardShape(option: CardShapeOption) = saveAppearance(
         "card_shape",
         if (option == CardShapeOption.SHARP) "sharp" else "rounded",
         "تعذّر حفظ شكل البطاقات — حاول مجدداً"
-    )
+    ) { it.copy(cardShape = option) }
 
     fun saveDashboardLayout(option: DashboardLayout) = saveAppearance(
         "dashboard_layout",
@@ -593,7 +583,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             DashboardLayout.COMPACT -> "compact"
         },
         "تعذّر حفظ ترتيب الرئيسية — حاول مجدداً"
-    )
+    ) { it.copy(dashboardLayout = option) }
 
     fun saveThemeMode(mode: ThemeMode) {
         if (!isManager()) return

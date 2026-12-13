@@ -641,6 +641,83 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                // v1.12.3: live mini-preview of the home order, so the
+                // effect of each layout button is visible immediately.
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val layoutOrder = when (
+                            appearance.dashboardLayout
+                        ) {
+                            DashboardLayout.KPI_FIRST -> listOf(
+                                tr("مؤشرات اليوم"),
+                                tr("إجراءات سريعة"),
+                                tr("أحدث المبيعات")
+                            )
+                            DashboardLayout.SALES_FIRST -> listOf(
+                                tr("أحدث المبيعات"),
+                                tr("إجراءات سريعة"),
+                                tr("مؤشرات اليوم")
+                            )
+                            DashboardLayout.COMPACT -> listOf(
+                                tr("إجراءات سريعة"),
+                                tr("مؤشرات اليوم"),
+                                tr("أحدث المبيعات")
+                            )
+                        }
+                        layoutOrder.forEachIndexed { index, label ->
+                            Surface(
+                                shape = RoundedCornerShape(MzRadius.pill),
+                                color = if (index == 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .primaryContainer
+                                },
+                                contentColor = if (index == 0) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onPrimaryContainer
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    label,
+                                    modifier = Modifier.padding(
+                                        horizontal = 14.dp,
+                                        vertical = 7.dp
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .labelMedium
+                                )
+                            }
+                        }
+                        Text(
+                            when (appearance.dashboardLayout) {
+                                DashboardLayout.KPI_FIRST -> tr(
+                                    "المؤشرات في الأعلى ثم الإجراءات والمبيعات"
+                                )
+                                DashboardLayout.SALES_FIRST -> tr(
+                                    "أحدث المبيعات في الأعلى ثم الإجراءات والمؤشرات"
+                                )
+                                DashboardLayout.COMPACT -> tr(
+                                    "بدون رسم بياني وثلاث مبيعات حديثة فقط"
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     tr("المظهر"),
