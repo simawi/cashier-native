@@ -808,8 +808,8 @@ private fun ReturnForm(
         IconBadge(
             icon = Icons.Filled.AssignmentReturn,
             color = warningColor(),
-            size = 48.dp,
-            iconSize = 26.dp
+            size = 40.dp,
+            iconSize = 20.dp
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1442,8 +1442,8 @@ private fun OpenShiftCard(
             IconBadge(
                 icon = Icons.Filled.LockOpen,
                 color = successColor(),
-                size = 48.dp,
-                iconSize = 26.dp
+                size = 40.dp,
+                iconSize = 20.dp
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1505,8 +1505,8 @@ private fun ShiftSummaryCard(
             IconBadge(
                 icon = Icons.Filled.Schedule,
                 color = MaterialTheme.colorScheme.secondary,
-                size = 48.dp,
-                iconSize = 26.dp
+                size = 40.dp,
+                iconSize = 20.dp
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1704,8 +1704,8 @@ private fun CloseShiftCard(
             IconBadge(
                 icon = Icons.Filled.Lock,
                 color = warningColor(),
-                size = 48.dp,
-                iconSize = 26.dp
+                size = 40.dp,
+                iconSize = 20.dp
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2430,7 +2430,7 @@ private fun SupplierCard(
     ) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                InitialAvatar(supplier.name, size = 50.dp)
+                InitialAvatar(supplier.name, size = 42.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -2869,8 +2869,8 @@ private fun ReceivePurchaseSheet(
                 IconBadge(
                     icon = Icons.Filled.LocalShipping,
                     color = MaterialTheme.colorScheme.secondary,
-                    size = 48.dp,
-                    iconSize = 25.dp
+                    size = 40.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(Modifier.width(12.dp))
                 Column {

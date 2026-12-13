@@ -486,7 +486,7 @@ class MainActivity : ComponentActivity() {
                                                         contentDescription =
                                                             tr("شعار CASHIER"),
                                                         contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.width(52.dp)
+                                                        modifier = Modifier.width(46.dp)
                                                     )
                                                 }
                                                 }
@@ -503,7 +503,7 @@ class MainActivity : ComponentActivity() {
                                                             .colorScheme
                                                             .surfaceVariant,
                                                         modifier = Modifier
-                                                            .size(38.dp)
+                                                            .size(34.dp)
                                                     ) {
                                                         com.moaz.cashier.ui
                                                             .components
@@ -599,7 +599,7 @@ class MainActivity : ComponentActivity() {
                                             // items sit above its inset.
                                             windowInsets =
                                                 WindowInsets.navigationBars,
-                                            modifier = Modifier.heightIn(min = 86.dp),
+                                            modifier = Modifier.heightIn(min = 76.dp),
                                             containerColor =
                                                 MaterialTheme.colorScheme.surfaceContainerLow,
                                             tonalElevation = MzElevation.card
@@ -614,7 +614,7 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                     icon = {
                                                         val iconScale by animateFloatAsState(
-                                                            targetValue = if (selected) 1.18f else 1f,
+                                                            targetValue = if (selected) 1.08f else 1f,
                                                             animationSpec = tween(
                                                                 MzMotion.fast,
                                                                 easing = FastOutSlowInEasing
@@ -628,10 +628,12 @@ class MainActivity : ComponentActivity() {
                                                                 tab.unselectedIcon
                                                             },
                                                             contentDescription = tab.label,
-                                                            modifier = Modifier.graphicsLayer {
-                                                                scaleX = iconScale
-                                                                scaleY = iconScale
-                                                            }
+                                                            modifier = Modifier
+                                                                .size(22.dp)
+                                                                .graphicsLayer {
+                                                                    scaleX = iconScale
+                                                                    scaleY = iconScale
+                                                                }
                                                         )
                                                     },
                                                     label = {
@@ -716,7 +718,7 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                     icon = {
                                                         val iconScale by animateFloatAsState(
-                                                            targetValue = if (selected) 1.18f else 1f,
+                                                            targetValue = if (selected) 1.08f else 1f,
                                                             animationSpec = tween(
                                                                 MzMotion.fast,
                                                                 easing = FastOutSlowInEasing
@@ -730,10 +732,12 @@ class MainActivity : ComponentActivity() {
                                                                 tab.unselectedIcon
                                                             },
                                                             contentDescription = tab.label,
-                                                            modifier = Modifier.graphicsLayer {
-                                                                scaleX = iconScale
-                                                                scaleY = iconScale
-                                                            }
+                                                            modifier = Modifier
+                                                                .size(22.dp)
+                                                                .graphicsLayer {
+                                                                    scaleX = iconScale
+                                                                    scaleY = iconScale
+                                                                }
                                                         )
                                                     },
                                                     label = {

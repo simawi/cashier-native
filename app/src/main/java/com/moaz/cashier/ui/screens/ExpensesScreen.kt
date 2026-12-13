@@ -525,7 +525,7 @@ private fun ExpenseCard(
                     icon = Icons.Filled.ReceiptLong,
                     color = cashierOrangeColor(),
                     size = 50.dp,
-                    iconSize = 25.dp
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -623,8 +623,8 @@ private fun AddExpenseSheet(
                 IconBadge(
                     icon = Icons.Filled.ReceiptLong,
                     color = cashierOrangeColor(),
-                    size = 48.dp,
-                    iconSize = 25.dp
+                    size = 40.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -278,7 +279,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    InitialAvatar(currentUser?.name ?: "؟", size = 46.dp)
+                    InitialAvatar(currentUser?.name ?: "؟", size = 40.dp)
                     Spacer(modifier = Modifier.size(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -602,7 +603,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        InitialAvatar(user.name, size = 46.dp)
+                        InitialAvatar(user.name, size = 40.dp)
                         Spacer(modifier = Modifier.size(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -990,7 +991,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
             AppCard(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(MzSpacing.lg)
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MzSpacing.md, vertical = MzSpacing.sm)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -1001,7 +1002,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     IconBadge(
                         icon = Icons.Filled.History,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        size = 48.dp, iconSize = 24.dp
+                        size = 38.dp, iconSize = 20.dp
                     )
                     Spacer(modifier = Modifier.size(MzSpacing.md))
                     Column(modifier = Modifier.weight(1f)) {
@@ -2382,7 +2383,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         }
 
     val settingsAbout: @Composable () -> Unit = {
-            AboutSection()
+            SettingsSection(
+                title = tr("حول CASHIER"),
+                subtitle = tr("الإصدار والدعم ومعلومات المطوّر"),
+                icon = Icons.Filled.Info,
+                color = MaterialTheme.colorScheme.primary
+            ) {
+                AboutSection()
+            }
         }
 
     AdaptiveMaxWidth(
@@ -2396,25 +2404,25 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             top = 16.dp,
             bottom = 32.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { settingsHeader() }
         if (useTwoColumns) {
             item {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         settingsAccount()
                         settingsShop()
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         settingsAppearance()
                         settingsCurrencies()
@@ -2423,19 +2431,19 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
             item {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         settingsEmployees()
                         settingsSync()
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         settingsBackup()
                         settingsData()
@@ -2444,7 +2452,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
             item {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -2457,7 +2465,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
             item {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -2465,7 +2473,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         settingsPromos()
                         settingsLoyalty()
@@ -2968,6 +2976,13 @@ private fun auditActionLabel(action: String): String = when (action) {
     else -> action
 }
 
+/**
+ * Settings list row (v1.11.1): white rounded row with a small teal
+ * icon, title and chevron, exactly like the owner's reference.
+ * Tapping expands the section in place; every control inside is the
+ * same as before, only hidden until opened so Settings reads as a
+ * clean list instead of one long page of open cards.
+ */
 @Composable
 private fun SettingsSection(
     title: String,
@@ -2976,29 +2991,53 @@ private fun SettingsSection(
     color: Color,
     content: @Composable () -> Unit
 ) {
+    var expanded by rememberSaveable(title) { mutableStateOf(false) }
     AppCard(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(MzSpacing.lg)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = MzSpacing.md,
+            vertical = MzSpacing.sm
+        )
     ) {
         Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(icon = icon, color = color, size = 48.dp, iconSize = 24.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .heightIn(min = 56.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconBadge(icon = icon, color = color, size = 38.dp, iconSize = 20.dp)
                 Spacer(modifier = Modifier.size(MzSpacing.md))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         title,
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(modifier = Modifier.size(MzSpacing.sm))
+                Icon(
+                    if (expanded) Icons.Filled.ExpandLess
+                    else Icons.Filled.ExpandMore,
+                    contentDescription = title,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
             }
-            Spacer(modifier = Modifier.height(MzSpacing.md))
-            content()
+            if (expanded) {
+                Spacer(modifier = Modifier.height(MzSpacing.md))
+                content()
+                Spacer(modifier = Modifier.height(MzSpacing.sm))
+            }
         }
     }
 }
@@ -3076,7 +3115,7 @@ private fun ShopLogoPicker(
                         Icons.Filled.Store,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -3263,10 +3302,10 @@ private fun AboutSection() {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // WhatsApp support (v1.10.23)
             IconButton(onClick = { openSupportLink(context, "https://wa.me/249999699906") }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Filled.Chat, contentDescription = tr("دعم واتساب"), tint = Color(0xFF25D366), modifier = Modifier.size(28.dp))
+                Icon(Icons.Filled.Chat, contentDescription = tr("دعم واتساب"), tint = Color(0xFF25D366), modifier = Modifier.size(22.dp))
             }
             IconButton(onClick = { openSupportLink(context, "https://t.me/Mzth3Bot") }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Filled.Send, contentDescription = tr("دعم تيليجرام"), tint = Color(0xFF229ED9), modifier = Modifier.size(28.dp))
+                Icon(Icons.Filled.Send, contentDescription = tr("دعم تيليجرام"), tint = Color(0xFF229ED9), modifier = Modifier.size(22.dp))
             }
             IconButton(onClick = { openSupportLink(context, "mailto:moazth3.0@gmail.com") }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Email, contentDescription = tr("دعم بالبريد الإلكتروني"))

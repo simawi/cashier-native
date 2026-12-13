@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Inventory
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.People
@@ -369,9 +370,9 @@ fun CashierScreen(
     val widthClass = LocalWindowWidthClass.current
     val isExpanded = rememberIsExpanded()
     val gridMinSize = when (widthClass) {
-        WindowWidthSizeClass.Compact -> 104.dp
-        WindowWidthSizeClass.Medium -> 120.dp
-        else -> 128.dp
+        WindowWidthSizeClass.Compact -> 148.dp
+        WindowWidthSizeClass.Medium -> 158.dp
+        else -> 168.dp
     }
 
     // Checkout actions shared by the bottom sheet and the Expanded side
@@ -1037,8 +1038,8 @@ fun CashierScreen(
                     IconBadge(
                         icon = Icons.Filled.PauseCircle,
                         color = MzColors.Warning,
-                        size = 46.dp,
-                        iconSize = 24.dp
+                        size = 40.dp,
+                        iconSize = 20.dp
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1728,7 +1729,7 @@ private fun ProductsPane(
                                     Icons.Filled.PauseCircle,
                                     contentDescription = tr("الفواتير المعلّقة"),
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             if (heldCount > 0) {
@@ -1771,7 +1772,7 @@ private fun ProductsPane(
                                 Icons.Filled.Calculate,
                                 contentDescription = tr("الحاسبة"),
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1821,7 +1822,7 @@ private fun ProductsPane(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(52.dp)
                         .clip(RoundedCornerShape(MzRadius.lg))
                         .clickable { onShowScanner() }
                 ) {
@@ -1829,7 +1830,7 @@ private fun ProductsPane(
                         Icon(
                             Icons.Filled.QrCodeScanner,
                             contentDescription = tr("مسح الباركود"),
-                            modifier = Modifier.size(27.dp)
+                            modifier = Modifier.size(23.dp)
                         )
                     }
                 }
@@ -2003,8 +2004,8 @@ private fun CheckoutContent(
             IconBadge(
                 icon = Icons.Filled.ShoppingCart,
                 color = MzColors.Accent,
-                size = 46.dp,
-                iconSize = 24.dp
+                size = 40.dp,
+                iconSize = 20.dp
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2921,8 +2922,7 @@ private fun ProductGridCard(
         enabled = !outOfStock,
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight()
-            .heightIn(min = 172.dp)
+            .heightIn(min = 176.dp)
             .alpha(if (outOfStock) 0.72f else 1f),
         shape = RoundedCornerShape(MzRadius.lg),
         colors = CardDefaults.cardColors(
@@ -2948,36 +2948,19 @@ private fun ProductGridCard(
             }
         )
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                InitialAvatar(product.name, size = 40.dp)
+                IconBadge(
+                    icon = Icons.Filled.Inventory2,
+                    color = MaterialTheme.colorScheme.primary,
+                    size = 36.dp,
+                    iconSize = 20.dp
+                )
                 Box(contentAlignment = Alignment.Center) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (outOfStock) {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        contentColor = if (outOfStock) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onPrimary
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.Add,
-                                contentDescription = trf("إضافة %s للسلة", product.name),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = selected,
                         enter = fadeIn() + scaleIn(),
@@ -3010,13 +2993,13 @@ private fun ProductGridCard(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(11.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 product.name,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.heightIn(min = 42.dp)
+                modifier = Modifier.heightIn(min = 40.dp)
             )
             // Reserve the category line so cards in a row align even
             // when some products have no category.
@@ -3088,6 +3071,11 @@ private fun ProductGridCard(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
             StatusPill(
                 text = when {
                     outOfStock -> tr("نفد")
@@ -3111,6 +3099,29 @@ private fun ProductGridCard(
                     else -> MzColors.Success
                 }
             )
+            Surface(
+                shape = CircleShape,
+                color = if (outOfStock) {
+                    MaterialTheme.colorScheme.surfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                contentColor = if (outOfStock) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onPrimary
+                },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = trf("إضافة %s للسلة", product.name),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            }
         }
     }
 }
@@ -3317,7 +3328,7 @@ private fun VariantAddonSheet(
                 .padding(bottom = 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                InitialAvatar(pending.product.name, size = 46.dp)
+                InitialAvatar(pending.product.name, size = 40.dp)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

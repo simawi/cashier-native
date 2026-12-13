@@ -780,8 +780,8 @@ fun IconBadge(
     icon: ImageVector,
     color: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 42.dp,
-    iconSize: Dp = 22.dp
+    size: Dp = 38.dp,
+    iconSize: Dp = 20.dp
 ) {
     val readable = readableSemanticColor(color)
     Box(
@@ -869,7 +869,7 @@ fun StatCard(
                 imageVector = icon,
                 contentDescription = null,
                 tint = readableSemanticColor(color),
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(24.dp)
             )
             Spacer(modifier = Modifier.height(MzSpacing.md))
             MoneyText(
@@ -980,7 +980,7 @@ fun EmptyState(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(24.dp),
                 tint = MaterialTheme.colorScheme.secondary
             )
         }

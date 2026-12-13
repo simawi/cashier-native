@@ -397,8 +397,8 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             } else {
                                 successColor()
                             },
-                            size = 48.dp,
-                            iconSize = 25.dp
+                            size = 40.dp,
+                            iconSize = 20.dp
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -506,7 +506,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        InitialAvatar(entry.soldByName.ifBlank { "؟" }, size = 50.dp)
+                                        InitialAvatar(entry.soldByName.ifBlank { "؟" }, size = 42.dp)
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
@@ -824,7 +824,7 @@ private fun TopSellerCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.Center) {
-                InitialAvatar(seller.productName, size = 50.dp)
+                InitialAvatar(seller.productName, size = 42.dp)
                 Surface(
                     shape = CircleShape,
                     color = rankColor,

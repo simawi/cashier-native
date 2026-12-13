@@ -1133,7 +1133,7 @@ private fun ProductListCard(
     ) {
         Column {
             Row(verticalAlignment = Alignment.Top) {
-                InitialAvatar(product.name, size = 50.dp)
+                InitialAvatar(product.name, size = 42.dp)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1374,8 +1374,8 @@ private fun ProductEditorSheet(
                 IconBadge(
                     icon = Icons.Filled.Inventory,
                     color = cashierAccentTextColor(),
-                    size = 48.dp,
-                    iconSize = 25.dp
+                    size = 40.dp,
+                    iconSize = 20.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

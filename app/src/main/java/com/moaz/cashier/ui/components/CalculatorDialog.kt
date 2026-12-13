@@ -241,7 +241,7 @@ fun CalculatorDialog(
                             Icons.Filled.Calculate,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))

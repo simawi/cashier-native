@@ -322,6 +322,8 @@ object Translations {
         "طباعة الفاتورة" to "Print invoice",
         "حفظ PDF" to "Save PDF",
         "دعم واتساب" to "WhatsApp support",
+        "حول CASHIER" to "About CASHIER",
+        "الإصدار والدعم ومعلومات المطوّر" to "Version, support and developer info",
         "دعم تيليجرام" to "Telegram support",
         "دعم بالبريد الإلكتروني" to "Email support",
         "مشاركة PDF" to "Share PDF",

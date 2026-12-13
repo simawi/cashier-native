@@ -936,7 +936,7 @@ private fun QuickActionCard(
         onClick = onClick
     ) {
         Column {
-            IconBadge(icon = icon, color = color, size = 46.dp, iconSize = 24.dp)
+            IconBadge(icon = icon, color = color, size = 40.dp, iconSize = 20.dp)
             Spacer(modifier = Modifier.height(MzSpacing.md))
             Text(
                 title,
@@ -1128,8 +1128,8 @@ private fun EmptyRecentSalesCard() {
             IconBadge(
                 icon = Icons.Filled.Store,
                 color = MzColors.Accent,
-                size = 48.dp,
-                iconSize = 25.dp
+                size = 40.dp,
+                iconSize = 20.dp
             )
             Spacer(modifier = Modifier.size(MzSpacing.md))
             Column(modifier = Modifier.weight(1f)) {

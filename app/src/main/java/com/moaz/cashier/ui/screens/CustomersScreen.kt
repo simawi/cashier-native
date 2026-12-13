@@ -596,7 +596,7 @@ private fun CustomerCard(
     ) {
       Column {
         Row(verticalAlignment = Alignment.Top) {
-            InitialAvatar(customer.name, size = 50.dp)
+            InitialAvatar(customer.name, size = 42.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -976,7 +976,7 @@ private fun RecordPaymentSheet(
                 contentPadding = PaddingValues(15.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    InitialAvatar(customer.name, size = 48.dp)
+                    InitialAvatar(customer.name, size = 42.dp)
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1121,7 +1121,7 @@ private fun SheetTitle(
     subtitle: String
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconBadge(icon = icon, color = cashierAccentTextColor(), size = 48.dp, iconSize = 25.dp)
+        IconBadge(icon = icon, color = cashierAccentTextColor(), size = 40.dp, iconSize = 20.dp)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
