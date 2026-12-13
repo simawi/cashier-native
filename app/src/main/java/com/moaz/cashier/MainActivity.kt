@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -433,18 +434,19 @@ class MainActivity : ComponentActivity() {
                                 },
                                 topBar = {
                                   Column {
-                                    TopAppBar(
-                                        // Background extends under the
-                                        // transparent status bar; the
-                                        // bar content is padded by the
-                                        // status-bar inset.
-                                        windowInsets = WindowInsets.statusBars,
-                                        colors = TopAppBarDefaults.topAppBarColors(
-                                            containerColor = MzColors.Navy,
-                                            titleContentColor = Color.White,
-                                            actionIconContentColor = Color.White
-                                        ),
-                                        title = {
+                                    // Custom compact top bar (50dp):
+                                    // Material TopAppBar is fixed at
+                                    // 64dp in this version.
+                                    Surface(color = MzColors.Navy, contentColor = Color.White) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .statusBarsPadding()
+                                            .height(50.dp)
+                                            .padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment =
                                                     Alignment.CenterVertically
@@ -486,7 +488,7 @@ class MainActivity : ComponentActivity() {
                                                         contentDescription =
                                                             tr("شعار CASHIER"),
                                                         contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.width(46.dp)
+                                                        modifier = Modifier.width(38.dp)
                                                     )
                                                 }
                                                 }
@@ -503,7 +505,7 @@ class MainActivity : ComponentActivity() {
                                                             .colorScheme
                                                             .surfaceVariant,
                                                         modifier = Modifier
-                                                            .size(34.dp)
+                                                            .size(28.dp)
                                                     ) {
                                                         com.moaz.cashier.ui
                                                             .components
@@ -525,7 +527,7 @@ class MainActivity : ComponentActivity() {
                                                         shopName,
                                                         fontWeight = FontWeight.Bold,
                                                         style = MaterialTheme
-                                                            .typography.titleMedium,
+                                                            .typography.titleSmall,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -548,8 +550,8 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                             }
-                                        },
-                                        actions = {
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             SyncStatusPill(
                                                 syncing = syncing,
                                                 pendingCount = pendingSync,
@@ -576,7 +578,8 @@ class MainActivity : ComponentActivity() {
                                             )
                                             Spacer(modifier = Modifier.width(MzSpacing.xs))
                                         }
-                                    )
+                                    }
+                                    }
                                     HorizontalDivider(
                                         color = MaterialTheme.colorScheme
                                             .outlineVariant.copy(alpha = 0.6f)
@@ -599,7 +602,7 @@ class MainActivity : ComponentActivity() {
                                             // items sit above its inset.
                                             windowInsets =
                                                 WindowInsets.navigationBars,
-                                            modifier = Modifier.heightIn(min = 76.dp),
+                                            modifier = Modifier.heightIn(min = 64.dp),
                                             containerColor =
                                                 MaterialTheme.colorScheme.surfaceContainerLow,
                                             tonalElevation = MzElevation.card
@@ -629,7 +632,7 @@ class MainActivity : ComponentActivity() {
                                                             },
                                                             contentDescription = tab.label,
                                                             modifier = Modifier
-                                                                .size(22.dp)
+                                                                .size(20.dp)
                                                                 .graphicsLayer {
                                                                     scaleX = iconScale
                                                                     scaleY = iconScale
@@ -640,7 +643,7 @@ class MainActivity : ComponentActivity() {
                                                         Text(
                                                             tab.label,
                                                             style = MaterialTheme
-                                                                .typography.labelMedium,
+                                                                .typography.labelSmall,
                                                             fontWeight = if (selected) {
                                                                 FontWeight.Bold
                                                             } else {
@@ -733,7 +736,7 @@ class MainActivity : ComponentActivity() {
                                                             },
                                                             contentDescription = tab.label,
                                                             modifier = Modifier
-                                                                .size(22.dp)
+                                                                .size(20.dp)
                                                                 .graphicsLayer {
                                                                     scaleX = iconScale
                                                                     scaleY = iconScale
@@ -744,7 +747,7 @@ class MainActivity : ComponentActivity() {
                                                         Text(
                                                             tab.label,
                                                             style = MaterialTheme
-                                                                .typography.labelMedium,
+                                                                .typography.labelSmall,
                                                             fontWeight = if (selected) {
                                                                 FontWeight.Bold
                                                             } else {
@@ -1135,8 +1138,8 @@ private fun TopBarIconButton(
         contentColor = Color.White,
         modifier = Modifier.padding(horizontal = MzSpacing.xs)
     ) {
-        IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-            Icon(icon, contentDescription = description, modifier = Modifier.size(21.dp))
+        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+            Icon(icon, contentDescription = description, modifier = Modifier.size(19.dp))
         }
     }
 }

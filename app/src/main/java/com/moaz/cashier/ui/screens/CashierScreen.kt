@@ -1710,20 +1710,20 @@ private fun ProductsPane(
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.padding(
-                start = 16.dp, end = 16.dp,
-                top = if (shortHeight) 8.dp else 16.dp
+                start = 12.dp, end = 12.dp,
+                top = if (shortHeight) 6.dp else 8.dp
             )
         ) {
             if (!shortHeight) {
             ScreenHeader(
                 title = tr("نقطة البيع"),
-                subtitle = tr("اختر المنتجات ثم أكمل الدفع"),
+                subtitle = null,
                 trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(contentAlignment = Alignment.Center) {
                             IconButton(
                                 onClick = onShowHeldList,
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     Icons.Filled.PauseCircle,
@@ -1766,7 +1766,7 @@ private fun ProductsPane(
                         }
                         IconButton(
                             onClick = onOpenCalculator,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Calculate,
@@ -1789,7 +1789,7 @@ private fun ProductsPane(
                     }
                 }
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             // Compact action chips (v1.10.17 declutter): small,
             // auto-aligned, wrap instead of crowding the header.
             FlowRow(
@@ -1807,7 +1807,7 @@ private fun ProductsPane(
                     onClick = onOpenShift
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SearchField(
@@ -1822,7 +1822,7 @@ private fun ProductsPane(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(46.dp)
                         .clip(RoundedCornerShape(MzRadius.lg))
                         .clickable { onShowScanner() }
                 ) {
@@ -1839,7 +1839,7 @@ private fun ProductsPane(
             Spacer(modifier = Modifier.height(2.dp))
             TextButton(
                 onClick = onManualBarcode,
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = Modifier.heightIn(min = 36.dp)
             ) {
                 Icon(
                     Icons.Filled.QrCodeScanner,
@@ -1896,9 +1896,9 @@ private fun ProductsPane(
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = gridMinSize),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filtered, key = { it.id }) { product ->
                             ProductGridCard(
@@ -2427,7 +2427,7 @@ private fun CheckoutContent(
                 MoneyText(
                     totalMinor,
                     baseCurrency,
-                    style = MoneyLargeStyle,
+                    style = MaterialTheme.typography.titleLarge,
                     maxLines = 2,
                     textAlign = TextAlign.End,
                     modifier = Modifier.widthIn(max = 200.dp)
@@ -2660,7 +2660,7 @@ private fun CheckoutContent(
                     MoneyText(
                         minor = kotlin.math.abs(splitRemainingMinor),
                         currency = baseCurrency,
-                        style = MoneyLargeStyle,
+                        style = MaterialTheme.typography.titleLarge,
                         maxLines = 2,
                         textAlign = TextAlign.End,
                         modifier = Modifier.widthIn(max = 200.dp),
@@ -2760,7 +2760,7 @@ private fun CheckoutContent(
                     MoneyText(
                         minor = if (isChange) changeMinor else remainingMinor,
                         currency = baseCurrency,
-                        style = MoneyLargeStyle,
+                        style = MaterialTheme.typography.titleLarge,
                         maxLines = 2,
                         textAlign = TextAlign.End,
                         modifier = Modifier.widthIn(max = 200.dp),
@@ -2922,7 +2922,7 @@ private fun ProductGridCard(
         enabled = !outOfStock,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 176.dp)
+            .height(168.dp)
             .alpha(if (outOfStock) 0.72f else 1f),
         shape = RoundedCornerShape(MzRadius.lg),
         colors = CardDefaults.cardColors(
@@ -2948,7 +2948,7 @@ private fun ProductGridCard(
             }
         )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2999,7 +2999,7 @@ private fun ProductGridCard(
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.heightIn(min = 40.dp)
+                modifier = Modifier.heightIn(min = 36.dp)
             )
             // Reserve the category line so cards in a row align even
             // when some products have no category.
@@ -3070,7 +3070,7 @@ private fun ProductGridCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.weight(1f))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3141,12 +3141,12 @@ private fun CartSummaryBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(MzRadius.md))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center
@@ -3193,7 +3193,7 @@ private fun CartSummaryBar(
                 MoneyText(
                     totalMinor,
                     currency,
-                    style = MoneyLargeStyle,
+                    style = MaterialTheme.typography.titleLarge,
                     maxLines = 2
                 )
             }
@@ -3201,7 +3201,8 @@ private fun CartSummaryBar(
                 text = tr("الدفع"),
                 onClick = onCheckout,
                 enabled = itemCount > 0,
-                icon = Icons.Filled.Payments
+                icon = Icons.Filled.Payments,
+                compact = true
             )
         }
     }
