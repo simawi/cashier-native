@@ -879,8 +879,9 @@ fun ManagerSetupScreen(
                     Text(
                         checkMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                            .readableSemanticColor()
+                        color = readableSemanticColor(
+                            MaterialTheme.colorScheme.error
+                        )
                     )
                     SecondaryButton(
                         text = tr("إعادة التحقق من ربط حسابي بالمحل"),

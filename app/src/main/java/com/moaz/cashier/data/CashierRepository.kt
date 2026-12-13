@@ -1,7 +1,6 @@
 package com.moaz.cashier.data
 
 import androidx.room.withTransaction
-import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
 import com.moaz.cashier.sync.JsonUtil

@@ -376,9 +376,20 @@ object ThermalPrinter {
                 var zeroRetries = 0
                 while (offset < bytes.size) {
                     val length = minOf(chunkSize, bytes.size - offset)
-                    val sent = connection.bulkTransfer(
-                        endpoint, bytes, offset, length, 5000
-                    )
+                    val sent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        connection.bulkTransfer(
+                            endpoint, bytes, offset, length, 5000
+                        )
+                    } else {
+                        // The offset overload needs API 26; on API 24-25
+                        // send a copied chunk with the older overload.
+                        connection.bulkTransfer(
+                            endpoint,
+                            bytes.copyOfRange(offset, offset + length),
+                            length,
+                            5000
+                        )
+                    }
                     if (sent == 0) {
                         // Zero progress is a failure, not success:
                         // retry a few times, then give up instead of
