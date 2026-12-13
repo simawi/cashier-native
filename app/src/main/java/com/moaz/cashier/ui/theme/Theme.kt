@@ -32,14 +32,23 @@ import androidx.compose.ui.unit.sp
  * blue-tinted raised surfaces, matching the logo background.
  */
 object MzColors {
-    val Primary = Color(0xFF0B3C8C)
-    val PrimaryDark = Color(0xFF062B66)
-    val Accent = Color(0xFF0E7FE0)
-    val Cyan = Color(0xFF22C3EE)
-    val Background = Color(0xFFF6F9FC)
+    // v1.11.0 owner reference style: teal primary, dark navy bars/hero,
+    // pale mint-grey canvas, white cards, colourful filled icons.
+    val Primary = Color(0xFF0E9488)
+    val PrimaryDark = Color(0xFF0B2A4A)
+    val Navy = Color(0xFF0B2A4A)
+    val NavyDeep = Color(0xFF071E36)
+    val Teal = Color(0xFF12A594)
+    val Accent = Color(0xFF1E88E5)
+    val Cyan = Color(0xFF2DD4BF)
+    val IconBlue = Color(0xFF1E88E5)
+    val IconTeal = Color(0xFF12A594)
+    val IconOrange = Color(0xFFF59E0B)
+    val IconPurple = Color(0xFF8B5CF6)
+    val Background = Color(0xFFF2F7F7)
     val CardSurface = Color(0xFFFFFFFF)
-    val SoftBlue = Color(0xFFEAF3FD)
-    val SoftCyan = Color(0xFFE6F8FE)
+    val SoftBlue = Color(0xFFE0F2F1)
+    val SoftCyan = Color(0xFFE6FAF7)
     val TextPrimary = Color(0xFF101828)
     val TextSecondary = Color(0xFF667085)
     val Success = Color(0xFF15803D)
@@ -48,10 +57,10 @@ object MzColors {
     val WarningSoft = Color(0xFFFEF3C7)
     val Danger = Color(0xFFDC2626)
     val DangerSoft = Color(0xFFFEE2E2)
-    val DarkBackground = Color(0xFF000000)
-    val DarkCard = Color(0xFF141A22)
-    val DarkRaised = Color(0xFF1C2530)
-    val DarkOutline = Color(0xFF2B3948)
+    val DarkBackground = Color(0xFF07131F)
+    val DarkCard = Color(0xFF10202F)
+    val DarkRaised = Color(0xFF16293A)
+    val DarkOutline = Color(0xFF274155)
 }
 
 /** Expressive spacing scale (4dp grid). [screen] is the page gutter. */
@@ -112,32 +121,32 @@ object MzMotion {
  */
 object MzGradients {
     fun hero(): Brush = Brush.linearGradient(
-        colors = listOf(MzColors.Primary, MzColors.Accent, MzColors.Cyan),
+        colors = listOf(MzColors.NavyDeep, MzColors.Navy, Color(0xFF0E5E63)),
         start = Offset(0f, 0f),
         end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
     )
 
     fun heroDark(): Brush = Brush.linearGradient(
-        colors = listOf(MzColors.PrimaryDark, MzColors.Primary, Color(0xFF075985)),
+        colors = listOf(MzColors.NavyDeep, MzColors.Navy, Color(0xFF0B4F57)),
         start = Offset(0f, 0f),
         end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
     )
 
     fun accent(): Brush = Brush.horizontalGradient(
-        colors = listOf(MzColors.Accent, MzColors.Cyan)
+        colors = listOf(MzColors.Teal, MzColors.Cyan)
     )
 }
 
 private val LightColors = lightColorScheme(
     primary = MzColors.Primary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCEBFD),
+    primaryContainer = Color(0xFFCCF2EC),
     onPrimaryContainer = MzColors.PrimaryDark,
     secondary = MzColors.Accent,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDFF1FE),
-    onSecondaryContainer = Color(0xFF075985),
-    tertiary = Color(0xFF0891B2),
+    secondaryContainer = Color(0xFFD7F3EE),
+    onSecondaryContainer = Color(0xFF0B5E57),
+    tertiary = Color(0xFF0E9488),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFCFFAFE),
     onTertiaryContainer = Color(0xFF155E75),
@@ -145,37 +154,37 @@ private val LightColors = lightColorScheme(
     onBackground = MzColors.TextPrimary,
     surface = MzColors.CardSurface,
     onSurface = MzColors.TextPrimary,
-    surfaceVariant = Color(0xFFEDF3F8),
+    surfaceVariant = Color(0xFFE8F1F1),
     onSurfaceVariant = MzColors.TextSecondary,
-    surfaceTint = MzColors.Accent,
-    inverseSurface = Color(0xFF101828),
+    surfaceTint = MzColors.Teal,
+    inverseSurface = MzColors.Navy,
     inverseOnSurface = Color.White,
     inversePrimary = Color(0xFF93C5FD),
     error = MzColors.Danger,
     onError = Color.White,
     errorContainer = MzColors.DangerSoft,
     onErrorContainer = Color(0xFF7F1D1D),
-    outline = Color(0xFFB8C6D6),
-    outlineVariant = Color(0xFFDCE6F0),
+    outline = Color(0xFFA9C4C2),
+    outlineVariant = Color(0xFFDDEBEA),
     scrim = Color(0xFF020617),
     surfaceBright = Color(0xFFFFFFFF),
-    surfaceDim = Color(0xFFE4EDF5),
+    surfaceDim = Color(0xFFE2EDED),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF1F6FB),
-    surfaceContainer = Color(0xFFEBF2F9),
-    surfaceContainerHigh = Color(0xFFE3EDF6),
-    surfaceContainerHighest = Color(0xFFD9E6F2)
+    surfaceContainerLow = Color(0xFFEFF6F6),
+    surfaceContainer = Color(0xFFE7F1F1),
+    surfaceContainerHigh = Color(0xFFDFECEC),
+    surfaceContainerHighest = Color(0xFFD3E6E5)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = MzColors.Cyan,
+    primary = Color(0xFF2DD4BF),
     onPrimary = Color(0xFF03263A),
-    primaryContainer = Color(0xFF0B2A52),
+    primaryContainer = Color(0xFF0B3B3A),
     onPrimaryContainer = Color(0xFFDCEBFD),
-    secondary = Color(0xFF38BDF8),
+    secondary = Color(0xFF5EEAD4),
     onSecondary = Color(0xFF03263A),
-    secondaryContainer = Color(0xFF0C3552),
-    onSecondaryContainer = Color(0xFFDFF1FE),
+    secondaryContainer = Color(0xFF0E3A3F),
+    onSecondaryContainer = Color(0xFFCCFBF1),
     tertiary = MzColors.Cyan,
     onTertiary = Color(0xFF03263A),
     tertiaryContainer = Color(0xFF083344),
@@ -197,13 +206,13 @@ private val DarkColors = darkColorScheme(
     outline = Color(0xFF526579),
     outlineVariant = MzColors.DarkOutline,
     scrim = Color.Black,
-    surfaceBright = Color(0xFF26313F),
-    surfaceDim = Color(0xFF000000),
-    surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0E141C),
+    surfaceBright = Color(0xFF1D3448),
+    surfaceDim = Color(0xFF07131F),
+    surfaceContainerLowest = Color(0xFF050E18),
+    surfaceContainerLow = Color(0xFF0C1B29),
     surfaceContainer = MzColors.DarkCard,
     surfaceContainerHigh = MzColors.DarkRaised,
-    surfaceContainerHighest = Color(0xFF26313F)
+    surfaceContainerHighest = Color(0xFF1D3448)
 )
 
 /**
@@ -315,7 +324,7 @@ fun CashierTheme(
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightStatusBars = false // navy top bar
                 controller.isAppearanceLightNavigationBars = !darkTheme
             }
         }

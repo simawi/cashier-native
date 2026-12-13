@@ -2927,7 +2927,7 @@ private fun ProductGridCard(
         shape = RoundedCornerShape(MzRadius.lg),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer
+                MaterialTheme.colorScheme.primaryContainer
             } else {
                 MaterialTheme.colorScheme.surface
             }
@@ -2942,7 +2942,7 @@ private fun ProductGridCard(
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) {
-                MzColors.Accent
+                MzColors.Teal
             } else {
                 MaterialTheme.colorScheme.outlineVariant
             }
@@ -3223,7 +3223,7 @@ private fun PaymentOption(
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) {
-                MzColors.Accent
+                MzColors.Teal
             } else {
                 MaterialTheme.colorScheme.outlineVariant
             }

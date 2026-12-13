@@ -320,7 +320,7 @@ fun AppCard(
     )
     val border = BorderStroke(
         1.dp,
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
     val shape = RoundedCornerShape(MzRadius.lg)
     if (onClick == null) {
@@ -472,7 +472,7 @@ fun SearchField(
             Icon(
                 Icons.Filled.Search,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.primary
             )
         },
         trailingIcon = if (value.isNotEmpty()) {
@@ -486,11 +486,11 @@ fun SearchField(
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        shape = RoundedCornerShape(MzRadius.md),
+        shape = RoundedCornerShape(MzRadius.lg),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            focusedBorderColor = MaterialTheme.colorScheme.secondary,
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
         )
     )
@@ -586,7 +586,7 @@ fun PrimaryButton(
                 scaleX = scale
                 scaleY = scale
             },
-        shape = RoundedCornerShape(MzRadius.xl),
+        shape = RoundedCornerShape(MzRadius.pill),
         interactionSource = interactionSource,
         contentPadding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 4.dp) else ButtonDefaults.ContentPadding,
         colors = ButtonDefaults.buttonColors(
@@ -654,7 +654,7 @@ fun SecondaryButton(
                 scaleX = scale
                 scaleY = scale
             },
-        shape = RoundedCornerShape(MzRadius.xl),
+        shape = RoundedCornerShape(MzRadius.pill),
         interactionSource = interactionSource,
         contentPadding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 4.dp) else ButtonDefaults.ContentPadding,
         border = BorderStroke(
@@ -787,12 +787,12 @@ fun IconBadge(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(MzRadius.sm))
+            .clip(CircleShape)
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        readable.copy(alpha = 0.20f),
-                        readable.copy(alpha = 0.08f)
+                        readable.copy(alpha = 0.14f),
+                        readable.copy(alpha = 0.10f)
                     )
                 )
             ),
@@ -863,28 +863,15 @@ fun StatCard(
         onClick = onClick
     ) {
         Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                IconBadge(icon = icon, color = color, size = 40.dp, iconSize = 21.dp)
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(readableSemanticColor(color))
-                )
-            }
-            Spacer(modifier = Modifier.height(MzSpacing.md))
-            Text(
-                label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            // v1.11.0 reference KPI: colourful filled icon, big value,
+            // quiet label under it.
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = readableSemanticColor(color),
+                modifier = Modifier.size(30.dp)
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(MzSpacing.md))
             MoneyText(
                 minor = minor,
                 currency = currency,
@@ -893,6 +880,14 @@ fun StatCard(
                 ),
                 color = valueColor,
                 maxLines = 2
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(3.dp))

@@ -96,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -439,12 +440,9 @@ class MainActivity : ComponentActivity() {
                                         // status-bar inset.
                                         windowInsets = WindowInsets.statusBars,
                                         colors = TopAppBarDefaults.topAppBarColors(
-                                            containerColor =
-                                                MaterialTheme.colorScheme.surface,
-                                            titleContentColor =
-                                                MaterialTheme.colorScheme.onSurface,
-                                            actionIconContentColor =
-                                                MaterialTheme.colorScheme.onSurface
+                                            containerColor = MzColors.Navy,
+                                            titleContentColor = Color.White,
+                                            actionIconContentColor = Color.White
                                         ),
                                         title = {
                                             Row(
@@ -543,9 +541,8 @@ class MainActivity : ComponentActivity() {
                                                             },
                                                         style = MaterialTheme
                                                             .typography.bodySmall,
-                                                        color = MaterialTheme
-                                                            .colorScheme
-                                                            .onSurfaceVariant,
+                                                        color = Color.White
+                                                            .copy(alpha = 0.75f),
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -604,7 +601,7 @@ class MainActivity : ComponentActivity() {
                                                 WindowInsets.navigationBars,
                                             modifier = Modifier.heightIn(min = 86.dp),
                                             containerColor =
-                                                MaterialTheme.colorScheme.surface,
+                                                MaterialTheme.colorScheme.surfaceContainerLow,
                                             tonalElevation = MzElevation.card
                                         ) {
                                             tabs.forEach { tab ->
@@ -656,11 +653,11 @@ class MainActivity : ComponentActivity() {
                                                             selectedIconColor =
                                                                 MaterialTheme
                                                                     .colorScheme
-                                                                    .onSecondaryContainer,
+                                                                    .primary,
                                                             selectedTextColor =
                                                                 MaterialTheme
                                                                     .colorScheme
-                                                                    .onSurface,
+                                                                    .primary,
                                                             indicatorColor =
                                                                 MaterialTheme
                                                                     .colorScheme
@@ -699,7 +696,7 @@ class MainActivity : ComponentActivity() {
                                         // destinations as the bottom bar.
                                         NavigationRail(
                                             containerColor =
-                                                MaterialTheme.colorScheme.surface,
+                                                MaterialTheme.colorScheme.surfaceContainerLow,
                                             // Already inside the
                                             // Scaffold padding (below
                                             // the top bar): a status-bar
@@ -758,11 +755,11 @@ class MainActivity : ComponentActivity() {
                                                             selectedIconColor =
                                                                 MaterialTheme
                                                                     .colorScheme
-                                                                    .onSecondaryContainer,
+                                                                    .primary,
                                                             selectedTextColor =
                                                                 MaterialTheme
                                                                     .colorScheme
-                                                                    .onSurface,
+                                                                    .primary,
                                                             indicatorColor =
                                                                 MaterialTheme
                                                                     .colorScheme
@@ -1085,11 +1082,12 @@ private fun SyncStatusPill(
             !isManager -> MaterialTheme.colorScheme.onSurfaceVariant
             pendingCount > 0 -> MzColors.Warning
             else -> MzColors.Success
-        }
+        },
+        onDarkBackground = true
     )
     Surface(
         shape = RoundedCornerShape(MzRadius.pill),
-        color = color.copy(alpha = 0.11f),
+        color = color.copy(alpha = 0.20f),
         contentColor = color,
         modifier = Modifier
             .padding(horizontal = MzSpacing.xs)
@@ -1126,15 +1124,11 @@ private fun TopBarIconButton(
     Surface(
         shape = CircleShape,
         color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
+            MzColors.Teal
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
+            Color.White.copy(alpha = 0.14f)
         },
-        contentColor = if (selected) {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        contentColor = Color.White,
         modifier = Modifier.padding(horizontal = MzSpacing.xs)
     ) {
         IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {

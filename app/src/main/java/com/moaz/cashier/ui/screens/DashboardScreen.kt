@@ -276,7 +276,7 @@ fun DashboardScreen(
                                 title = tr("مصروف جديد"),
                                 subtitle = tr("تسجيل مصروف"),
                                 icon = Icons.Filled.ReceiptLong,
-                                color = MzColors.Warning,
+                                color = MzColors.IconPurple,
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.ADD_EXPENSE) }
                             )
@@ -435,7 +435,7 @@ fun DashboardScreen(
                                 minor = todayReport.profitMinor,
                                 currency = baseCurrency,
                                 icon = Icons.Filled.TrendingUp,
-                                color = MzColors.Success,
+                                color = MzColors.IconTeal,
                                 subtitle = tr("بعد تكلفة المنتجات"),
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.OPEN_REPORTS) }
@@ -447,7 +447,7 @@ fun DashboardScreen(
                                 minor = todayExpensesMinor,
                                 currency = baseCurrency,
                                 icon = Icons.Filled.ReceiptLong,
-                                color = MzColors.Warning,
+                                color = MzColors.IconPurple,
                                 subtitle = tr("كل مصروفات اليوم"),
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.OPEN_EXPENSES) }
@@ -459,7 +459,7 @@ fun DashboardScreen(
                                 minor = todayReport.outstandingDebtMinor,
                                 currency = baseCurrency,
                                 icon = Icons.Filled.People,
-                                color = MzColors.Danger,
+                                color = MzColors.IconBlue,
                                 subtitle = tr("مبالغ مستحقة للمحل"),
                                 valueColor = if (todayReport.outstandingDebtMinor > 0) {
                                     MzColors.Danger
@@ -476,7 +476,7 @@ fun DashboardScreen(
                                 minor = todaySalesMinor - todayExpensesMinor,
                                 currency = baseCurrency,
                                 icon = Icons.Filled.BarChart,
-                                color = MzColors.Primary,
+                                color = MzColors.IconOrange,
                                 subtitle = tr("المبيعات ناقص المصروفات"),
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.OPEN_REPORTS) }
