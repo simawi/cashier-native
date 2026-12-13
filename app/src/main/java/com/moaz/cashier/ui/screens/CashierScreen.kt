@@ -614,10 +614,6 @@ fun CashierScreen(
                     addons = allAddons,
                     onOpenSalesHistory = onOpenSalesHistory,
                     onOpenShift = onOpenShift,
-            onOpenCalculator = {
-                calculatorForPaid = false
-                showCalculator = true
-            },
                     onOpenCalculator = {
                         calculatorForPaid = false
                         showCalculator = true
@@ -750,6 +746,10 @@ fun CashierScreen(
             addons = allAddons,
             onOpenSalesHistory = onOpenSalesHistory,
             onOpenShift = onOpenShift,
+            onOpenCalculator = {
+                calculatorForPaid = false
+                showCalculator = true
+            },
             onCheckout = {
                 message = null
                 showCheckout = true
@@ -1574,6 +1574,60 @@ fun CashierScreen(
                         modifier = Modifier.fillMaxWidth(),
                         icon = Icons.Filled.Add
                     )
+                    // Undo last sale (v1.10.17): immediate, from the
+                    // success dialog only; manager-only inside
+                    // viewModel.voidSale, with confirmation.
+                    var showUndoConfirm by remember {
+                        mutableStateOf(false)
+                    }
+                    if (invoicePrintSale != null) {
+                        TextButton(
+                            onClick = { showUndoConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                tr("تراجع عن هذا البيع"),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    if (showUndoConfirm) {
+                        AlertDialog(
+                            onDismissRequest = {
+                                showUndoConfirm = false
+                            },
+                            title = { Text(tr("تراجع عن هذا البيع")) },
+                            text = {
+                                Text(
+                                    tr("سيُلغى البيع ويعود المخزون كما كان. متابعة؟")
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        showUndoConfirm = false
+                                        invoicePrintSale?.let { sale ->
+                                            viewModel.voidSale(sale)
+                                        }
+                                        dismissInvoice()
+                                    }
+                                ) {
+                                    Text(tr("تراجع"))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        showUndoConfirm = false
+                                    }
+                                ) {
+                                    Text(tr("إلغاء"))
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -1696,22 +1750,25 @@ private fun ProductsPane(
                     }
                 }
             )
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton(
-                    text = tr("الفواتير والمرتجعات"),
-                    onClick = onOpenSalesHistory,
-                    modifier = Modifier.weight(1.25f),
-                    icon = Icons.Filled.ReceiptLong
+            Spacer(modifier = Modifier.height(8.dp))
+            // Compact action chips (v1.10.17 declutter): small,
+            // auto-aligned, wrap instead of crowding the header.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PosActionChip(
+                    label = tr("الفواتير والمرتجعات"),
+                    icon = Icons.Filled.ReceiptLong,
+                    onClick = onOpenSalesHistory
                 )
-                SecondaryButton(
-                    text = tr("الوردية"),
-                    onClick = onOpenShift,
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.Schedule
+                PosActionChip(
+                    label = tr("الوردية"),
+                    icon = Icons.Filled.Schedule,
+                    onClick = onOpenShift
                 )
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SearchField(
@@ -1740,10 +1797,10 @@ private fun ProductsPane(
                 }
             }
             if (!shortHeight) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             TextButton(
                 onClick = onManualBarcode,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(
                     Icons.Filled.QrCodeScanner,
@@ -1755,8 +1812,11 @@ private fun ProductsPane(
             }
             }
             if (categories.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
                     item {
                         CategoryChip(
                             label = tr("الكل"),
@@ -1797,7 +1857,7 @@ private fun ProductsPane(
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = gridMinSize),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 20.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -2706,6 +2766,42 @@ private fun CheckoutContent(
     }
 }
 
+/** Small pill action for the POS header (v1.10.17 declutter). */
+@Composable
+private fun PosActionChip(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(MzRadius.pill),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.primary,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(MzRadius.pill))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @Composable
 private fun CategoryChip(
     label: String,
@@ -2772,7 +2868,7 @@ private fun ProductGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .heightIn(min = 158.dp)
+            .heightIn(min = 172.dp)
             .alpha(if (outOfStock) 0.72f else 1f),
         shape = RoundedCornerShape(MzRadius.lg),
         colors = CardDefaults.cardColors(
@@ -2970,12 +3066,12 @@ private fun CartSummaryBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(MzRadius.md))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center

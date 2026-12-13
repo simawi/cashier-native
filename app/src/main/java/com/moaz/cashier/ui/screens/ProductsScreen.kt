@@ -1,5 +1,6 @@
 package com.moaz.cashier.ui.screens
 
+import android.content.Intent
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.ui.trf
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -414,6 +416,61 @@ fun ProductsScreen(
                                                     "*/*"
                                                 )
                                             )
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(tr("قائمة إعادة الطلب"))
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Share,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showToolsMenu = false
+                                            val reorder = products
+                                                .filter {
+                                                    !it.soldByWeight &&
+                                                        it.stock <=
+                                                        it.lowStockThreshold
+                                                }
+                                                .sortedBy { it.stock }
+                                            if (reorder.isEmpty()) {
+                                                viewModel.showMessage(
+                                                    tr("لا توجد منتجات تحتاج إعادة طلب")
+                                                )
+                                            } else {
+                                                val text = buildString {
+                                                    appendLine(
+                                                        tr("قائمة إعادة الطلب")
+                                                    )
+                                                    reorder.forEach { product ->
+                                                        appendLine(
+                                                            "- " + product.name +
+                                                                " (" +
+                                                                product.stock +
+                                                                ")"
+                                                        )
+                                                    }
+                                                }
+                                                val intent = Intent(
+                                                    Intent.ACTION_SEND
+                                                ).apply {
+                                                    type = "text/plain"
+                                                    putExtra(
+                                                        Intent.EXTRA_TEXT,
+                                                        text
+                                                    )
+                                                }
+                                                context.startActivity(
+                                                    Intent.createChooser(
+                                                        intent,
+                                                        tr("قائمة إعادة الطلب")
+                                                    )
+                                                )
+                                            }
                                         }
                                     )
                                     DropdownMenuItem(
