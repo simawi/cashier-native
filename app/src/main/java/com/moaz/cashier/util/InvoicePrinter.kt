@@ -343,7 +343,7 @@ object InvoicePrinter {
         val file = File(
             dir,
             System.currentTimeMillis().toString() + "-" +
-                fileName.replace(Regex("[^\p{L}\p{N}._-]"), "_")
+                fileName.replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
         )
         renderHtmlToPdf(
             context, html,

@@ -460,13 +460,13 @@ object ProductImporter {
             ?.toString(Charsets.UTF_8) ?: return null
         val sheetTag = Regex("<sheet\\b[^>]*>").find(workbook)?.value
             ?: return null
-        val relId = Regex("""r:id\s*=\s*"([^"]+)"""")
+        val relId = Regex("r:id\\s*=\\s*\"([^\"]+)\"")
             .find(sheetTag)?.groupValues?.get(1) ?: return null
         for (tag in Regex("<Relationship\\b[^>]*>").findAll(rels)) {
-            val id = Regex("""\bId\s*=\s*"([^"]+)"""")
+            val id = Regex("\\bId\\s*=\\s*\"([^\"]+)\"")
                 .find(tag.value)?.groupValues?.get(1)
             if (id != relId) continue
-            val target = Regex("""\bTarget\s*=\s*"([^"]+)"""")
+            val target = Regex("\\bTarget\\s*=\\s*\"([^\"]+)\"")
                 .find(tag.value)?.groupValues?.get(1) ?: return null
             val clean = target.replace('\\', '/').trimStart('/')
             return when {
