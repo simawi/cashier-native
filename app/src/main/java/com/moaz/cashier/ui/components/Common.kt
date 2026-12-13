@@ -568,7 +568,8 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    loading: Boolean = false
+    loading: Boolean = false,
+    compact: Boolean = false
 ) {
     // Deep logo blue in light mode (white on Accent is under 4.5:1);
     // cyan with dark text in dark mode, matching the theme primary.
@@ -587,6 +588,7 @@ fun PrimaryButton(
             },
         shape = RoundedCornerShape(MzRadius.xl),
         interactionSource = interactionSource,
+        contentPadding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 4.dp) else ButtonDefaults.ContentPadding,
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
             contentColor = content,
@@ -647,7 +649,7 @@ fun SecondaryButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (compact) 44.dp else 56.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -672,13 +674,14 @@ fun SecondaryButton(
         )
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp))
-            Spacer(modifier = Modifier.width(8.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 17.dp else 21.dp))
+            Spacer(modifier = Modifier.width(if (compact) 4.dp else 8.dp))
         }
         Text(
             text,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 2,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+            maxLines = if (compact) 1 else 2,
+            softWrap = !compact,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
