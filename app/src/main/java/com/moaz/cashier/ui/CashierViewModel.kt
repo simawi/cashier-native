@@ -462,9 +462,55 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     val appearance: StateFlow<AppearanceSettings> =
         _appearance.asStateFlow()
 
+    /** True while a defaults reset writes its keys, so the settings
+     *  flow does not flicker through half-reset combinations. */
+    @Volatile private var resettingAppearance = false
+
     init {
         viewModelScope.launch {
-            settingsMap.collect { _appearance.value = parseAppearance(it) }
+            settingsMap.collect {
+                if (!resettingAppearance) {
+                    _appearance.value = parseAppearance(it)
+                }
+            }
+        }
+    }
+
+    /**
+     * «الإعدادات الافتراضية» (v1.12.4): resets appearance only —
+     * style preset, font size, icon size, display density, card
+     * shape, home layout and theme mode (back to system) — applied
+     * immediately and persisted. Language and shop data untouched.
+     */
+    fun resetAppearanceToDefaults() {
+        if (!isManager()) return
+        val previous = _appearance.value
+        _appearance.value = AppearanceSettings()
+        resettingAppearance = true
+        viewModelScope.launch {
+            try {
+                repo.saveSetting("style_preset", "teal")
+                repo.saveSetting("font_scale", "medium")
+                repo.saveSetting("icon_scale", "medium")
+                repo.saveSetting("display_density", "comfortable")
+                repo.saveSetting("card_shape", "rounded")
+                repo.saveSetting("dashboard_layout", "kpi_first")
+                repo.saveSetting("theme_mode", "system")
+                showMessage(
+                    tr("تمت إعادة إعدادات الاستايل إلى الافتراضية")
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _appearance.value = previous
+                showRepoError(
+                    e,
+                    tr("تعذّرت إعادة الإعدادات الافتراضية — حاول مجدداً")
+                )
+            } finally {
+                resettingAppearance = false
+                _appearance.value = parseAppearance(settingsMap.value)
+            }
         }
     }
 

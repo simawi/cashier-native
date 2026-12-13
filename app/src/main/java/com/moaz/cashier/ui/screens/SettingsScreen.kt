@@ -124,6 +124,7 @@ import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.InitialAvatar
 import com.moaz.cashier.ui.components.PrimaryButton
+import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.SearchField
 import com.moaz.cashier.ui.components.ScreenHeader
 import com.moaz.cashier.ui.components.StatusPill
@@ -250,6 +251,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     var showLinkEmployee by rememberSaveable { mutableStateOf(false) }
     val pendingInvites by viewModel.pendingInvites.collectAsState()
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var showResetAppearanceConfirm by remember { mutableStateOf(false) }
     var removeEmployeeFor by remember { mutableStateOf<User?>(null) }
     var showClearStep1 by remember { mutableStateOf(false) }
     var showClearStep2 by remember { mutableStateOf(false) }
@@ -787,6 +789,14 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         label = { Text("English") }
                     )
                 }
+                Spacer(modifier = Modifier.height(16.dp))
+                SecondaryButton(
+                    text = tr("الإعدادات الافتراضية"),
+                    onClick = { showResetAppearanceConfirm = true },
+                    icon = Icons.Filled.Restore,
+                    modifier = Modifier.fillMaxWidth(),
+                    compact = true
+                )
             }
         }
 
@@ -2797,6 +2807,33 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             item { settingsAbout() }
         }
     }
+    }
+
+    // ---- Reset appearance to defaults confirm (v1.12.4) ----
+    if (showResetAppearanceConfirm) {
+        AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
+            onDismissRequest = { showResetAppearanceConfirm = false },
+            title = { Text(tr("الإعدادات الافتراضية")) },
+            text = {
+                Text(
+                    tr("سيعود الاستايل وحجم الخط والأيقونات وكثافة العرض ") +
+                        tr("وشكل البطاقات وترتيب الشاشة الرئيسية والمظهر ") +
+                        tr("إلى الافتراضي. لغة التطبيق وبيانات المحل لن تتغير. متأكد؟")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetAppearanceConfirm = false
+                    viewModel.resetAppearanceToDefaults()
+                }) { Text(tr("نعم، إعادة الافتراضي")) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showResetAppearanceConfirm = false }
+                ) { Text(tr("إلغاء")) }
+            }
+        )
     }
 
     // ---- Restore backup confirm ----

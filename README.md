@@ -1,3 +1,13 @@
+## v1.12.4
+
+- «الإعدادات الافتراضية» button at the end of «تظبيط الاستايل»:
+  after a confirmation dialog it resets appearance only — style
+  preset (teal), font size (medium), icon size (medium), display
+  density (comfortable), card shape (rounded), home layout
+  (indicators first) and theme mode (system) — applied immediately
+  and persisted; app language and shop data are untouched. A failed
+  save reverts with an Arabic error. New texts translated.
+
 ## v1.12.3
 
 - Home-layout buttons fixed: «مؤشرات أولاً» previously still placed
