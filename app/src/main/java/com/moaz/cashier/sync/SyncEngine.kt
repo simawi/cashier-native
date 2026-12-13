@@ -180,7 +180,7 @@ class SyncEngine(private val db: AppDatabase) {
                             null
                         } else {
                             systemicFailure = true
-                            OFFLINE_MESSAGE
+                            TIMEOUT_MESSAGE
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -243,7 +243,7 @@ class SyncEngine(private val db: AppDatabase) {
                         pushed, pulled, friendlyError(e), quarantinedIds.size
                     )
                 } ?: return@withContext failureResult(
-                    pushed, pulled, OFFLINE_MESSAGE, quarantinedIds.size
+                    pushed, pulled, TIMEOUT_MESSAGE, quarantinedIds.size
                 )
                 val rows = snapshot.documents.mapNotNull { it.data }
                 pulled += applyPulledRows(collection, rows, pendingKeys)
@@ -364,14 +364,28 @@ class SyncEngine(private val db: AppDatabase) {
         }
 
     /** True for failures that say nothing about this row's validity. */
-    private fun isSystemic(e: Exception): Boolean =
-        when ((e as? FirebaseFirestoreException)?.code) {
-            FirebaseFirestoreException.Code.UNAVAILABLE,
-            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
-            FirebaseFirestoreException.Code.UNAUTHENTICATED,
-            FirebaseFirestoreException.Code.PERMISSION_DENIED -> true
-            else -> false
+    private fun isSystemic(e: Exception): Boolean {
+        val code = (e as? FirebaseFirestoreException)?.code
+        if (code != null) {
+            return when (code) {
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+                FirebaseFirestoreException.Code.UNAUTHENTICATED,
+                FirebaseFirestoreException.Code.PERMISSION_DENIED -> true
+                else -> false
+            }
         }
+        // Wrapped exception without a Firestore code: same raw
+        // fallback as friendlyError, so unpublished rules can never
+        // quarantine healthy rows one by one.
+        val raw = (e.message ?: "").lowercase()
+        return "permission" in raw ||
+            "insufficient permissions" in raw ||
+            "client is offline" in raw ||
+            "unavailable" in raw ||
+            "has not been used" in raw ||
+            "does not exist" in raw
+    }
 
     /** Short Arabic message for a sync failure; never leaks raw exceptions. */
     private fun friendlyError(e: Exception): String {
@@ -386,17 +400,25 @@ class SyncEngine(private val db: AppDatabase) {
             "not enabled" in raw ||
             "does not exist" in raw ||
             "database (default) does not exist" in raw
+        // v1.10.19: permission-denied must never read as offline.
+        // The code is authoritative; the raw message only covers
+        // wrapped exceptions that lost their Firestore type.
+        val permissionDenied =
+            code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                (code == null && ("permission" in raw ||
+                    "insufficient permissions" in raw))
+        val offline =
+            code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+                (code == null && ("client is offline" in raw ||
+                    "unavailable" in raw))
         return when {
             notEnabled ->
-                tr("المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console")
+                tr("المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console (مشروع cashier-mz) ثم أعد المزامنة")
             code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
                 tr("انتهت جلسة تسجيل الدخول — سجّل الدخول مجدداً ثم أعد المزامنة")
-            code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                tr("رفض Firestore الوصول — تأكد أن قواعد الأمان الجديدة منشورة في Firebase Console")
-            code == FirebaseFirestoreException.Code.UNAVAILABLE ->
-                OFFLINE_MESSAGE
-            code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
-                OFFLINE_MESSAGE
+            permissionDenied -> RULES_MESSAGE
+            offline -> OFFLINE_MESSAGE
             else -> tr("فشلت المزامنة، حاول مرة أخرى") +
                 (code?.let { " (${it.name})" } ?: "")
         }
@@ -767,8 +789,16 @@ class SyncEngine(private val db: AppDatabase) {
         /** Per-call network timeout so offline sync never hangs the UI. */
         private const val NETWORK_TIMEOUT_MS = 20_000L
 
-        // Getter, not a cached val: language can switch at runtime.
+        // Getters, not cached vals: language can switch at runtime.
         private val OFFLINE_MESSAGE: String
             get() = tr("لا يوجد اتصال بالإنترنت — ستتم المزامنة لاحقاً")
+
+        /** Permission-denied: internet works, the rules do not. */
+        private val RULES_MESSAGE: String
+            get() = tr("قواعد المزامنة غير منشورة — على صاحب المحل نشر قواعد Firestore من Firebase Console: مشروع cashier-mz ← Firestore Database ← Rules ← لصق القواعد ← Publish، ثم أعد المزامنة")
+
+        /** Ambiguous: never claim the device is offline on a timeout. */
+        private val TIMEOUT_MESSAGE: String
+            get() = tr("انتهت مهلة المزامنة — ستتم لاحقاً؛ تحقق من الإنترنت، وإن كان يعمل فقد تكون قواعد المزامنة غير منشورة")
     }
 }

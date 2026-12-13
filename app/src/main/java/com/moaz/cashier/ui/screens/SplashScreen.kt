@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -174,12 +176,28 @@ fun SplashScreen(
             ) { finish() },
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // Sizes derive from the window so short landscape heights
+        // and narrow foldables never clip the logo/name column.
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+        val glowSize = minOf(
+            330.dp, maxWidth - 24.dp, maxHeight * 0.52f
+        ).coerceAtLeast(180.dp)
+        val logoWidth = minOf(
+            250.dp, maxWidth - 88.dp
+        ).coerceAtLeast(150.dp)
+        val compactSplash = maxHeight < 520.dp
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) {
             Box(contentAlignment = Alignment.Center) {
                 // Cyan swoosh glow breathing in behind the logo plate.
                 Box(
                     modifier = Modifier
-                        .size(330.dp)
+                        .size(glowSize)
                         .graphicsLayer {
                             alpha = glowAlpha
                             val glowScale = 0.88f + 0.12f * glowAlpha
@@ -226,7 +244,7 @@ fun SplashScreen(
                         ),
                         contentDescription = tr("شعار CASHIER"),
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.width(250.dp)
+                        modifier = Modifier.width(logoWidth)
                     )
                     // Shine sweep crossing the plate once.
                     Box(
@@ -255,7 +273,11 @@ fun SplashScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(34.dp))
+            Spacer(
+                modifier = Modifier.height(
+                    if (compactSplash) 14.dp else 34.dp
+                )
+            )
 
             // App name, letters fading in one by one. Force LTR:
             // in the Arabic (RTL) layout the Row would lay the
@@ -300,7 +322,11 @@ fun SplashScreen(
                 modifier = Modifier.graphicsLayer { alpha = taglineAlpha }
             )
 
-            Spacer(modifier = Modifier.height(36.dp))
+            Spacer(
+                modifier = Modifier.height(
+                    if (compactSplash) 16.dp else 36.dp
+                )
+            )
 
             // Thin brand progress line filling while the splash plays.
             Box(
@@ -324,13 +350,15 @@ fun SplashScreen(
             }
         }
 
+        }
         Text(
             text = tr("جارٍ تجهيز CASHIER…"),
             color = Color.White.copy(alpha = 0.45f),
             fontSize = 13.sp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 36.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
                 .graphicsLayer { alpha = taglineAlpha }
         )
     }

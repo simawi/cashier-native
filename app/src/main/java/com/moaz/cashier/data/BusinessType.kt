@@ -22,7 +22,14 @@ data class BusinessPreset(
     /** Sold-by-weight default for new products (grocery). */
     val weightDefault: Boolean,
     /** Default unit label shown as a hint in the product editor. */
-    val defaultUnitAr: String
+    val defaultUnitAr: String,
+    /**
+     * Product-name example shown as the editor placeholder for this
+     * business type (v1.10.19), e.g. a shirt for clothing instead of
+     * the grocery sugar example. Arabic source string: display it
+     * through tr() like [labelAr].
+     */
+    val productNameExampleAr: String
 )
 
 object BusinessTypes {
@@ -43,7 +50,8 @@ object BusinessTypes {
             expiryTracking = true,
             variantsEmphasis = false,
             weightDefault = false,
-            defaultUnitAr = "علبة"
+            defaultUnitAr = "علبة",
+            productNameExampleAr = "مثال: دواء مناسب"
         ),
         BusinessPreset(
             id = GROCERY,
@@ -55,7 +63,8 @@ object BusinessTypes {
             expiryTracking = true,
             variantsEmphasis = false,
             weightDefault = true,
-            defaultUnitAr = "كيلوغرام"
+            defaultUnitAr = "كيلوغرام",
+            productNameExampleAr = "مثال: سكر 1 كيلو"
         ),
         BusinessPreset(
             id = CAFE,
@@ -67,7 +76,8 @@ object BusinessTypes {
             expiryTracking = false,
             variantsEmphasis = false,
             weightDefault = false,
-            defaultUnitAr = "كوب"
+            defaultUnitAr = "كوب",
+            productNameExampleAr = "مثال: قهوة عربية"
         ),
         BusinessPreset(
             id = CLOTHING,
@@ -78,7 +88,8 @@ object BusinessTypes {
             expiryTracking = false,
             variantsEmphasis = true,
             weightDefault = false,
-            defaultUnitAr = "قطعة"
+            defaultUnitAr = "قطعة",
+            productNameExampleAr = "مثال: قميص رجالي"
         ),
         BusinessPreset(
             id = GENERAL,
@@ -89,7 +100,8 @@ object BusinessTypes {
             expiryTracking = false,
             variantsEmphasis = false,
             weightDefault = false,
-            defaultUnitAr = "قطعة"
+            defaultUnitAr = "قطعة",
+            productNameExampleAr = "مثال: منتج عام"
         )
     )
 

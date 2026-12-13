@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -83,6 +84,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.CashierApp
@@ -230,7 +232,10 @@ private fun MoneyRow(
             } else {
                 MaterialTheme.typography.bodyLarge
             },
-            color = color
+            color = color,
+            maxLines = 2,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 190.dp)
         )
     }
 }
@@ -253,7 +258,10 @@ private fun InfoRow(label: String, value: String) {
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
+            textAlign = TextAlign.End,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .widthIn(max = 190.dp)
         )
     }
 }
@@ -329,7 +337,7 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         BackHeader(
             title = tr("سجل المبيعات"),
-            subtitle = trf("%s فاتورة", visibleSales.size),
+            subtitle = trf("%s فاتورة", cashierGrouped(visibleSales.size)),
             onBack = onBack
         )
         Spacer(Modifier.height(12.dp))
@@ -350,7 +358,11 @@ fun SalesHistoryScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         if (query.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                trf("عرض %s من %s فاتورة", filtered.size, visibleSales.size),
+                trf(
+                    "عرض %s من %s فاتورة",
+                    cashierGrouped(filtered.size),
+                    cashierGrouped(visibleSales.size)
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -472,10 +484,15 @@ private fun SaleCard(
                     )
                 }
             }
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.widthIn(max = 150.dp)
+            ) {
                 MoneyText(
                     minor = sale.totalMinor,
                     currency = currency,
+                    maxLines = 2,
+                    textAlign = TextAlign.End,
                     style = MaterialTheme.typography.titleMedium,
                     color = if (sale.voided) {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -706,7 +723,10 @@ private fun ReturnRow(ret: SaleReturn, currency: CurrencyInfo) {
             minor = -ret.totalMinor,
             currency = currency,
             style = MaterialTheme.typography.bodyLarge,
-            color = warningColor()
+            color = warningColor(),
+            maxLines = 2,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 140.dp)
         )
     }
 }
@@ -833,8 +853,8 @@ private fun ReturnForm(
                         text = trf(
                             "%s — المباع %s، القابل للإرجاع %s",
                             MoneyMath.format(item.priceMinor, currency),
-                            item.quantity,
-                            maxQty
+                            cashierGrouped(item.quantity),
+                            cashierGrouped(maxQty)
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -888,7 +908,11 @@ private fun ReturnForm(
                                 sale.subtotalMinor
                             ),
                         currency = currency,
-                        style = MaterialTheme.typography.bodyLarge
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 2,
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .widthIn(max = 190.dp)
                     )
                 }
             }
@@ -1262,7 +1286,11 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                             },
                                             currency = currency,
                                             style = MaterialTheme.typography.bodyLarge,
-                                            color = if (isIn) successColor() else MaterialTheme.colorScheme.error
+                                            color = if (isIn) successColor() else MaterialTheme.colorScheme.error,
+                                            maxLines = 2,
+                                            textAlign = TextAlign.End,
+                                            modifier = Modifier
+                                                .widthIn(max = 140.dp)
                                         )
                                     }
 
@@ -1353,7 +1381,12 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                 Text(
                                     text = value,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier
+                                        .widthIn(max = 170.dp)
                                 )
                             }
                         }
@@ -1834,7 +1867,10 @@ private fun RecentShiftCard(
                     )
                 }
             }
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.widthIn(max = 150.dp)
+            ) {
                 Text(
                     text = tr("الكاش المعدود"),
                     style = MaterialTheme.typography.labelSmall,
@@ -1843,7 +1879,9 @@ private fun RecentShiftCard(
                 MoneyText(
                     minor = shift.countedCashMinor ?: shift.openingCashMinor,
                     currency = currency,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    textAlign = TextAlign.End
                 )
                 shift.differenceMinor?.let { difference ->
                     Spacer(Modifier.height(2.dp))
@@ -1858,7 +1896,10 @@ private fun RecentShiftCard(
                             difference == 0L -> successColor()
                             difference > 0 -> MaterialTheme.colorScheme.secondary
                             else -> MaterialTheme.colorScheme.error
-                        }
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End
                     )
                 }
             }
@@ -1971,7 +2012,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             item {
                 BackHeader(
                     title = tr("الموردون والمشتريات"),
-                    subtitle = trf("%s مورد", suppliers.size),
+                    subtitle = trf("%s مورد", cashierGrouped(suppliers.size)),
                     onBack = onBack
                 )
             }
@@ -1987,8 +2028,8 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                         Text(
                             trf(
                                 "عرض %s من %s مورد",
-                                filteredSuppliers.size,
-                                suppliers.size
+                                cashierGrouped(filteredSuppliers.size),
+                                cashierGrouped(suppliers.size)
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2025,7 +2066,8 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                 style = MaterialTheme.typography.titleLarge
                                     .copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme
-                                    .onPrimaryContainer
+                                    .onPrimaryContainer,
+                                maxLines = 2
                             )
                         }
                     }
@@ -2128,7 +2170,10 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 SectionHeader(
                     title = tr("سجل المشتريات"),
-                    subtitle = trf("%s عملية استلام", filteredPurchases.size)
+                    subtitle = trf(
+                        "%s عملية استلام",
+                        cashierGrouped(filteredPurchases.size)
+                    )
                 )
             }
             if (filteredPurchases.isEmpty()) {
@@ -2390,23 +2435,8 @@ private fun SupplierCard(
                         )
                     }
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        Icons.Filled.Edit,
-                        contentDescription = trf("تعديل %s", supplier.name),
-                        tint = MaterialTheme.colorScheme.secondary
-                    )
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = trf("حذف %s", supplier.name),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
+                // Edit/delete sit on the payment row below:
+                // beside the avatar they squeezed name/phone.
             }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2428,7 +2458,8 @@ private fun SupplierCard(
                                 warningColor()
                             } else {
                                 successColor()
-                            }
+                            },
+                            maxLines = 2
                         )
                     }
                 }
@@ -2448,12 +2479,38 @@ private fun SupplierCard(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            SecondaryButton(
-                text = tr("تسجيل دفعة للمورد"),
-                icon = Icons.Filled.Payments,
-                onClick = onPayment,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SecondaryButton(
+                    text = tr("تسجيل دفعة للمورد"),
+                    icon = Icons.Filled.Payments,
+                    onClick = onPayment,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Edit,
+                        contentDescription = trf(
+                            "تعديل %s", supplier.name
+                        ),
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = trf(
+                            "حذف %s", supplier.name
+                        ),
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
         }
     }
 }
@@ -2483,7 +2540,7 @@ private fun PurchaseCard(
                         supplierName ?: tr("مورد محذوف"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -2495,11 +2552,13 @@ private fun PurchaseCard(
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 StatusPill(
+                    modifier = Modifier.widthIn(max = 140.dp),
                     text = if (remainingMinor > 0) {
                         tr("باقي مستحق")
                     } else {
@@ -2869,11 +2928,14 @@ private fun ReceivePurchaseSheet(
                         Text(
                             product.name,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            trf("المخزون الحالي %s", product.stock),
+                            trf(
+                                "المخزون الحالي %s",
+                                cashierGrouped(product.stock)
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2925,7 +2987,7 @@ private fun ReceivePurchaseSheet(
                                     line.productName,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 IconButton(

@@ -1400,5 +1400,23 @@ object Translations {
         "نقاط ولاء سالبة في المرتجعات" to "Negative loyalty points in returns",
         "كمية سالبة في بنود الجرد" to "Negative quantity in stocktake items",
         "بند جرد يشير إلى جلسة جرد غير موجودة" to "A stocktake item refers to a missing stocktake session",
+        // v1.10.19: business-type product examples, DMY expiry + picker.
+        "مثال: قميص رجالي" to "Example: men's shirt",
+        "مثال: دواء مناسب" to "Example: suitable medicine",
+        "مثال: قهوة عربية" to "Example: Arabic coffee",
+        "مثال: منتج عام" to "Example: general product",
+        "مثال: 31-12-2026" to "Example: 31-12-2026",
+        "بصيغة يوم-شهر-سنة، مثال: 31-12-2026. اضغط أيقونة التقويم للاختيار، ويظهر تنبيه قبل الانتهاء بـ30 يوماً." to "Day-month-year format, e.g. 31-12-2026. Tap the calendar icon to pick a date; an alert appears 30 days before expiry.",
+        "تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 31-12-2026" to "Invalid expiry date — write it as 31-12-2026",
+        "اختيار تاريخ انتهاء الصلاحية" to "Choose expiry date",
+        "اختيار التاريخ" to "Choose date",
+        "تأكيد" to "Confirm",
+        "قواعد المزامنة غير منشورة — على صاحب المحل نشر قواعد Firestore من Firebase Console: مشروع cashier-mz ← Firestore Database ← Rules ← لصق القواعد ← Publish، ثم اضغط إعادة التحقق" to "Sync rules are not published — the shop owner must publish the Firestore rules in Firebase Console: project cashier-mz → Firestore Database → Rules → paste the rules → Publish, then tap re-check",
+        "قواعد المزامنة غير منشورة — على صاحب المحل نشر قواعد Firestore من Firebase Console: مشروع cashier-mz ← Firestore Database ← Rules ← لصق القواعد ← Publish، ثم أعد المزامنة" to "Sync rules are not published — the shop owner must publish the Firestore rules in Firebase Console: project cashier-mz → Firestore Database → Rules → paste the rules → Publish, then sync again",
+        "انتهت مهلة التحقق من المزامنة — تحقق من الإنترنت، وإن كان يعمل فقد تكون قواعد المزامنة غير منشورة؛ ثم اضغط إعادة التحقق" to "Sync check timed out — check the internet; if it works, the sync rules may not be published; then tap re-check",
+        "انتهت مهلة المزامنة — ستتم لاحقاً؛ تحقق من الإنترنت، وإن كان يعمل فقد تكون قواعد المزامنة غير منشورة" to "Sync timed out — it will retry later; check the internet; if it works, the sync rules may not be published",
+        "المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console (مشروع cashier-mz) ثم اضغط إعادة التحقق" to "Cloud sync is not enabled yet — enable Firestore in Firebase Console (project cashier-mz), then tap re-check",
+        "المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console (مشروع cashier-mz) ثم أعد المزامنة" to "Cloud sync is not enabled yet — enable Firestore in Firebase Console (project cashier-mz), then sync again",
+        "دخلت بحسابك المحلي — المزامنة معلّقة: " to "You signed in with your local account — sync is pending: ",
     )
 }

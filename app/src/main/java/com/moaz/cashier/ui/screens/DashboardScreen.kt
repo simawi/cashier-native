@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -66,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -304,7 +307,7 @@ fun DashboardScreen(
                         { modifier ->
                             QuickActionCard(
                                 title = tr("المنتجات"),
-                                subtitle = trf("%s منتج", products.size),
+                                subtitle = trf("%s منتج", cashierGrouped(products.size)),
                                 icon = Icons.Filled.Inventory,
                                 color = MaterialTheme.colorScheme.tertiary,
                                 modifier = modifier,
@@ -314,7 +317,7 @@ fun DashboardScreen(
                         { modifier ->
                             QuickActionCard(
                                 title = tr("العملاء"),
-                                subtitle = trf("%s عميل", customers.size),
+                                subtitle = trf("%s عميل", cashierGrouped(customers.size)),
                                 icon = Icons.Filled.People,
                                 color = MzColors.Accent,
                                 modifier = modifier,
@@ -553,7 +556,7 @@ fun DashboardScreen(
                 ) {
                     SummaryCountCard(
                         label = tr("عملياتك اليوم"),
-                        value = employeeTodaySales.size.toString(),
+                        value = cashierGrouped(employeeTodaySales.size),
                         subtitle = tr("عملية بيع"),
                         icon = Icons.Filled.ShoppingCart,
                         color = MzColors.Accent,
@@ -561,7 +564,7 @@ fun DashboardScreen(
                     )
                     SummaryCountCard(
                         label = tr("قرب النفاد"),
-                        value = lowStock.size.toString(),
+                        value = cashierGrouped(lowStock.size),
                         subtitle = tr("منتج يحتاج انتباه"),
                         icon = Icons.Filled.WarningAmber,
                         color = MzColors.Warning,
@@ -593,7 +596,7 @@ fun DashboardScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    trf("%s منتجات وصلت حد التنبيه أو أقل", lowStock.size),
+                                    trf("%s منتجات وصلت حد التنبيه أو أقل", cashierGrouped(lowStock.size)),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -621,10 +624,15 @@ fun DashboardScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 StatusPill(
+                                    modifier = Modifier
+                                        .widthIn(max = 150.dp),
                                     text = if (product.stock <= 0) {
                                         tr("نفد")
                                     } else {
-                                        trf("المتبقي %s", product.stock)
+                                        trf(
+                                            "المتبقي %s",
+                                            cashierGrouped(product.stock)
+                                        )
                                     },
                                     color = if (product.stock <= 0) {
                                         MzColors.Danger
@@ -676,7 +684,7 @@ fun DashboardScreen(
                                 Text(
                                     trf(
                                         "%s منتج منتهي الصلاحية أو ينتهي خلال 30 يوماً",
-                                        expiryAlerts.size
+                                        cashierGrouped(expiryAlerts.size)
                                     ),
                                     style = MaterialTheme.typography
                                         .bodySmall,
@@ -712,15 +720,17 @@ fun DashboardScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 StatusPill(
+                                    modifier = Modifier
+                                        .widthIn(max = 160.dp),
                                     text = when {
                                         days < 0L -> trf(
                                             "منتهية منذ %s يوم",
-                                            -days
+                                            cashierGrouped(-days)
                                         )
                                         days == 0L -> tr("تنتهي اليوم")
                                         else -> trf(
                                             "تنتهي خلال %s يوم",
-                                            days
+                                            cashierGrouped(days)
                                         )
                                     },
                                     color = if (days < 0L) {
@@ -804,12 +814,16 @@ private fun DashboardHero(
         } else {
             MzGradients.hero()
         }
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MzRadius.xl))
             .background(heroBrush)
     ) {
+        // On narrow phones the CASHIER pill would squeeze the
+        // greeting/shop/date column; the hero keeps its identity
+        // from the gradient and logo there.
+        val narrowHero = maxWidth < 400.dp
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -874,11 +888,13 @@ private fun DashboardHero(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                StatusPill(
-                    text = "CASHIER",
-                    color = MzColors.CardSurface,
-                    onDarkBackground = true
-                )
+                if (!narrowHero) {
+                    StatusPill(
+                        text = "CASHIER",
+                        color = MzColors.CardSurface,
+                        onDarkBackground = true
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(MzSpacing.xl))
             Text(
@@ -891,11 +907,12 @@ private fun DashboardHero(
                 minor = displayedSalesMinor,
                 currency = currency,
                 style = MoneyLargeStyle.copy(fontSize = 34.sp),
-                color = MzColors.CardSurface
+                color = MzColors.CardSurface,
+                maxLines = 2
             )
             Spacer(modifier = Modifier.height(8.dp))
             StatusPill(
-                text = trf("%s عملية بيع اليوم", salesCount),
+                text = trf("%s عملية بيع اليوم", cashierGrouped(salesCount)),
                 color = MzColors.CardSurface,
                 icon = Icons.Filled.ShoppingCart,
                 onDarkBackground = true
@@ -968,7 +985,9 @@ private fun SummaryCountCard(
                 value,
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontFeatureSettings = "tnum"
-                )
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 subtitle,
@@ -1031,8 +1050,16 @@ private fun RecentSaleCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Column(horizontalAlignment = Alignment.End) {
-                MoneyText(sale.totalMinor, currency)
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.widthIn(max = 150.dp)
+            ) {
+                MoneyText(
+                    sale.totalMinor,
+                    currency,
+                    maxLines = 2,
+                    textAlign = TextAlign.End
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 StatusPill(text = label, color = color)
             }

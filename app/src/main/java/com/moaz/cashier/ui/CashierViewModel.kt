@@ -49,6 +49,7 @@ import com.moaz.cashier.printer.ReceiptRenderer
 import com.moaz.cashier.printer.ThermalPrinter
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
+import com.moaz.cashier.sync.MembershipFailureKind
 import com.moaz.cashier.sync.MembershipLookup
 import com.moaz.cashier.sync.ShopMembershipManager
 import com.moaz.cashier.sync.SyncResult
@@ -933,6 +934,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
      * sign-in. For the manager it also migrates legacy local
      * employees to cloud memberships and refreshes the employee
      * list + pending invites from Firestore.
+     *
+     * v1.10.19: a mapped account is NEVER blocked by this check —
+     * entry was already granted from the trusted local mapping
+     * before it runs. A failure (unpublished rules / offline /
+     * timeout) only marks sync as pending: the reason lands in
+     * [syncStatus] and, for the manager, in a one-time message, so
+     * «قواعد المزامنة غير منشورة» is no longer mistaken for
+     * «لا يوجد اتصال». Retrying is Settings → employee refresh /
+     * sync now, or the next sign-in.
      */
     private fun verifyMembershipOnEnter(user: User) {
         if (membershipVerifiedUid == user.uid) return
@@ -940,8 +950,31 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             try {
                 if (user.isManager) {
-                    ensureManagerMemberships(user)
-                    refreshShopMembers(user, silent = true)
+                    // Nobody can disable the manager in-app
+                    // (AccountAccess.canModifyEmployee), so an
+                    // inactive owner row is stale data, not a
+                    // decision: reactivate the trusted local
+                    // manager mapping instead of locking the
+                    // owner out of their own shop. Employees are
+                    // unaffected — a disabled employee stays
+                    // blocked below.
+                    if (!user.active &&
+                        (user.ownerUid.isBlank() ||
+                            user.ownerUid == user.uid)
+                    ) {
+                        repo.updateUser(
+                            user.copy(active = true, ownerUid = user.uid)
+                        )
+                    }
+                    val error = ensureManagerMemberships(user)
+                        ?: refreshShopMembers(user, silent = true)
+                    if (error != null) {
+                        _syncStatus.value = error
+                        showMessage(
+                            tr("دخلت بحسابك المحلي — المزامنة معلّقة: ") +
+                                error
+                        )
+                    }
                 } else {
                     when (val found =
                         memberships.fetchMembership(user.uid)) {
@@ -980,8 +1013,19 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                             checkAndClaimInvite(user.uid, user.email)
                         }
                         is MembershipLookup.Failed -> {
-                            // Offline/rules: keep the local
-                            // mapping exactly as-is.
+                            // Offline/rules/timeout: keep the
+                            // local mapping exactly as-is (entry
+                            // already granted); only mark sync
+                            // pending with the real reason.
+                            _syncStatus.value = found.message
+                            if (found.kind ==
+                                MembershipFailureKind.RULES_NOT_PUBLISHED
+                            ) {
+                                showMessage(
+                                    tr("دخلت بحسابك المحلي — المزامنة معلّقة: ") +
+                                        found.message
+                                )
+                            }
                         }
                     }
                 }
@@ -998,10 +1042,29 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
      * memberships for legacy local employees (created before cloud
      * membership existed), backfilling their local ownerUid. This
      * is what lets those employees sign in on their own phones.
-     * Failures are silent here (rules may not be published yet);
-     * Settings shows the rules note and a manual refresh.
+     * Returns the first failure message (unpublished rules /
+     * offline / timeout), or null when every row is written; the
+     * caller surfaces it as sync-pending — entry itself is never
+     * blocked. Local ownerUid backfills always happen, cloud or
+     * not. On a systemic failure the remaining writes are skipped
+     * (they would fail the same way, 15s timeout each) and retried
+     * on the next sign-in or Settings refresh.
      */
-    private suspend fun ensureManagerMemberships(manager: User) {
+    private suspend fun ensureManagerMemberships(manager: User): String? {
+        if (manager.ownerUid != manager.uid || !manager.active) {
+            repo.updateUser(
+                manager.copy(active = true, ownerUid = manager.uid)
+            )
+        }
+        val employees = users.value
+            .filter { it.role == Roles.EMPLOYEE }
+        employees.forEach { employee ->
+            if (employee.ownerUid != manager.uid) {
+                repo.updateUser(
+                    employee.copy(ownerUid = manager.uid)
+                )
+            }
+        }
         memberships.writeMembership(
             ShopMembership(
                 uid = manager.uid,
@@ -1011,29 +1074,20 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 email = manager.email,
                 active = true
             )
-        )
-        if (manager.ownerUid != manager.uid) {
-            repo.updateUser(manager.copy(ownerUid = manager.uid))
-        }
-        users.value
-            .filter { it.role == Roles.EMPLOYEE }
-            .forEach { employee ->
-                memberships.writeMembership(
-                    ShopMembership(
-                        uid = employee.uid,
-                        ownerUid = manager.uid,
-                        role = Roles.EMPLOYEE,
-                        name = employee.name,
-                        email = employee.email,
-                        active = employee.active
-                    )
+        )?.let { return it }
+        for (employee in employees) {
+            memberships.writeMembership(
+                ShopMembership(
+                    uid = employee.uid,
+                    ownerUid = manager.uid,
+                    role = Roles.EMPLOYEE,
+                    name = employee.name,
+                    email = employee.email,
+                    active = employee.active
                 )
-                if (employee.ownerUid != manager.uid) {
-                    repo.updateUser(
-                        employee.copy(ownerUid = manager.uid)
-                    )
-                }
-            }
+            )?.let { return it }
+        }
+        return null
     }
 
     /**
@@ -1077,12 +1131,22 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         return null
     }
 
-    /** Manual employee-list refresh from Settings. */
+    /**
+     * Manual employee-list refresh from Settings. Also the retry
+     * path after publishing the Firestore rules: re-writes the
+     * manager + legacy employee memberships first (they may have
+     * failed at sign-in while the rules were unpublished), then
+     * refreshes — no sign-out needed.
+     */
     fun refreshEmployeesFromCloud() {
         val manager = _currentUser.value
         if (manager == null || !manager.isManager) return
         viewModelScope.launch {
-            val error = refreshShopMembers(manager, silent = true)
+            val error = ensureManagerMemberships(manager)
+                ?: refreshShopMembers(manager, silent = true)
+            if (error != null) {
+                _syncStatus.value = error
+            }
             showMessage(
                 error ?: tr("تم تحديث قائمة الموظفين من السحابة")
             )

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -1166,7 +1168,10 @@ fun CashierScreen(
                                                 message = null
                                                 showHeldList = false
                                             }
-                                        }) {
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                        ) {
                                             Icon(
                                                 Icons.Filled.PlayArrow,
                                                 contentDescription = null,
@@ -1176,9 +1181,13 @@ fun CashierScreen(
                                             Text(tr("استرجاع"))
                                         }
                                         Spacer(modifier = Modifier.weight(1f))
-                                        TextButton(onClick = {
-                                            viewModel.deleteHeldCart(held)
-                                        }) {
+                                        TextButton(
+                                            onClick = {
+                                                viewModel.deleteHeldCart(held)
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                        ) {
                                             Icon(
                                                 Icons.Filled.Delete,
                                                 contentDescription = null,
@@ -1322,7 +1331,9 @@ fun CashierScreen(
                                         Text(
                                             trf(
                                                 "نقاط الولاء: %s نقطة",
-                                                customer.loyaltyPoints
+                                                cashierGrouped(
+                                                    customer.loyaltyPoints
+                                                )
                                             ),
                                             style = MaterialTheme
                                                 .typography.bodySmall,
@@ -1386,31 +1397,44 @@ fun CashierScreen(
             onDismissRequest = dismissInvoice,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            // Short landscape windows: drop the medallion and
+            // tighten padding so print/share/new-sale actions
+            // stay on screen (the invoice itself scrolls).
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+            val shortDialog = maxHeight < 560.dp
             Surface(
                 shape = RoundedCornerShape(MzRadius.xl),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 24.dp)
                     .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = if (shortDialog) 8.dp else 24.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp)
+                        .padding(if (shortDialog) 12.dp else 20.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        IconBadge(
-                            icon = Icons.Filled.CheckCircle,
-                            color = MzColors.Success,
-                            size = 56.dp,
-                            iconSize = 32.dp
-                        )
+                    if (!shortDialog) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            IconBadge(
+                                icon = Icons.Filled.CheckCircle,
+                                color = MzColors.Success,
+                                size = 56.dp,
+                                iconSize = 32.dp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         tr("تم البيع بنجاح"),
                         style = MaterialTheme.typography.headlineSmall,
@@ -1418,7 +1442,11 @@ fun CashierScreen(
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(
+                        modifier = Modifier.height(
+                            if (shortDialog) 8.dp else 14.dp
+                        )
+                    )
                 // Copy/share always carry the plain-text invoice from
                 // InvoiceFormatter (via buildInvoiceText); fall back to
                 // formatting the snapshot if that text came back empty.
@@ -1630,6 +1658,7 @@ fun CashierScreen(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -1640,6 +1669,7 @@ fun CashierScreen(
  * below; on Expanded it is the start pane beside the checkout panel and
  * the cart bar is hidden (the panel replaces it).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductsPane(
     modifier: Modifier,
@@ -1743,7 +1773,12 @@ private fun ProductsPane(
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         StatusPill(
-                            text = trf("%s في السلة", cartItemCount),
+                            modifier = Modifier
+                                .widthIn(max = 140.dp),
+                            text = trf(
+                                "%s في السلة",
+                                cashierGrouped(cartItemCount)
+                            ),
                             color = MaterialTheme.colorScheme.primary,
                             icon = Icons.Filled.ShoppingCart
                         )
@@ -1753,9 +1788,9 @@ private fun ProductsPane(
             Spacer(modifier = Modifier.height(8.dp))
             // Compact action chips (v1.10.17 declutter): small,
             // auto-aligned, wrap instead of crowding the header.
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 PosActionChip(
                     label = tr("الفواتير والمرتجعات"),
@@ -1975,7 +2010,10 @@ private fun CheckoutContent(
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    trf("%s صنف في عملية البيع الحالية", cartItemCount),
+                    trf(
+                        "%s صنف في عملية البيع الحالية",
+                        cashierGrouped(cartItemCount)
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2132,7 +2170,11 @@ private fun CheckoutContent(
                                     style = MaterialTheme.typography
                                         .titleMedium.copy(
                                             fontFeatureSettings = "tnum"
-                                        )
+                                        ),
+                                    maxLines = 2,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier
+                                        .widthIn(max = 150.dp)
                                 )
                             }
                         }
@@ -2329,10 +2371,12 @@ private fun CheckoutContent(
                         SecondaryButton(
                             text = trf(
                                 "الأقصى (%s)",
-                                maxRedeemablePoints
+                                cashierGrouped(maxRedeemablePoints)
                             ),
                             onClick = onUseMaxRedeem,
-                            enabled = maxRedeemablePoints > 0L
+                            enabled = maxRedeemablePoints > 0L,
+                            modifier = Modifier
+                                .widthIn(max = 170.dp)
                         )
                     }
                 }
@@ -2380,7 +2424,9 @@ private fun CheckoutContent(
                     totalMinor,
                     baseCurrency,
                     style = MoneyLargeStyle,
-                    maxLines = 2
+                    maxLines = 2,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(max = 200.dp)
                 )
             }
         }
@@ -2612,6 +2658,8 @@ private fun CheckoutContent(
                         currency = baseCurrency,
                         style = MoneyLargeStyle,
                         maxLines = 2,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(max = 200.dp),
                         color = when {
                             splitRemainingMinor == 0L -> MzColors.Success
                             splitRemainingMinor > 0 -> MzColors.Warning
@@ -2710,6 +2758,8 @@ private fun CheckoutContent(
                         currency = baseCurrency,
                         style = MoneyLargeStyle,
                         maxLines = 2,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(max = 200.dp),
                         color = if (isChange) {
                             MzColors.Success
                         } else {
@@ -2782,6 +2832,7 @@ private fun PosActionChip(
             MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier
+            .widthIn(max = 280.dp)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(MzRadius.pill))
             .clickable(onClick = onClick)
@@ -2984,7 +3035,7 @@ private fun ProductGridCard(
                         fontFeatureSettings = "tnum"
                     ),
                     color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             } else if (variants.isNotEmpty()) {
@@ -3001,7 +3052,7 @@ private fun ProductGridCard(
                         fontFeatureSettings = "tnum"
                     ),
                     color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
@@ -3011,7 +3062,8 @@ private fun ProductGridCard(
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFeatureSettings = "tnum"
                     ),
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2
                 )
             }
             if (variants.isNotEmpty() || hasAddons) {
@@ -3020,8 +3072,10 @@ private fun ProductGridCard(
                     when {
                         variants.isNotEmpty() && hasAddons ->
                             tr("أنواع وإضافات")
-                        variants.isNotEmpty() ->
-                            trf("%s أنواع", variants.size)
+                        variants.isNotEmpty() -> trf(
+                            "%s أنواع",
+                            cashierGrouped(variants.size)
+                        )
                         else -> tr("إضافات اختيارية")
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -3036,10 +3090,17 @@ private fun ProductGridCard(
                     outOfStock -> tr("نفد")
                     product.soldByWeight -> tr("يباع بالوزن")
                     variants.isNotEmpty() -> trf(
-                        "متوفر • %s", variants.sumOf { it.stock }
+                        "متوفر • %s",
+                        cashierGrouped(variants.sumOf { it.stock })
                     )
-                    lowStock -> trf("المتبقي %s", product.stock)
-                    else -> trf("متوفر • %s", product.stock)
+                    lowStock -> trf(
+                        "المتبقي %s",
+                        cashierGrouped(product.stock)
+                    )
+                    else -> trf(
+                        "متوفر • %s",
+                        cashierGrouped(product.stock)
+                    )
                 },
                 color = when {
                     outOfStock -> MzColors.Danger
@@ -3118,7 +3179,8 @@ private fun CartSummaryBar(
                 MoneyText(
                     totalMinor,
                     currency,
-                    style = MoneyLargeStyle
+                    style = MoneyLargeStyle,
+                    maxLines = 2
                 )
             }
             PrimaryButton(
@@ -3199,7 +3261,13 @@ private fun AmountRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
-        MoneyText(minor, currency)
+        MoneyText(
+            minor,
+            currency,
+            maxLines = 2,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 190.dp)
+        )
     }
 }
 
@@ -3313,7 +3381,10 @@ private fun VariantAddonSheet(
                                     )
                                     Text(
                                         if (available) {
-                                            trf("متوفر • %s", variant.stock)
+                                            trf(
+                                            "متوفر • %s",
+                                            cashierGrouped(variant.stock)
+                                        )
                                         } else {
                                             tr("نفد من المخزون")
                                         },
@@ -3336,7 +3407,11 @@ private fun VariantAddonSheet(
                                         .titleMedium.copy(
                                             fontFeatureSettings = "tnum"
                                         ),
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier
+                                        .widthIn(max = 140.dp)
                                 )
                             }
                         }
@@ -3394,8 +3469,11 @@ private fun VariantAddonSheet(
                                     ) + "\u2069",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier
+                                        .widthIn(max = 130.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }

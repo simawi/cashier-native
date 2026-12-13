@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.Customer
@@ -212,7 +215,11 @@ fun CustomersScreen(
             ) {
                 Icon(Icons.Filled.PersonAdd, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(tr("عميل جديد"), maxLines = 1)
+                Text(
+                    tr("عميل جديد"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             }
         }
@@ -628,28 +635,9 @@ private fun CustomerCard(
                     )
                 }
             }
-            if (isManager) {
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Edit,
-                        contentDescription = trf("تعديل %s", customer.name),
-                        tint = cashierAccentTextColor()
-                    )
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = trf("حذف %s", customer.name),
-                        tint = cashierDangerColor()
-                    )
-                }
-            }
+            // Edit/delete live on the loyalty row below: beside
+            // the avatar they squeezed the name/phone column to
+            // ~100dp on narrow phones.
         }
         Spacer(modifier = Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -680,12 +668,14 @@ private fun CustomerCard(
             Spacer(modifier = Modifier.width(8.dp))
             if (debtMinor > 0) {
                 StatusPill(
+                    modifier = Modifier.widthIn(max = 160.dp),
                     text = tr("عليه دين"),
                     color = cashierDangerColor(),
                     icon = Icons.Filled.Payments
                 )
             } else {
                 StatusPill(
+                    modifier = Modifier.widthIn(max = 160.dp),
                     text = tr("لا يوجد دين"),
                     color = cashierSuccessColor(),
                     icon = Icons.Filled.CheckCircle
@@ -708,8 +698,37 @@ private fun CustomerCard(
                 ),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = FontWeight.Bold
-                )
+                ),
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
+            if (isManager) {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Edit,
+                        contentDescription = trf(
+                            "تعديل %s", customer.name
+                        ),
+                        tint = cashierAccentTextColor()
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = trf(
+                            "حذف %s", customer.name
+                        ),
+                        tint = cashierDangerColor()
+                    )
+                }
+            }
         }
         if (debtMinor > 0 && debtAgeDays != null) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -925,7 +944,7 @@ private fun CustomerEditorSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun RecordPaymentSheet(
     customer: Customer,
@@ -971,7 +990,8 @@ private fun RecordPaymentSheet(
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = cashierDangerColor()
+                            color = cashierDangerColor(),
+                            maxLines = 2
                         )
                     }
                 }
@@ -988,7 +1008,10 @@ private fun RecordPaymentSheet(
                 ),
                 isError = error != null
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilterChip(
                     shape = RoundedCornerShape(MzRadius.pill),
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -1054,6 +1077,9 @@ private fun RecordPaymentSheet(
                             remainingMinor,
                             currency,
                             maxLines = 2,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier
+                                .widthIn(max = 170.dp),
                             color = if (remainingMinor == 0L) {
                                 cashierSuccessColor()
                             } else {

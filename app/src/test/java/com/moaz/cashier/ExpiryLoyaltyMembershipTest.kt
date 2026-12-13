@@ -20,17 +20,30 @@ class ExpiryLoyaltyMembershipTest {
 
     @Test
     fun expiry_parseValidAndRoundTrip() {
-        val millis = Expiry.parse("2026-12-31")
+        // v1.10.19: day-month-year is the input/display format.
+        val millis = Expiry.parse("31-12-2026")
         assertTrue(millis != null)
-        assertEquals("2026-12-31", Expiry.format(millis!!))
+        assertEquals("31-12-2026", Expiry.format(millis!!))
         // Arabic-Indic digits are normalized.
+        assertEquals(millis, Expiry.parse("٣١-١٢-٢٠٢٦"))
+        // Single-digit day/month accepted, displayed padded.
+        assertEquals(
+            "05-01-2027",
+            Expiry.format(Expiry.parse("5-1-2027")!!)
+        )
+        // Legacy ISO yyyy-MM-dd still parses to the same stored day
+        // (storage is epoch millis, unchanged) and re-displays DMY.
+        assertEquals(millis, Expiry.parse("2026-12-31"))
         assertEquals(millis, Expiry.parse("٢٠٢٦-١٢-٣١"))
     }
 
     @Test
     fun expiry_parseRejectsInvalid() {
         assertNull(Expiry.parse(""))
-        assertNull(Expiry.parse("31-12-2026"))
+        assertNull(Expiry.parse("30-02-2026"))
+        assertNull(Expiry.parse("31-13-2026"))
+        assertNull(Expiry.parse("31-12-1999"))
+        assertNull(Expiry.parse("31/12/2026"))
         assertNull(Expiry.parse("2026-02-30"))
         assertNull(Expiry.parse("2026-13-01"))
         assertNull(Expiry.parse("1999-12-31"))
@@ -39,7 +52,7 @@ class ExpiryLoyaltyMembershipTest {
 
     @Test
     fun expiry_statusBoundaries() {
-        val today = Expiry.parse("2026-12-13")!!
+        val today = Expiry.parse("13-12-2026")!!
         // "Now" on the expiry day itself (midday UTC-ish; daysUntil
         // uses the local calendar day of now, so use the stored
         // midnight + 12h and a same-day expiry).
@@ -50,21 +63,26 @@ class ExpiryLoyaltyMembershipTest {
         )
         assertEquals(
             Expiry.Status.EXPIRED,
-            Expiry.status(Expiry.parse("2026-12-12"), now)
+            Expiry.status(Expiry.parse("12-12-2026"), now)
         )
         assertEquals(
             Expiry.Status.EXPIRING_SOON,
-            Expiry.status(Expiry.parse("2027-01-12"), now)
+            Expiry.status(Expiry.parse("12-01-2027"), now)
         )
         assertEquals(
             Expiry.Status.OK,
-            Expiry.status(Expiry.parse("2027-01-13"), now)
+            Expiry.status(Expiry.parse("13-01-2027"), now)
         )
         assertEquals(Expiry.Status.NONE, Expiry.status(null, now))
         assertTrue(Expiry.needsAlert(today, now))
         assertFalse(
-            Expiry.needsAlert(Expiry.parse("2027-06-01"), now)
+            Expiry.needsAlert(Expiry.parse("01-06-2027"), now)
         )
+        // Picker seed: local today as UTC-midnight millis, and the
+        // stored day round-trips through format/parse.
+        val seed = Expiry.todayUtcMillis(now)
+        assertEquals(seed, Expiry.parse(Expiry.format(seed)))
+        assertEquals(0L, seed % 86_400_000L)
     }
 
     // ---- Loyalty ----

@@ -7,6 +7,8 @@ import com.moaz.cashier.ui.trf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -356,9 +359,18 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     kpiCards.chunked(kpiColumns).forEach { rowCards ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .height(IntrinsicSize.Max),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(10.dp)
+                        ) {
                             rowCards.forEach { card ->
-                                card(Modifier.weight(1f))
+                                card(
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
                             }
                             repeat(kpiColumns - rowCards.size) {
                                 Spacer(modifier = Modifier.weight(1f))
@@ -414,7 +426,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                             successColor()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        maxLines = 1
+                        maxLines = 2
                     )
                     }
                 }
@@ -504,7 +516,7 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                trf("%s فاتورة", entry.salesCount),
+                                                trf("%s فاتورة", cashierGrouped(entry.salesCount)),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -521,11 +533,19 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                                         fontWeight = FontWeight.Bold,
                                                         fontFeatureSettings = "tnum"
                                                     ),
-                                                    color = successColor()
+                                                    color = successColor(),
+                                                    maxLines = 2,
+                                                    modifier = Modifier
+                                                        .weight(1f)
                                                 )
                                             }
                                         }
-                                        Column(horizontalAlignment = Alignment.End) {
+                                        Column(
+                                            horizontalAlignment =
+                                                Alignment.End,
+                                            modifier = Modifier
+                                                .widthIn(max = 150.dp)
+                                        ) {
                                             Text(
                                                 tr("إجمالي المبيعات"),
                                                 style = MaterialTheme.typography.bodySmall,
@@ -537,7 +557,9 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                                                 style = MaterialTheme.typography.titleMedium.copy(
                                                     fontFeatureSettings = "tnum"
                                                 ),
-                                                color = MaterialTheme.colorScheme.primary
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 2,
+                                                textAlign = TextAlign.End
                                             )
                                         }
                                     }
@@ -569,8 +591,9 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             tr("تصدير تقرير الموظفين"),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
                         )
                     }
                     OutlinedButton(
@@ -587,8 +610,9 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             tr("تصدير المبيعات Excel/CSV"),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -683,7 +707,11 @@ private fun ReportsChartCard(
                         )
                         MoneyText(
                             bestDayMinor,
-                            currency
+                            currency,
+                            maxLines = 2,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier
+                                .widthIn(max = 170.dp)
                         )
                     }
                 }
@@ -805,9 +833,14 @@ private fun TopSellerCard(
                     contentColor = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(23.dp)
+                        .heightIn(min = 23.dp)
+                        .widthIn(min = 23.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                    ) {
                         Text(
                             rank.toString(),
                             style = MaterialTheme.typography.labelSmall,
@@ -825,12 +858,15 @@ private fun TopSellerCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    trf("الكمية المباعة: %s", seller.totalQty),
+                    trf("الكمية المباعة: %s", cashierGrouped(seller.totalQty)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.widthIn(max = 150.dp)
+            ) {
                 Text(
                     tr("إجمالي البيع"),
                     style = MaterialTheme.typography.bodySmall,
@@ -842,7 +878,9 @@ private fun TopSellerCard(
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFeatureSettings = "tnum"
                     ),
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    textAlign = TextAlign.End
                 )
             }
         }

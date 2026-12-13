@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -195,8 +197,8 @@ fun EditorSheet(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
                     .widthIn(max = 680.dp)
+                    .fillMaxWidth()
                     .heightIn(max = maxSheetHeight),
                 shape = RoundedCornerShape(
                     topStart = MzRadius.xl,
@@ -258,29 +260,33 @@ fun MoneyText(
     textAlign: TextAlign = TextAlign.Unspecified
 ) {
     val text = MoneyMath.format(minor, currency)
-    // Long amounts shrink a step instead of ellipsizing digits away:
-    // a clipped amount is worse than a slightly smaller one.
-    val adjustedStyle = when {
-        text.length > 18 && style.fontSize.value > 15f ->
-            style.copy(
-                fontSize = (style.fontSize.value * 0.72f).sp,
-                lineHeight = if (style.lineHeight.value.isFinite()) {
-                    (style.lineHeight.value * 0.78f).sp
-                } else {
-                    style.lineHeight
-                }
-            )
-        text.length > 14 && style.fontSize.value > 15f ->
-            style.copy(
-                fontSize = (style.fontSize.value * 0.85f).sp,
-                lineHeight = if (style.lineHeight.value.isFinite()) {
-                    (style.lineHeight.value * 0.88f).sp
-                } else {
-                    style.lineHeight
-                }
-            )
-        else -> style
+    // Long amounts shrink instead of ellipsizing digits away: a
+    // clipped amount is worse than a slightly smaller one. This
+    // applies at every text size (small report rows included),
+    // with an 11sp floor so the amount stays readable; callers
+    // that can wrap pass maxLines = 2 as well.
+    val baseSize = style.fontSize.value
+    val factor = when {
+        text.length > 22 -> 0.68f
+        text.length > 18 -> 0.78f
+        text.length > 14 -> 0.88f
+        else -> 1f
     }
+    val adjustedStyle =
+        if (factor < 1f && baseSize.isFinite() && baseSize > 11f) {
+            val target = (baseSize * factor).coerceAtLeast(11f)
+            val ratio = target / baseSize
+            style.copy(
+                fontSize = target.sp,
+                lineHeight = if (style.lineHeight.value.isFinite()) {
+                    (style.lineHeight.value * ratio).sp
+                } else {
+                    style.lineHeight
+                }
+            )
+        } else {
+            style
+        }
     Text(
         // Bidi isolates keep "-1,200 symbol" in order inside RTL text.
         text = "\u2066" + text + "\u2069",
@@ -356,13 +362,16 @@ fun ScreenHeader(
     trailing: @Composable (() -> Unit)? = null
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .width(5.dp)
-                .height(38.dp)
+                .fillMaxHeight()
+                .heightIn(min = 38.dp)
                 .clip(RoundedCornerShape(MzRadius.pill))
                 .background(MzGradients.accent())
         )
@@ -421,6 +430,7 @@ fun SectionHeader(
         if (actionLabel != null && onAction != null) {
             Box(
                 modifier = Modifier
+                    .widthIn(max = 180.dp)
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(MzRadius.pill))
                     .background(
@@ -819,7 +829,9 @@ fun StatusPill(
             Text(
                 text,
                 style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
+                // Two lines: a pill carrying a huge count wraps
+                // instead of ellipsizing the number away.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -873,7 +885,8 @@ fun StatCard(
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontFeatureSettings = "tnum"
                 ),
-                color = valueColor
+                color = valueColor,
+                maxLines = 2
             )
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(3.dp))
@@ -913,7 +926,7 @@ fun QuantityStepper(
                 Icon(Icons.Filled.Remove, contentDescription = tr("إنقاص الكمية"))
             }
             Text(
-                text = quantity.toString(),
+                text = String.format(Locale.US, "%,d", quantity),
                 style = NumberStyle,
                 modifier = Modifier
                     .widthIn(min = 28.dp)
@@ -1213,6 +1226,8 @@ private fun compactMoney(minor: Long, currency: CurrencyInfo): String {
     val major = minor / perMajor
     val absolute = abs(major)
     val number = when {
+        absolute >= 999_950_000 ->
+            String.format(Locale.US, "%.1fB", major / 1_000_000_000)
         absolute >= 999_950 -> String.format(Locale.US, "%.1fM", major / 1_000_000)
         absolute >= 999.95 -> String.format(Locale.US, "%.1fK", major / 1_000)
         else -> MoneyMath.formatPlain(minor, currency.digits)

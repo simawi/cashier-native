@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -102,6 +103,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.CashierApp
+import com.moaz.cashier.data.Expiry
 import com.moaz.cashier.data.PromoCode
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.data.SettingKeys
@@ -128,6 +130,8 @@ import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.ui.theme.MzSpacing
 import com.moaz.cashier.ui.theme.ThemeMode
 import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.Date
 import java.util.Locale
 
@@ -518,7 +522,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 Text(
                                     "${currency.displayName()} (${currency.code})",
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
@@ -1064,7 +1068,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     if (entry.userName.isNotBlank())
                                         " • " + entry.userName else "",
                                 modifier = Modifier.weight(1f),
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -1073,7 +1077,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 auditRelativeTime(entry.createdAt),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .widthIn(max = 90.dp)
                             )
                         }
                     }
@@ -2052,7 +2059,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     "  •  " + trf(
                                         "ينتهي %s",
                                         SimpleDateFormat(
-                                            "yyyy-MM-dd", Locale.US
+                                            "dd-MM-yyyy", Locale.US
                                         ).format(Date(promo.expiryAt))
                                     )
                                 } else {
@@ -2063,11 +2070,20 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     .onSurfaceVariant
                             )
                         }
+                    }
+                    // Edit/delete under the details: beside them
+                    // the code/value/usage column was squeezed to
+                    // a sliver on narrow phones.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
                         IconButton(
                             onClick = {
                                 editingPromo = promo
                                 showPromoEditor = true
-                            }
+                            },
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Edit,
@@ -2077,7 +2093,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 tint = MaterialTheme.colorScheme.secondary
                             )
                         }
-                        IconButton(onClick = { promoToDelete = promo }) {
+                        IconButton(
+                            onClick = { promoToDelete = promo },
+                            modifier = Modifier.size(48.dp)
+                        ) {
                             Icon(
                                 Icons.Filled.Delete,
                                 contentDescription = trf(
@@ -3175,6 +3194,33 @@ private fun AboutSection() {
                             report,
                             style = MaterialTheme.typography.bodySmall
                         )
+                        // Copy/clear live here, not in the button
+                        // row: four actions clipped on narrow
+                        // screens.
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(
+                                    androidx.compose.ui.text
+                                        .AnnotatedString(report)
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(tr("نسخ"))
+                        }
+                        TextButton(
+                            onClick = {
+                                com.moaz.cashier.util.CrashLog
+                                    .clear(context)
+                                crashReport = null
+                                showCrash = false
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(tr("حذف السجل"))
+                        }
                     }
                 },
                 confirmButton = {
@@ -3200,20 +3246,8 @@ private fun AboutSection() {
                     }) { Text(tr("مشاركة")) }
                 },
                 dismissButton = {
-                    Row {
-                        TextButton(onClick = {
-                            clipboard.setText(
-                                androidx.compose.ui.text.AnnotatedString(report)
-                            )
-                        }) { Text(tr("نسخ")) }
-                        TextButton(onClick = {
-                            com.moaz.cashier.util.CrashLog.clear(context)
-                            crashReport = null
-                            showCrash = false
-                        }) { Text(tr("حذف السجل")) }
-                        TextButton(onClick = { showCrash = false }) {
-                            Text(tr("إغلاق"))
-                        }
+                    TextButton(onClick = { showCrash = false }) {
+                        Text(tr("إغلاق"))
                     }
                 }
             )
@@ -3293,7 +3327,8 @@ private fun PromoEditorDialog(
     var expiryText by rememberSaveable(promo?.id) {
         mutableStateOf(
             promo?.expiryAt?.takeIf { it > 0L }?.let {
-                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it))
+                // Day-month-year, matching product expiry.
+                SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date(it))
             } ?: ""
         )
     }
@@ -3412,8 +3447,8 @@ private fun PromoEditorDialog(
                         value = expiryText,
                         onValueChange = { expiryText = it },
                         label = tr("تاريخ الانتهاء"),
-                        placeholder = "2026-12-31",
-                        supportingText = tr("الصيغة: سنة-شهر-يوم"),
+                        placeholder = "31-12-2026",
+                        supportingText = tr("مثال: 31-12-2026"),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
                             autoCorrect = false,
@@ -3495,7 +3530,7 @@ private fun PromoEditorDialog(
                             error = tr("الحد الأدنى للإجمالي غير صحيح")
                         hasExpiry && expiryAt < 0L ->
                             error = tr(
-                                "تاريخ الانتهاء غير صحيح — اكتبه بصيغة 2026-12-31"
+                                "تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 31-12-2026"
                             )
                         usageLimit == null || (usageLimit ?: 0) < 0 ->
                             error = tr("حد الاستخدام غير صحيح")
@@ -3526,16 +3561,28 @@ private fun PromoEditorDialog(
     )
 }
 
-/** Parses yyyy-MM-dd to end-of-day millis, or null when invalid. */
+/**
+ * Parses a promo expiry date to end-of-day local millis, or null
+ * when invalid. Input is day-month-year (31-12-2026) via
+ * [Expiry.parse], which also still accepts the legacy ISO order
+ * (2026-12-31) and Arabic-Indic digits. Storage is unchanged:
+ * [PromoCode.expiryAt] stays end-of-day local millis (0 = none),
+ * so existing codes keep expiring at the same moment; only the
+ * typed/displayed order changed.
+ */
 private fun parseExpiryDate(text: String): Long? {
-    val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    format.isLenient = false
-    val date = try {
-        format.parse(text.trim())
-    } catch (e: Exception) {
-        null
-    } ?: return null
-    // Reject partial parses like "2026-12-31x" by round-tripping.
-    if (format.format(date) != text.trim()) return null
-    return date.time + 24L * 60 * 60 * 1000 - 1L
+    // Expiry.parse yields the calendar day at 00:00 UTC.
+    val utcMidnight = Expiry.parse(text) ?: return null
+    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+    utc.timeInMillis = utcMidnight
+    val local = Calendar.getInstance()
+    local.clear()
+    local.set(
+        utc.get(Calendar.YEAR),
+        utc.get(Calendar.MONTH),
+        utc.get(Calendar.DAY_OF_MONTH),
+        23, 59, 59
+    )
+    local.set(Calendar.MILLISECOND, 999)
+    return local.timeInMillis
 }

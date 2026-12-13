@@ -15,13 +15,45 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * Why a membership check could not run (v1.10.19). The distinction
+ * matters: an unpublished-rules denial was previously reported to
+ * the owner as «لا يوجد اتصال» even with working internet, because
+ * every failure (including the local timeout) collapsed into the
+ * offline message.
+ */
+enum class MembershipFailureKind {
+    /** Firestore says the client is offline / unreachable. */
+    OFFLINE,
+
+    /**
+     * Firestore answered but denied access (permission-denied), or
+     * the database/API is not enabled yet: the owner must publish
+     * the rules (see FIRESTORE-RULES.md). NOT a connectivity issue.
+     */
+    RULES_NOT_PUBLISHED,
+
+    /**
+     * No answer within the timeout. Ambiguous — could be a slow /
+     * dead network or a backend that never responds — so it is
+     * never reported as a proven offline state.
+     */
+    TIMEOUT,
+
+    /** Anything else (session expired, invalid data, ...). */
+    OTHER
+}
+
 /** Outcome of a membership/invite lookup: found, absent, or unknown. */
 sealed interface MembershipLookup<out T> {
     data class Found<T>(val value: T) : MembershipLookup<T>
     data object NotFound : MembershipLookup<Nothing>
 
-    /** The check could not run (offline / rules / timeout). */
-    data class Failed(val message: String) : MembershipLookup<Nothing>
+    /** The check could not run; [kind] says why, [message] is shown. */
+    data class Failed(
+        val message: String,
+        val kind: MembershipFailureKind = MembershipFailureKind.OTHER
+    ) : MembershipLookup<Nothing>
 }
 
 /**
@@ -41,9 +73,10 @@ sealed interface MembershipLookup<out T> {
  * memberships/invites for their shop; an employee may only claim an
  * invite addressed to their verified email, exactly as written;
  * shop data is readable/writable by the owner and active members)
- * are documented in the README and must be published by the owner
- * in the Firebase Console. Until then every call here fails with a
- * permission message and the app keeps working locally/offline.
+ * are in FIRESTORE-RULES.md (project root) and must be published
+ * by the owner in the Firebase Console. Until then every call
+ * here fails as [MembershipFailureKind.RULES_NOT_PUBLISHED] —
+ * never as offline — and the app keeps working locally.
  */
 class ShopMembershipManager(
     private val firestore: FirebaseFirestore =
@@ -57,7 +90,10 @@ class ShopMembershipManager(
                 val snapshot = withTimeoutOrNull(TIMEOUT_MS) {
                     firestore.collection(MEMBERSHIPS).document(uid)
                         .get(Source.SERVER).await()
-                } ?: return@withContext MembershipLookup.Failed(OFFLINE_MESSAGE)
+                } ?: return@withContext MembershipLookup.Failed(
+                    TIMEOUT_MESSAGE,
+                    MembershipFailureKind.TIMEOUT
+                )
                 val data = snapshot.data
                     ?: return@withContext MembershipLookup.NotFound
                 val membership = membershipFrom(uid, data)
@@ -71,7 +107,7 @@ class ShopMembershipManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                MembershipLookup.Failed(friendlyError(e))
+                failureFor(e)
             }
         }
 
@@ -86,7 +122,10 @@ class ShopMembershipManager(
                 val snapshot = withTimeoutOrNull(TIMEOUT_MS) {
                     firestore.collection(INVITES).document(normalized)
                         .get(Source.SERVER).await()
-                } ?: return@withContext MembershipLookup.Failed(OFFLINE_MESSAGE)
+                } ?: return@withContext MembershipLookup.Failed(
+                    TIMEOUT_MESSAGE,
+                    MembershipFailureKind.TIMEOUT
+                )
                 val data = snapshot.data
                     ?: return@withContext MembershipLookup.NotFound
                 val invite = inviteFrom(normalized, data)
@@ -100,7 +139,7 @@ class ShopMembershipManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                MembershipLookup.Failed(friendlyError(e))
+                failureFor(e)
             }
         }
 
@@ -177,7 +216,10 @@ class ShopMembershipManager(
                     firestore.collection(MEMBERSHIPS)
                         .whereEqualTo("ownerUid", ownerUid)
                         .get(Source.SERVER).await()
-                } ?: return@withContext MembershipLookup.Failed(OFFLINE_MESSAGE)
+                } ?: return@withContext MembershipLookup.Failed(
+                    TIMEOUT_MESSAGE,
+                    MembershipFailureKind.TIMEOUT
+                )
                 val members = snapshot.documents.mapNotNull { doc ->
                     doc.data?.let { membershipFrom(doc.id, it) }
                         ?.takeIf { it.isValid }
@@ -186,7 +228,7 @@ class ShopMembershipManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                MembershipLookup.Failed(friendlyError(e))
+                failureFor(e)
             }
         }
 
@@ -200,7 +242,10 @@ class ShopMembershipManager(
                     firestore.collection(INVITES)
                         .whereEqualTo("ownerUid", ownerUid)
                         .get(Source.SERVER).await()
-                } ?: return@withContext MembershipLookup.Failed(OFFLINE_MESSAGE)
+                } ?: return@withContext MembershipLookup.Failed(
+                    TIMEOUT_MESSAGE,
+                    MembershipFailureKind.TIMEOUT
+                )
                 val invites = snapshot.documents.mapNotNull { doc ->
                     doc.data?.let { inviteFrom(doc.id, it) }
                         ?.takeIf { it.isValid }
@@ -209,7 +254,7 @@ class ShopMembershipManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                MembershipLookup.Failed(friendlyError(e))
+                failureFor(e)
             }
         }
 
@@ -258,7 +303,7 @@ class ShopMembershipManager(
                     block()
                     true
                 }
-                if (done == true) null else OFFLINE_MESSAGE
+                if (done == true) null else TIMEOUT_MESSAGE
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -267,7 +312,15 @@ class ShopMembershipManager(
         }
 
     /** Short Arabic message; never leaks raw exceptions. */
-    private fun friendlyError(e: Exception): String {
+    private fun friendlyError(e: Exception): String = failureFor(e).message
+
+    /**
+     * Classifies a Firestore failure so the UI never reports a
+     * rules denial (or a timeout) as «لا يوجد اتصال». The code is
+     * authoritative; the raw message is only a fallback for wrapped
+     * exceptions that lost their [FirebaseFirestoreException] type.
+     */
+    private fun failureFor(e: Exception): MembershipLookup.Failed {
         val code = (e as? FirebaseFirestoreException)?.code
         val raw = (e.message ?: "").lowercase()
         val notEnabled = "has not been used" in raw ||
@@ -275,17 +328,39 @@ class ShopMembershipManager(
             "not enabled" in raw ||
             "does not exist" in raw ||
             "database (default) does not exist" in raw
-        return when {
-            notEnabled ->
-                tr("المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console")
-            code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
-                tr("انتهت جلسة تسجيل الدخول — سجّل الدخول مجدداً")
-            code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                tr("رفض Firestore الوصول — تأكد أن قواعد الأمان الجديدة منشورة في Firebase Console")
+        val permissionDenied =
+            code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                (code == null && ("permission" in raw ||
+                    "insufficient permissions" in raw))
+        val offline =
             code == FirebaseFirestoreException.Code.UNAVAILABLE ||
-                code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
-                OFFLINE_MESSAGE
-            else -> tr("تعذّر الوصول إلى بيانات عضوية المحل — حاول مجدداً")
+                code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+                (code == null && ("client is offline" in raw ||
+                    "unavailable" in raw))
+        return when {
+            // Firestore not created / API disabled also surfaces as
+            // PERMISSION_DENIED; the server message tells it apart
+            // from unpublished rules. Both need the owner in the
+            // Firebase Console, never a network check.
+            notEnabled -> MembershipLookup.Failed(
+                tr("المزامنة السحابية غير مفعّلة بعد — فعّل Firestore من Firebase Console (مشروع cashier-mz) ثم اضغط إعادة التحقق"),
+                MembershipFailureKind.RULES_NOT_PUBLISHED
+            )
+            code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                MembershipLookup.Failed(
+                    tr("انتهت جلسة تسجيل الدخول — سجّل الدخول مجدداً")
+                )
+            permissionDenied -> MembershipLookup.Failed(
+                RULES_MESSAGE,
+                MembershipFailureKind.RULES_NOT_PUBLISHED
+            )
+            offline -> MembershipLookup.Failed(
+                OFFLINE_MESSAGE,
+                MembershipFailureKind.OFFLINE
+            )
+            else -> MembershipLookup.Failed(
+                tr("تعذّر الوصول إلى بيانات عضوية المحل — حاول مجدداً")
+            )
         }
     }
 
@@ -294,8 +369,16 @@ class ShopMembershipManager(
         const val INVITES = "invites"
         const val TIMEOUT_MS = 15_000L
 
-        // Getter, not a cached val: language can switch at runtime.
+        // Getters, not cached vals: language can switch at runtime.
         val OFFLINE_MESSAGE: String
             get() = tr("لا يوجد اتصال بالإنترنت — تحقق من الشبكة وحاول مجدداً")
+
+        /** Permission-denied: internet works, the rules do not. */
+        val RULES_MESSAGE: String
+            get() = tr("قواعد المزامنة غير منشورة — على صاحب المحل نشر قواعد Firestore من Firebase Console: مشروع cashier-mz ← Firestore Database ← Rules ← لصق القواعد ← Publish، ثم اضغط إعادة التحقق")
+
+        /** Ambiguous: never claim the device is offline on a timeout. */
+        val TIMEOUT_MESSAGE: String
+            get() = tr("انتهت مهلة التحقق من المزامنة — تحقق من الإنترنت، وإن كان يعمل فقد تكون قواعد المزامنة غير منشورة؛ ثم اضغط إعادة التحقق")
     }
 }

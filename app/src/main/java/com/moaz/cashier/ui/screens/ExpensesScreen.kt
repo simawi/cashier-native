@@ -228,7 +228,11 @@ fun ExpensesScreen(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(tr("مصروف جديد"), maxLines = 1)
+                Text(
+                    tr("مصروف جديد"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             }
         }
@@ -567,11 +571,8 @@ private fun ExpenseCard(
             ) {
                 if (expense.category.isNotBlank()) {
                     StatusPill(
-                        text = if (expense.category.length > 28) {
-                            expense.category.take(27) + "…"
-                        } else {
-                            expense.category
-                        },
+                        modifier = Modifier.widthIn(max = 230.dp),
+                        text = expense.category,
                         color = cashierOrangeColor(),
                         icon = Icons.Filled.Category
                     )

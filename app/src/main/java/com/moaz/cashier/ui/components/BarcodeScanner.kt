@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -164,7 +167,8 @@ fun BarcodeScannerDialog(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .fillMaxWidth(0.78f)
-                            .height(180.dp)
+                            .heightIn(min = 110.dp, max = 180.dp)
+                            .fillMaxHeight(0.38f)
                             .border(
                                 width = 2.dp,
                                 color = Color.White.copy(alpha = 0.65f),
@@ -177,7 +181,12 @@ fun BarcodeScannerDialog(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(bottom = 36.dp)
+                            .displayCutoutPadding()
+                            .padding(
+                                start = 24.dp,
+                                end = 24.dp,
+                                bottom = 36.dp
+                            )
                             .clip(RoundedCornerShape(50))
                             .background(Color.Black.copy(alpha = 0.55f))
                             .padding(horizontal = 20.dp, vertical = 10.dp)
@@ -226,6 +235,7 @@ fun BarcodeScannerDialog(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

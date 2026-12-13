@@ -39,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -60,6 +61,8 @@ import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,6 +73,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -1357,6 +1361,7 @@ private fun ProductEditorSheet(
     }
     var error by remember { mutableStateOf<String?>(null) }
     var showScanner by remember { mutableStateOf(false) }
+    var showExpiryPicker by remember { mutableStateOf(false) }
 
     EditorSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1394,7 +1399,9 @@ private fun ProductEditorSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = tr("اسم المنتج"),
-                placeholder = tr("مثال: سكر 1 كيلو"),
+                // Example follows the shop business type
+                // (clothing: shirt, pharmacy: medicine, ...).
+                placeholder = tr(businessPreset.productNameExampleAr),
                 leadingIcon = Icons.Filled.Inventory,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Words,
@@ -1535,33 +1542,68 @@ private fun ProductEditorSheet(
                 )
             }
 
-            // ---- Expiry date (v1.10.15) ----
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                AppTextField(
-                    value = expiryText,
-                    onValueChange = { expiryText = it },
-                    label = tr("تاريخ انتهاء الصلاحية (اختياري)"),
-                    placeholder = tr("مثال: 2026-12-31"),
-                    leadingIcon = Icons.Filled.EventBusy,
-                    supportingText = tr(
-                        "بصيغة سنة-شهر-يوم. يظهر تنبيه قبل الانتهاء بـ30 يوماً وعند انتهاء الصلاحية."
-                    ),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        autoCorrect = false,
-                        imeAction = ImeAction.Next
-                    ),
-                    isError = error ==
-                        tr("تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 2026-12-31"),
-                    modifier = Modifier.weight(1f)
-                )
+            // ---- Expiry date (v1.10.15; day-month-year v1.10.19) ----
+            // Stored as epoch millis (UTC day) exactly as before;
+            // only the text shown/typed is dd-MM-yyyy, and the
+            // calendar button opens a Material date picker.
+            AppTextField(
+                value = expiryText,
+                onValueChange = { value ->
+                    // Digits (Latin or Arabic-Indic) and dashes only.
+                    expiryText = value.filter { ch ->
+                        ch.isDigit() || ch == '-' ||
+                            ch in '٠'..'٩' || ch in '۰'..'۹'
+                    }.take(10)
+                },
+                label = tr("تاريخ انتهاء الصلاحية (اختياري)"),
+                placeholder = tr("مثال: 31-12-2026"),
+                leadingIcon = Icons.Filled.EventBusy,
+                trailingIcon = {
+                    IconButton(
+                        onClick = { showExpiryPicker = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.CalendarMonth,
+                            contentDescription =
+                                tr("اختيار تاريخ انتهاء الصلاحية"),
+                            tint = cashierAccentTextColor()
+                        )
+                    }
+                },
+                supportingText = tr(
+                    "بصيغة يوم-شهر-سنة، مثال: 31-12-2026. اضغط أيقونة التقويم للاختيار، ويظهر تنبيه قبل الانتهاء بـ30 يوماً."
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    autoCorrect = false,
+                    imeAction = ImeAction.Next
+                ),
+                isError = error ==
+                    tr("تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 31-12-2026"),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { showExpiryPicker = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.CalendarMonth,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(tr("اختيار التاريخ"), maxLines = 1)
+                }
                 if (expiryText.isNotBlank()) {
                     OutlinedButton(
                         onClick = { expiryText = "" },
-                        modifier = Modifier.heightIn(min = 52.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
                     ) {
                         Text(tr("مسح التاريخ"), maxLines = 1)
                     }
@@ -1688,7 +1730,7 @@ private fun ProductEditorSheet(
                                 error = tr("اكتب كود الميزان للمنتج الموزون")
                             expiryText.isNotBlank() &&
                                 Expiry.parse(expiryText) == null ->
-                                error = tr("تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 2026-12-31")
+                                error = tr("تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 31-12-2026")
                             else -> onSave(
                                 (product ?: Product(name = name)).copy(
                                     name = name.trim(),
@@ -1728,6 +1770,85 @@ private fun ProductEditorSheet(
             onScanned = { code ->
                 barcode = code
                 showScanner = false
+            }
+        )
+    }
+
+    if (showExpiryPicker) {
+        ExpiryDatePickerDialog(
+            // Seed from the typed/stored date when valid, else today.
+            initialMillis = Expiry.parse(expiryText)
+                ?: product?.expiryDate,
+            onDismiss = { showExpiryPicker = false },
+            onPicked = { pickedMillis ->
+                expiryText = Expiry.format(pickedMillis)
+                if (error == tr(
+                        "تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 31-12-2026"
+                    )
+                ) {
+                    error = null
+                }
+                showExpiryPicker = false
+            }
+        )
+    }
+}
+
+/**
+ * Material 3 calendar picker for the expiry date (v1.10.19).
+ * [initialMillis] and the picked value are UTC-midnight epoch
+ * millis — the same representation [Expiry] stores — so the picked
+ * day converts straight to dd-MM-yyyy text with no timezone shift.
+ * Calendar only (no typed-input mode): manual typing stays in the
+ * editor field, where the format is day-month-year.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpiryDatePickerDialog(
+    initialMillis: Long?,
+    onDismiss: () -> Unit,
+    onPicked: (Long) -> Unit
+) {
+    val pickerState = rememberDatePickerState(
+        initialSelectedDateMillis = initialMillis
+            ?: Expiry.todayUtcMillis(System.currentTimeMillis()),
+        yearRange = 2000..2100
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    pickerState.selectedDateMillis?.let(onPicked)
+                },
+                enabled = pickerState.selectedDateMillis != null,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(tr("تأكيد"))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(tr("إلغاء"))
+            }
+        }
+    ) {
+        DatePicker(
+            state = pickerState,
+            showModeToggle = false,
+            title = {
+                Text(
+                    tr("اختيار تاريخ انتهاء الصلاحية"),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(
+                        start = 24.dp,
+                        end = 12.dp,
+                        top = 20.dp
+                    )
+                )
             }
         )
     }

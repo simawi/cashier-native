@@ -8,6 +8,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
@@ -188,6 +192,11 @@ fun InvoiceCard(
  */
 @Composable
 private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+    // Narrow card (phone dialog): smaller logo tile and title so
+    // the shop name/phone column is not squeezed to a sliver by
+    // the 36sp «فاتورة» / INVOICE title.
+    val compactHeader = maxWidth < 380.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -202,7 +211,10 @@ private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 20.dp),
+                .padding(
+                    horizontal = if (compactHeader) 14.dp else 18.dp,
+                    vertical = if (compactHeader) 14.dp else 20.dp
+                ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -215,7 +227,7 @@ private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
                 // a logo the tile carries a storefront mark instead.
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(if (compactHeader) 48.dp else 60.dp)
                         .clip(RoundedCornerShape(MzRadius.sm))
                         .background(Color.White.copy(alpha = 0.94f))
                         .padding(6.dp),
@@ -224,14 +236,18 @@ private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
                     if (rememberHasShopLogo(logoPath)) {
                         ShopLogoImage(
                             logoPath = logoPath,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(
+                                if (compactHeader) 38.dp else 48.dp
+                            )
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Filled.Storefront,
                             contentDescription = null,
                             tint = MzColors.Primary,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(
+                                if (compactHeader) 26.dp else 32.dp
+                            )
                         )
                     }
                 }
@@ -263,8 +279,8 @@ private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
                 Text(
                     text = tr("فاتورة"),
                     style = MaterialTheme.typography.displaySmall.copy(
-                        fontSize = 36.sp,
-                        lineHeight = 40.sp
+                        fontSize = if (compactHeader) 26.sp else 36.sp,
+                        lineHeight = if (compactHeader) 30.sp else 40.sp
                     ),
                     fontWeight = FontWeight.Black,
                     color = Color.White,
@@ -286,6 +302,7 @@ private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
                 .height(4.dp)
                 .background(MzGradients.accent())
         )
+    }
     }
 }
 
@@ -319,14 +336,18 @@ private fun BillToBlock(sale: Sale, customerName: String?) {
             DashedDivider()
         }
         Spacer(modifier = Modifier.width(16.dp))
-        Column(horizontalAlignment = Alignment.End) {
+        Column(
+            horizontalAlignment = Alignment.End,
+            modifier = Modifier.widthIn(max = 150.dp)
+        ) {
             Text(
                 // Isolate so #123 keeps its order in RTL.
                 text = "\u2066#" + sale.id + "\u2069",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Black,
                 color = readableSemanticColor(MzColors.Primary),
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(3.dp))
             Text(
@@ -341,11 +362,12 @@ private fun BillToBlock(sale: Sale, customerName: String?) {
 }
 
 /** Payment method, voided mark and seller, kept from the old meta. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InvoiceMetaChips(sale: Sale) {
-    Row(
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         InfoPill(
             icon = Icons.Filled.Payments,
@@ -387,7 +409,8 @@ private fun InfoPill(
 ) {
     Surface(
         shape = RoundedCornerShape(MzRadius.pill),
-        color = container
+        color = container,
+        modifier = Modifier.widthIn(max = 260.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -405,7 +428,8 @@ private fun InfoPill(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = content,
-                maxLines = 1
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -539,7 +563,10 @@ private fun InvoiceItemRow(
         MoneyText(
             minor = SaleCalculator.lineTotal(item.priceMinor, item.quantity),
             currency = currency,
-            style = MaterialTheme.typography.titleSmall
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 140.dp)
         )
     }
 }
@@ -623,7 +650,8 @@ private fun InvoiceTotals(
                 style = MoneyLargeStyle.copy(fontSize = 26.sp, lineHeight = 32.sp),
                 color = Color.White,
                 modifier = Modifier.weight(1f),
-                textAlign = TextAlign.End
+                textAlign = TextAlign.End,
+                maxLines = 2
             )
         }
     }
@@ -742,7 +770,11 @@ private fun TotalRow(
                     MaterialTheme.typography.bodyLarge
                 },
                 fontWeight = FontWeight.Bold,
-                color = color
+                color = color,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 170.dp)
             )
         } else {
             MoneyText(
@@ -753,7 +785,10 @@ private fun TotalRow(
                 } else {
                     MaterialTheme.typography.bodyLarge
                 },
-                color = color
+                color = color,
+                maxLines = 2,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 170.dp)
             )
         }
     }

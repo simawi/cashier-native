@@ -5,6 +5,8 @@ import com.moaz.cashier.ui.trf
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.ui.AdaptiveMaxWidth
@@ -70,6 +74,7 @@ import kotlinx.coroutines.launch
  * it, so sales recorded after counting are preserved. Employees
  * may count and save drafts; only the manager applies.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StocktakeScreen(
     viewModel: CashierViewModel,
@@ -206,8 +211,12 @@ fun StocktakeScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(
+                        // FlowRow: huge counts wrap to the next
+                        // line instead of clipping inside a Row.
+                        FlowRow(
                             horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
                                 Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -243,7 +252,8 @@ fun StocktakeScreen(
                                     cashierGrouped(netVariance)
                                 }
                             ),
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
                         )
                         if (isManager && entered.isNotEmpty()) {
                             Row(
@@ -253,7 +263,11 @@ fun StocktakeScreen(
                                 Text(
                                     tr("قيمة الفرق بسعر التكلفة: "),
                                     style = MaterialTheme.typography
-                                        .bodyMedium
+                                        .bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(
+                                    modifier = Modifier.width(8.dp)
                                 )
                                 MoneyText(
                                     varianceValueMinor,
@@ -262,7 +276,11 @@ fun StocktakeScreen(
                                         .bodyMedium.copy(
                                             fontWeight = FontWeight.Bold,
                                             fontFeatureSettings = "tnum"
-                                        )
+                                        ),
+                                    maxLines = 2,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier
+                                        .widthIn(max = 200.dp)
                                 )
                             }
                         }
@@ -407,7 +425,7 @@ fun StocktakeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1.15f)) {
                                 Text(
                                     product.name,
                                     fontWeight = FontWeight.Bold,
@@ -475,7 +493,13 @@ fun StocktakeScreen(
                                     autoCorrect = false,
                                     imeAction = ImeAction.Next
                                 ),
-                                modifier = Modifier.width(140.dp)
+                                // Proportional (capped) width: on
+                                // narrow phones the name keeps its
+                                // share instead of a fixed 140dp
+                                // field squeezing it away.
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .widthIn(max = 160.dp)
                             )
                         }
                     }
@@ -560,7 +584,10 @@ fun StocktakeScreen(
                                     )
                                 }
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             StatusPill(
+                                modifier = Modifier
+                                    .widthIn(max = 130.dp),
                                 text = if (session.isApplied) {
                                     tr("معتمد")
                                 } else {
@@ -587,9 +614,9 @@ fun StocktakeScreen(
                 Text(
                     trf(
                         "سيتم تعديل مخزون %s منتج بإضافة فرق العدّ إلى المخزون الحالي (عجز %s وحدة، زيادة %s وحدة). لا يمكن التراجع عن الاعتماد. هل أنت متأكد؟",
-                        entered.size,
-                        shortageUnits,
-                        surplusUnits
+                        cashierGrouped(entered.size),
+                        cashierGrouped(shortageUnits),
+                        cashierGrouped(surplusUnits)
                     )
                 )
             },

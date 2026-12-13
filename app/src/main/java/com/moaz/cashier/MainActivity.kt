@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
@@ -453,6 +454,21 @@ class MainActivity : ComponentActivity() {
                                                 // Compact brand mark: neat
                                                 // and balanced with the
                                                 // shop name beside it.
+                                                // On a phone that also has
+                                                // a shop logo the brand
+                                                // tile is dropped, or the
+                                                // shop name is squeezed
+                                                // to a few characters by
+                                                // logo + sync + 2 actions.
+                                                val hasShopLogo =
+                                                    com.moaz.cashier.ui
+                                                        .components
+                                                        .rememberHasShopLogo(
+                                                            shopLogoPath
+                                                        )
+                                                if (!isCompact ||
+                                                    !hasShopLogo
+                                                ) {
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(
@@ -475,11 +491,8 @@ class MainActivity : ComponentActivity() {
                                                         modifier = Modifier.width(52.dp)
                                                     )
                                                 }
-                                                if (com.moaz.cashier.ui.components
-                                                        .rememberHasShopLogo(
-                                                            shopLogoPath
-                                                        )
-                                                ) {
+                                                }
+                                                if (hasShopLogo) {
                                                     Spacer(
                                                         modifier =
                                                             Modifier.width(MzSpacing.sm)
@@ -687,8 +700,13 @@ class MainActivity : ComponentActivity() {
                                         NavigationRail(
                                             containerColor =
                                                 MaterialTheme.colorScheme.surface,
+                                            // Already inside the
+                                            // Scaffold padding (below
+                                            // the top bar): a status-bar
+                                            // inset here only added a
+                                            // dead gap at the rail top.
                                             windowInsets =
-                                                WindowInsets.statusBars
+                                                WindowInsets(0, 0, 0, 0)
                                         ) {
                                             Spacer(modifier = Modifier.height(MzSpacing.sm))
                                             tabs.forEach { tab ->
@@ -992,8 +1010,8 @@ private fun LoadingScreen() {
                     contentDescription = tr("شعار CASHIER"),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .widthIn(max = 240.dp)
-                        .width(220.dp)
+                        .fillMaxWidth(0.66f)
+                        .widthIn(max = 220.dp)
                 )
             }
             Spacer(modifier = Modifier.height(MzSpacing.xl))
@@ -1073,7 +1091,9 @@ private fun SyncStatusPill(
         shape = RoundedCornerShape(MzRadius.pill),
         color = color.copy(alpha = 0.11f),
         contentColor = color,
-        modifier = Modifier.padding(horizontal = MzSpacing.xs)
+        modifier = Modifier
+            .padding(horizontal = MzSpacing.xs)
+            .widthIn(max = 190.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = MzSpacing.sm, vertical = MzSpacing.xs),
