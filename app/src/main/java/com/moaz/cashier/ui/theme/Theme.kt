@@ -9,7 +9,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import android.app.Activity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.Spring
@@ -306,33 +308,178 @@ val NumberStyle = TextStyle(
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** Ready style presets the user picks by mood (v1.12.0). */
+enum class StylePreset {
+    TEAL, ROYAL_BLUE, PURPLE, WARM_ORANGE, EMERALD,
+    BURGUNDY, GOLD, DARK
+}
+
+enum class FontScaleOption(val factor: Float) {
+    SMALL(0.9f), MEDIUM(1f), LARGE(1.12f)
+}
+
+enum class IconScaleOption(val factor: Float) {
+    SMALL(0.85f), MEDIUM(1f), LARGE(1.2f)
+}
+
+enum class DisplayDensity(val factor: Float) { COMPACT(0.72f), COMFORTABLE(1f) }
+
+enum class CardShapeOption { ROUNDED, SHARP }
+
+enum class DashboardLayout { KPI_FIRST, SALES_FIRST, COMPACT }
+
+data class AppearanceSettings(
+    val preset: StylePreset = StylePreset.TEAL,
+    val fontScale: FontScaleOption = FontScaleOption.MEDIUM,
+    val iconScale: IconScaleOption = IconScaleOption.MEDIUM,
+    val density: DisplayDensity = DisplayDensity.COMFORTABLE,
+    val cardShape: CardShapeOption = CardShapeOption.ROUNDED,
+    val dashboardLayout: DashboardLayout = DashboardLayout.KPI_FIRST
+)
+
+/** Icon size multiplier chosen in Settings; shared components read it. */
+val LocalIconScale = staticCompositionLocalOf { 1f }
+
+/** Spacing multiplier for compact/comfortable display density. */
+val LocalDensityScale = staticCompositionLocalOf { 1f }
+
+/** Top-bar colour of the chosen preset. */
+val LocalTopBarColor = staticCompositionLocalOf { MzColors.Navy }
+
+private data class PresetPalette(
+    val primary: Color,
+    val primaryDarkMode: Color,
+    val accent: Color,
+    val container: Color,
+    val onContainer: Color,
+    val background: Color,
+    val topBar: Color
+)
+
+private fun paletteOf(preset: StylePreset): PresetPalette = when (preset) {
+    StylePreset.TEAL -> PresetPalette(
+        MzColors.Primary, Color(0xFF2DD4BF), MzColors.Accent,
+        Color(0xFFCCF2EC), Color(0xFF0B5E57), MzColors.Background, MzColors.Navy
+    )
+    StylePreset.ROYAL_BLUE -> PresetPalette(
+        Color(0xFF1D4ED8), Color(0xFF93C5FD), Color(0xFF0EA5E9),
+        Color(0xFFDBEAFE), Color(0xFF1E3A8A), Color(0xFFF3F6FC), Color(0xFF0A1F44)
+    )
+    StylePreset.PURPLE -> PresetPalette(
+        Color(0xFF7C3AED), Color(0xFFC4B5FD), Color(0xFFDB2777),
+        Color(0xFFEDE9FE), Color(0xFF4C1D95), Color(0xFFF7F4FC), Color(0xFF2E1065)
+    )
+    StylePreset.WARM_ORANGE -> PresetPalette(
+        Color(0xFFEA580C), Color(0xFFFDBA74), Color(0xFFF59E0B),
+        Color(0xFFFFEDD5), Color(0xFF7C2D12), Color(0xFFFCF6F0), Color(0xFF431407)
+    )
+    StylePreset.EMERALD -> PresetPalette(
+        Color(0xFF047857), Color(0xFF6EE7B7), Color(0xFF10B981),
+        Color(0xFFD1FAE5), Color(0xFF064E3B), Color(0xFFF2F8F5), Color(0xFF052E22)
+    )
+    StylePreset.BURGUNDY -> PresetPalette(
+        Color(0xFF991B1B), Color(0xFFFCA5A5), Color(0xFFDC2626),
+        Color(0xFFFEE2E2), Color(0xFF7F1D1D), Color(0xFFFBF4F4), Color(0xFF450A0A)
+    )
+    StylePreset.GOLD -> PresetPalette(
+        Color(0xFFB45309), Color(0xFFFCD34D), Color(0xFFF59E0B),
+        Color(0xFFFEF3C7), Color(0xFF78350F), Color(0xFFFCF8EF), Color(0xFF451A03)
+    )
+    StylePreset.DARK -> PresetPalette(
+        Color(0xFF2DD4BF), Color(0xFF2DD4BF), MzColors.Cyan,
+        Color(0xFF0B3B3A), Color(0xFFCCFBF1), MzColors.DarkBackground, Color.Black
+    )
+}
+
+/** Swatch colours for the preset picker preview in Settings. */
+fun presetSwatches(preset: StylePreset): List<Color> {
+    val palette = paletteOf(preset)
+    return listOf(palette.topBar, palette.primary, palette.accent)
+}
+
+private fun scaledTypography(factor: Float): Typography {
+    if (factor == 1f) return CashierTypography
+    fun TextStyle.scaled(): TextStyle = copy(
+        fontSize = fontSize * factor,
+        lineHeight = lineHeight * factor
+    )
+    val t = CashierTypography
+    return Typography(
+        displayLarge = t.displayLarge.scaled(),
+        displayMedium = t.displayMedium.scaled(),
+        displaySmall = t.displaySmall.scaled(),
+        headlineLarge = t.headlineLarge.scaled(),
+        headlineMedium = t.headlineMedium.scaled(),
+        headlineSmall = t.headlineSmall.scaled(),
+        titleLarge = t.titleLarge.scaled(),
+        titleMedium = t.titleMedium.scaled(),
+        titleSmall = t.titleSmall.scaled(),
+        bodyLarge = t.bodyLarge.scaled(),
+        bodyMedium = t.bodyMedium.scaled(),
+        bodySmall = t.bodySmall.scaled(),
+        labelLarge = t.labelLarge.scaled(),
+        labelMedium = t.labelMedium.scaled(),
+        labelSmall = t.labelSmall.scaled()
+    )
+}
+
 @Composable
 fun CashierTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    appearance: AppearanceSettings = AppearanceSettings(),
     content: @Composable () -> Unit
 ) {
-    val darkTheme = when (themeMode) {
+    val palette = paletteOf(appearance.preset)
+    val darkTheme = appearance.preset == StylePreset.DARK || when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    // Status/navigation bar icons must contrast with the app background:
-    // dark icons on the light theme, light icons on the black dark theme.
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = false // navy top bar
+                controller.isAppearanceLightStatusBars = false // dark top bar
                 controller.isAppearanceLightNavigationBars = !darkTheme
             }
         }
     }
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = CashierTypography,
-        shapes = CashierShapes,
-        content = content
+    val base = if (darkTheme) DarkColors else LightColors
+    val scheme = base.copy(
+        primary = if (darkTheme) palette.primaryDarkMode else palette.primary,
+        onPrimary = if (darkTheme) Color(0xFF101828) else Color.White,
+        primaryContainer = palette.container,
+        onPrimaryContainer = palette.onContainer,
+        secondary = palette.accent,
+        secondaryContainer = palette.container,
+        onSecondaryContainer = palette.onContainer,
+        tertiary = if (darkTheme) palette.primaryDarkMode else palette.primary,
+        background = if (darkTheme) base.background else palette.background,
+        surfaceTint = palette.primary,
+        inverseSurface = palette.topBar
     )
+    CompositionLocalProvider(
+        LocalIconScale provides appearance.iconScale.factor,
+        LocalDensityScale provides appearance.density.factor,
+        LocalTopBarColor provides palette.topBar
+    ) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = scaledTypography(appearance.fontScale.factor),
+            shapes = if (appearance.cardShape == CardShapeOption.SHARP) {
+                Shapes(
+                    extraSmall = RoundedCornerShape(4.dp),
+                    small = RoundedCornerShape(6.dp),
+                    medium = RoundedCornerShape(8.dp),
+                    large = RoundedCornerShape(10.dp),
+                    extraLarge = RoundedCornerShape(12.dp)
+                )
+            } else {
+                CashierShapes
+            },
+            content = content
+        )
+    }
 }

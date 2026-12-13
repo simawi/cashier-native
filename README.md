@@ -1,3 +1,18 @@
+## v1.12.0
+
+- Professional appearance customization inside Settings («تظبيط
+  الاستايل»): eight ready style presets (teal, royal blue, purple, warm
+  orange, emerald, burgundy, gold, dark) changing primary/accent/top-bar colours app-wide, font
+  size (small/medium/large) scaling typography, and icon size
+  (small/medium/large) applied to shared icon badges, buttons, top bar
+  and bottom navigation. All persisted in the settings store with a
+  live preview; buttons are smaller by default (48dp, compact 40dp).
+  Also display density (compact/comfortable, scaling shared card
+  padding), card shape (rounded/sharp, via Material shapes + shared
+  AppCard), and home layout (indicators first / sales first / compact:
+  recent sales move under the hero, or chart hidden with 3 recent
+  sales) — all persisted with preview.
+
 ## v1.11.3
 
 - Removed white edge lines around top/bottom bars (light dividers and default white surface); navy top bar and pale bottom nav are full-bleed edge-to-edge with no tonal/shadow strips, both bars equal compact 56dp content height, small icons kept.

@@ -133,6 +133,8 @@ import com.moaz.cashier.ui.screens.StocktakeScreen
 import com.moaz.cashier.ui.screens.SplashScreen
 import com.moaz.cashier.ui.screens.VerifyEmailScreen
 import com.moaz.cashier.ui.theme.CashierTheme
+import com.moaz.cashier.ui.theme.LocalIconScale
+import com.moaz.cashier.ui.theme.LocalTopBarColor
 import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
@@ -182,7 +184,8 @@ class MainActivity : ComponentActivity() {
             // provided below to the whole app, account gate included.
             val windowSizeClass = calculateWindowSizeClass(this)
             val themeMode by viewModel.themeMode.collectAsState()
-            CashierTheme(themeMode = themeMode) {
+            val appearance by viewModel.appearance.collectAsState()
+            CashierTheme(themeMode = themeMode, appearance = appearance) {
                 // Layout direction follows the app language:
                 // Arabic = RTL (default), English = LTR.
                 val language by viewModel.language.collectAsState()
@@ -436,7 +439,7 @@ class MainActivity : ComponentActivity() {
                                     // Custom compact top bar (56dp, equal to bottom bar):
                                     // Material TopAppBar is fixed at
                                     // 64dp in this version.
-                                    Surface(color = MzColors.Navy, contentColor = Color.White, tonalElevation = 0.dp, shadowElevation = 0.dp) {
+                                    Surface(color = LocalTopBarColor.current, contentColor = Color.White, tonalElevation = 0.dp, shadowElevation = 0.dp) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -623,7 +626,7 @@ class MainActivity : ComponentActivity() {
                                                             },
                                                             contentDescription = tab.label,
                                                             modifier = Modifier
-                                                                .size(20.dp)
+                                                                .size(20.dp * LocalIconScale.current)
                                                                 .graphicsLayer {
                                                                     scaleX = iconScale
                                                                     scaleY = iconScale
@@ -727,7 +730,7 @@ class MainActivity : ComponentActivity() {
                                                             },
                                                             contentDescription = tab.label,
                                                             modifier = Modifier
-                                                                .size(20.dp)
+                                                                .size(20.dp * LocalIconScale.current)
                                                                 .graphicsLayer {
                                                                     scaleX = iconScale
                                                                     scaleY = iconScale
@@ -1122,7 +1125,7 @@ private fun TopBarIconButton(
     Surface(
         shape = CircleShape,
         color = if (selected) {
-            MzColors.Teal
+            MaterialTheme.colorScheme.primary
         } else {
             Color.White.copy(alpha = 0.14f)
         },
@@ -1130,7 +1133,7 @@ private fun TopBarIconButton(
         modifier = Modifier.padding(horizontal = MzSpacing.xs)
     ) {
         IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
-            Icon(icon, contentDescription = description, modifier = Modifier.size(19.dp))
+            Icon(icon, contentDescription = description, modifier = Modifier.size(19.dp * LocalIconScale.current))
         }
     }
 }

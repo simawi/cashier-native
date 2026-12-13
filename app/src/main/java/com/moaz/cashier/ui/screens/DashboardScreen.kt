@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,7 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
@@ -90,7 +91,8 @@ import com.moaz.cashier.ui.components.StatCard
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.theme.MoneyLargeStyle
 import com.moaz.cashier.ui.theme.MzColors
-import com.moaz.cashier.ui.theme.MzGradients
+import com.moaz.cashier.ui.theme.DashboardLayout
+import com.moaz.cashier.ui.theme.LocalTopBarColor
 import com.moaz.cashier.ui.theme.MzMotion
 import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.ui.theme.MzSpacing
@@ -135,6 +137,7 @@ fun DashboardScreen(
     val lowStock by viewModel.lowStockProducts.collectAsState()
     val report by viewModel.report.collectAsState()
     val reportPeriod by viewModel.reportPeriod.collectAsState()
+    val appearance by viewModel.appearance.collectAsState()
     var showCalculator by remember { mutableStateOf(false) }
 
     val user = currentUser
@@ -175,10 +178,12 @@ fun DashboardScreen(
         todaySales.filter { it.soldByName == user.name }
     }
     val heroSales = if (isManager) todaySales else employeeTodaySales
+    val recentCount =
+        if (appearance.dashboardLayout == DashboardLayout.COMPACT) 3 else 5
     val recentSales = if (isManager) {
-        validSales.take(5)
+        validSales.take(recentCount)
     } else {
-        validSales.filter { it.soldByName == user.name }.take(5)
+        validSales.filter { it.soldByName == user.name }.take(recentCount)
     }
     val todaySalesMinor = heroSales.sumOf { it.totalMinor }
     val todayExpensesMinor = expenses
@@ -207,7 +212,8 @@ fun DashboardScreen(
     val isExpandedWidth = rememberIsExpanded()
     val actionColumns = if (isCompactWidth) 2 else 3
     val kpiColumns = if (isCompactWidth) 2 else 4
-    val chartBesideRecent = isManager && isExpandedWidth
+    val chartBesideRecent = isManager && isExpandedWidth &&
+        appearance.dashboardLayout == DashboardLayout.KPI_FIRST
     val context = androidx.compose.ui.platform.LocalContext.current
 
     AdaptiveMaxWidth(maxWidth = 1200.dp) {
@@ -227,6 +233,16 @@ fun DashboardScreen(
                 salesCount = heroSales.size,
                 currency = baseCurrency,
                 shopLogoPath = shopLogoPath
+            )
+        }
+
+        if (appearance.dashboardLayout == DashboardLayout.SALES_FIRST) {
+            recentSalesItems(
+                recentSales, baseCurrency, isManager,
+                onOpenReports = { onAction(DashboardAction.OPEN_REPORTS) },
+                onPrint = { sale ->
+                    viewModel.printInvoiceSmart(context, sale.id)
+                }
             )
         }
 
@@ -501,6 +517,7 @@ fun DashboardScreen(
                 }
             }
 
+            if (appearance.dashboardLayout != DashboardLayout.COMPACT) {
             item {
                 if (chartBesideRecent) {
                     // Expanded (manager): chart and recent sales side by
@@ -542,6 +559,7 @@ fun DashboardScreen(
                         }
                     )
                 }
+            }
             }
         } else {
             item {
@@ -746,7 +764,9 @@ fun DashboardScreen(
             }
         }
 
-        if (!chartBesideRecent) {
+        if (!chartBesideRecent &&
+            appearance.dashboardLayout != DashboardLayout.SALES_FIRST
+        ) {
             item {
                 RecentSalesHeader(
                     recentEmpty = recentSales.isEmpty(),
@@ -808,12 +828,13 @@ private fun DashboardHero(
         } else {
             animatedSales.toLong()
         }
-    val heroBrush =
-        if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-            MzGradients.heroDark()
-        } else {
-            MzGradients.hero()
-        }
+    // Hero follows the chosen style preset (v1.12.0).
+    val heroBrush = Brush.linearGradient(
+        colors = listOf(
+            LocalTopBarColor.current,
+            MaterialTheme.colorScheme.primary
+        )
+    )
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -1196,3 +1217,31 @@ private fun arabicLatinLocale(): Locale =
     } else {
         Locale.ENGLISH
     }
+
+/** Recent-sales section, reused at top (sales-first) or bottom. */
+private fun LazyListScope.recentSalesItems(
+    recentSales: List<Sale>,
+    currency: com.moaz.cashier.money.CurrencyInfo,
+    isManager: Boolean,
+    onOpenReports: () -> Unit,
+    onPrint: (Sale) -> Unit
+) {
+    item {
+        RecentSalesHeader(
+            recentEmpty = recentSales.isEmpty(),
+            isManager = isManager,
+            onOpenReports = onOpenReports
+        )
+    }
+    if (recentSales.isEmpty()) {
+        item { EmptyRecentSalesCard() }
+    } else {
+        items(recentSales, key = { it.id }) { sale ->
+            RecentSaleCard(
+                sale = sale,
+                currency = currency,
+                onPrint = { onPrint(sale) }
+            )
+        }
+    }
+}

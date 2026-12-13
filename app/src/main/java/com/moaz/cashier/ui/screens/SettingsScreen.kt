@@ -131,7 +131,14 @@ import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.ui.theme.MzSpacing
+import com.moaz.cashier.ui.theme.CardShapeOption
+import com.moaz.cashier.ui.theme.DashboardLayout
+import com.moaz.cashier.ui.theme.DisplayDensity
+import com.moaz.cashier.ui.theme.FontScaleOption
+import com.moaz.cashier.ui.theme.IconScaleOption
+import com.moaz.cashier.ui.theme.StylePreset
 import com.moaz.cashier.ui.theme.ThemeMode
+import com.moaz.cashier.ui.theme.presetSwatches
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.TimeZone
@@ -169,6 +176,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val shopName by viewModel.shopName.collectAsState()
     val phone by viewModel.shopPhone.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
+    val appearance by viewModel.appearance.collectAsState()
     val currencies by viewModel.currencies.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val users by viewModel.users.collectAsState()
@@ -419,7 +427,221 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Appearance & language ----
     val settingsAppearance: @Composable () -> Unit = {
-            SettingsSection(title = tr("المظهر واللغة"), subtitle = tr("الوضع المناسب لعينك ولغة التطبيق"), icon = Icons.Filled.DarkMode, color = MaterialTheme.colorScheme.primary) {
+            SettingsSection(title = tr("تظبيط الاستايل"), subtitle = tr("الاستايل وحجم الخط والأيقونات حسب مزاجك"), icon = Icons.Filled.DarkMode, color = MaterialTheme.colorScheme.primary) {
+                Text(
+                    tr("استايلات جاهزة"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        StylePreset.TEAL to tr("تركوازي"),
+                        StylePreset.ROYAL_BLUE to tr("أزرق ملكي"),
+                        StylePreset.PURPLE to tr("بنفسجي"),
+                        StylePreset.WARM_ORANGE to tr("برتقالي دافئ"),
+                        StylePreset.EMERALD to tr("أخضر زمردي"),
+                        StylePreset.BURGUNDY to tr("أحمر عنابي"),
+                        StylePreset.GOLD to tr("ذهبي"),
+                        StylePreset.DARK to tr("داكن")
+                    ).forEach { (preset, label) ->
+                        FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            selected = appearance.preset == preset,
+                            onClick = { viewModel.saveStylePreset(preset) },
+                            leadingIcon = {
+                                Row(
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(2.dp)
+                                ) {
+                                    presetSwatches(preset).forEach { swatch ->
+                                        Box(
+                                            modifier = Modifier.size(10.dp)
+                                                .background(
+                                                    swatch,
+                                                    RoundedCornerShape(3.dp)
+                                                )
+                                        )
+                                    }
+                                }
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                // Live preview of the chosen style, font and icon size.
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp * appearance.density.factor),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        IconBadge(
+                            icon = Icons.Filled.Store,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr("معاينة الاستايل"),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                tr("هكذا سيظهر التطبيق بالاستايل المختار"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ) {
+                            Text(
+                                tr("بيع"),
+                                modifier = Modifier.padding(
+                                    horizontal = 14.dp, vertical = 7.dp
+                                ),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    tr("حجم الخط"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        FontScaleOption.SMALL to tr("صغير"),
+                        FontScaleOption.MEDIUM to tr("متوسط"),
+                        FontScaleOption.LARGE to tr("كبير")
+                    ).forEach { (option, label) ->
+                        FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            selected = appearance.fontScale == option,
+                            onClick = { viewModel.saveFontScale(option) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    tr("حجم الأيقونات"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        IconScaleOption.SMALL to tr("صغير"),
+                        IconScaleOption.MEDIUM to tr("متوسط"),
+                        IconScaleOption.LARGE to tr("كبير")
+                    ).forEach { (option, label) ->
+                        FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            selected = appearance.iconScale == option,
+                            onClick = { viewModel.saveIconScale(option) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    tr("كثافة العرض"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        DisplayDensity.COMPACT to tr("مضغوط"),
+                        DisplayDensity.COMFORTABLE to tr("مريح")
+                    ).forEach { (option, label) ->
+                        FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            selected = appearance.density == option,
+                            onClick = { viewModel.saveDisplayDensity(option) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    tr("شكل البطاقات"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        CardShapeOption.ROUNDED to tr("مستديرة"),
+                        CardShapeOption.SHARP to tr("حادة")
+                    ).forEach { (option, label) ->
+                        FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            selected = appearance.cardShape == option,
+                            onClick = { viewModel.saveCardShape(option) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    tr("ترتيب الشاشة الرئيسية"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        DashboardLayout.KPI_FIRST to tr("مؤشرات أولاً"),
+                        DashboardLayout.SALES_FIRST to tr("مبيعات أولاً"),
+                        DashboardLayout.COMPACT to tr("مختصر")
+                    ).forEach { (option, label) ->
+                        FilterChip(
+                            shape = RoundedCornerShape(MzRadius.pill),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            selected = appearance.dashboardLayout == option,
+                            onClick = { viewModel.saveDashboardLayout(option) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     tr("المظهر"),
                     fontWeight = FontWeight.Bold,

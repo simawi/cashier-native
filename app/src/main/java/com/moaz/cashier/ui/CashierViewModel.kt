@@ -53,6 +53,13 @@ import com.moaz.cashier.sync.MembershipFailureKind
 import com.moaz.cashier.sync.MembershipLookup
 import com.moaz.cashier.sync.ShopMembershipManager
 import com.moaz.cashier.sync.SyncResult
+import com.moaz.cashier.ui.theme.AppearanceSettings
+import com.moaz.cashier.ui.theme.CardShapeOption
+import com.moaz.cashier.ui.theme.DashboardLayout
+import com.moaz.cashier.ui.theme.DisplayDensity
+import com.moaz.cashier.ui.theme.FontScaleOption
+import com.moaz.cashier.ui.theme.IconScaleOption
+import com.moaz.cashier.ui.theme.StylePreset
 import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.util.ScaleBarcode
 import com.moaz.cashier.util.ScaleConfig
@@ -442,6 +449,151 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             showMessage(tr("تم حفظ الإعدادات"))
         }
     }
+
+    /** Appearance customization (v1.12.0), persisted in settings. */
+    val appearance: StateFlow<AppearanceSettings> = settingsMap
+        .map {
+            AppearanceSettings(
+                preset = when (it["style_preset"]) {
+                    "royal_blue" -> StylePreset.ROYAL_BLUE
+                    "purple" -> StylePreset.PURPLE
+                    "warm_orange" -> StylePreset.WARM_ORANGE
+                    "emerald" -> StylePreset.EMERALD
+                    "burgundy" -> StylePreset.BURGUNDY
+                    "gold" -> StylePreset.GOLD
+                    "dark" -> StylePreset.DARK
+                    // Removed presets (rose/sky/slate/coffee) fall back to teal.
+                    else -> StylePreset.TEAL
+                },
+                fontScale = when (it["font_scale"]) {
+                    "small" -> FontScaleOption.SMALL
+                    "large" -> FontScaleOption.LARGE
+                    else -> FontScaleOption.MEDIUM
+                },
+                iconScale = when (it["icon_scale"]) {
+                    "small" -> IconScaleOption.SMALL
+                    "large" -> IconScaleOption.LARGE
+                    else -> IconScaleOption.MEDIUM
+                },
+                density = if (it["display_density"] == "compact") {
+                    DisplayDensity.COMPACT
+                } else {
+                    DisplayDensity.COMFORTABLE
+                },
+                cardShape = if (it["card_shape"] == "sharp") {
+                    CardShapeOption.SHARP
+                } else {
+                    CardShapeOption.ROUNDED
+                },
+                dashboardLayout = when (it["dashboard_layout"]) {
+                    "sales_first" -> DashboardLayout.SALES_FIRST
+                    "compact" -> DashboardLayout.COMPACT
+                    else -> DashboardLayout.KPI_FIRST
+                }
+            )
+        }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            if (e is Exception) showRepoError(
+                e, tr("تعذّرت قراءة بيانات المحل")
+            )
+        }
+        .stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000),
+            AppearanceSettings()
+        )
+
+    fun saveStylePreset(preset: StylePreset) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            try {
+                repo.saveSetting(
+                    "style_preset",
+                    when (preset) {
+                        StylePreset.TEAL -> "teal"
+                        StylePreset.ROYAL_BLUE -> "royal_blue"
+                        StylePreset.PURPLE -> "purple"
+                        StylePreset.WARM_ORANGE -> "warm_orange"
+                        StylePreset.EMERALD -> "emerald"
+                        StylePreset.BURGUNDY -> "burgundy"
+                        StylePreset.GOLD -> "gold"
+                        StylePreset.DARK -> "dark"
+                    }
+                )
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ الاستايل — حاول مجدداً"))
+            }
+        }
+    }
+
+    fun saveFontScale(option: FontScaleOption) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            try {
+                repo.saveSetting(
+                    "font_scale",
+                    when (option) {
+                        FontScaleOption.SMALL -> "small"
+                        FontScaleOption.MEDIUM -> "medium"
+                        FontScaleOption.LARGE -> "large"
+                    }
+                )
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ حجم الخط — حاول مجدداً"))
+            }
+        }
+    }
+
+    fun saveIconScale(option: IconScaleOption) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            try {
+                repo.saveSetting(
+                    "icon_scale",
+                    when (option) {
+                        IconScaleOption.SMALL -> "small"
+                        IconScaleOption.MEDIUM -> "medium"
+                        IconScaleOption.LARGE -> "large"
+                    }
+                )
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر حفظ حجم الأيقونات — حاول مجدداً"))
+            }
+        }
+    }
+
+    private fun saveAppearance(key: String, value: String, error: String) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            try {
+                repo.saveSetting(key, value)
+            } catch (e: Exception) {
+                showRepoError(e, tr(error))
+            }
+        }
+    }
+
+    fun saveDisplayDensity(option: DisplayDensity) = saveAppearance(
+        "display_density",
+        if (option == DisplayDensity.COMPACT) "compact" else "comfortable",
+        "تعذّر حفظ كثافة العرض — حاول مجدداً"
+    )
+
+    fun saveCardShape(option: CardShapeOption) = saveAppearance(
+        "card_shape",
+        if (option == CardShapeOption.SHARP) "sharp" else "rounded",
+        "تعذّر حفظ شكل البطاقات — حاول مجدداً"
+    )
+
+    fun saveDashboardLayout(option: DashboardLayout) = saveAppearance(
+        "dashboard_layout",
+        when (option) {
+            DashboardLayout.KPI_FIRST -> "kpi_first"
+            DashboardLayout.SALES_FIRST -> "sales_first"
+            DashboardLayout.COMPACT -> "compact"
+        },
+        "تعذّر حفظ ترتيب الرئيسية — حاول مجدداً"
+    )
 
     fun saveThemeMode(mode: ThemeMode) {
         if (!isManager()) return

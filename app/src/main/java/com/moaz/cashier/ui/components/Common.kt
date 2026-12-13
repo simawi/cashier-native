@@ -99,6 +99,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.ui.theme.LocalDensityScale
+import com.moaz.cashier.ui.theme.LocalIconScale
 import com.moaz.cashier.ui.theme.MoneyStyle
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzElevation
@@ -322,7 +324,18 @@ fun AppCard(
         1.dp,
         MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     )
-    val shape = RoundedCornerShape(MzRadius.lg)
+    val shape = MaterialTheme.shapes.large
+    val densityScale = LocalDensityScale.current
+    val scaledPadding = PaddingValues(
+        start = contentPadding.calculateStartPadding(
+            androidx.compose.ui.platform.LocalLayoutDirection.current
+        ) * densityScale,
+        end = contentPadding.calculateEndPadding(
+            androidx.compose.ui.platform.LocalLayoutDirection.current
+        ) * densityScale,
+        top = contentPadding.calculateTopPadding() * densityScale,
+        bottom = contentPadding.calculateBottomPadding() * densityScale
+    )
     if (onClick == null) {
         Card(
             modifier = modifier,
@@ -331,7 +344,7 @@ fun AppCard(
             elevation = elevation,
             border = border
         ) {
-            Column(modifier = Modifier.padding(contentPadding)) { content() }
+            Column(modifier = Modifier.padding(scaledPadding)) { content() }
         }
     } else {
         val interactionSource = remember { MutableInteractionSource() }
@@ -348,7 +361,7 @@ fun AppCard(
             border = border,
             interactionSource = interactionSource
         ) {
-            Column(modifier = Modifier.padding(contentPadding)) { content() }
+            Column(modifier = Modifier.padding(scaledPadding)) { content() }
         }
     }
 }
@@ -581,7 +594,7 @@ fun PrimaryButton(
         onClick = onClick,
         enabled = enabled && !loading,
         modifier = modifier
-            .heightIn(min = if (compact) 44.dp else 56.dp)
+            .heightIn(min = if (compact) 40.dp else 48.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -618,7 +631,7 @@ fun PrimaryButton(
             )
             Spacer(modifier = Modifier.width(8.dp))
         } else if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 17.dp else 21.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size((if (compact) 16.dp else 19.dp) * LocalIconScale.current))
             Spacer(modifier = Modifier.width(if (compact) 4.dp else 8.dp))
         }
         Text(
@@ -649,7 +662,7 @@ fun SecondaryButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .heightIn(min = if (compact) 44.dp else 56.dp)
+            .heightIn(min = if (compact) 40.dp else 48.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -674,7 +687,7 @@ fun SecondaryButton(
         )
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 17.dp else 21.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size((if (compact) 16.dp else 19.dp) * LocalIconScale.current))
             Spacer(modifier = Modifier.width(if (compact) 4.dp else 8.dp))
         }
         Text(
@@ -784,9 +797,10 @@ fun IconBadge(
     iconSize: Dp = 20.dp
 ) {
     val readable = readableSemanticColor(color)
+    val scale = LocalIconScale.current
     Box(
         modifier = modifier
-            .size(size)
+            .size(size * scale)
             .clip(CircleShape)
             .background(
                 Brush.linearGradient(
@@ -802,7 +816,7 @@ fun IconBadge(
             imageVector = icon,
             contentDescription = null,
             tint = readable,
-            modifier = Modifier.size(iconSize)
+            modifier = Modifier.size(iconSize * scale)
         )
     }
 }
