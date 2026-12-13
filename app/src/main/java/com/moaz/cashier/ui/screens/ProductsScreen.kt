@@ -66,7 +66,6 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -113,6 +112,7 @@ import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.components.AppCard
+import com.moaz.cashier.ui.components.CompactActionFab
 import com.moaz.cashier.ui.components.EditorSheet
 import com.moaz.cashier.ui.components.AppTextField
 import com.moaz.cashier.ui.components.BarcodeScannerDialog
@@ -342,19 +342,14 @@ fun ProductsScreen(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             if (isManager && filtered.isNotEmpty()) {
-                ExtendedFloatingActionButton(
+                CompactActionFab(
+                    text = tr("منتج جديد"),
+                    icon = Icons.Filled.Add,
                     onClick = {
                         editing = null
                         showEditor = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = RoundedCornerShape(MzRadius.pill)
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(tr("منتج جديد"), maxLines = 1)
-                }
+                    }
+                )
             }
         }
     ) { padding ->
@@ -365,7 +360,7 @@ fun ProductsScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 16.dp,
-                bottom = 112.dp
+                bottom = 84.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

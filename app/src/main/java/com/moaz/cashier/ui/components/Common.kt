@@ -575,6 +575,57 @@ fun AppTextField(
     )
 }
 
+
+/**
+ * Compact floating action (v1.12.2): 44dp pill with small icon/label so
+ * list FABs (new product/customer/expense) no longer cover filters or
+ * list rows. Same primary colours and press feedback as PrimaryButton.
+ */
+@Composable
+fun CompactActionFab(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interactionSource)
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .height(44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        shape = RoundedCornerShape(MzRadius.pill),
+        interactionSource = interactionSource,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        ),
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = MzElevation.raised,
+            pressedElevation = MzElevation.card
+        )
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp * LocalIconScale.current)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 /** Primary action: logo blue, white bold text, optional icon, 56dp tall. */
 @Composable
 fun PrimaryButton(

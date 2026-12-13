@@ -1,3 +1,12 @@
+## v1.12.2
+
+- Compact list FABs: «منتج جديد» on Products shrunk from the default
+  56dp extended FAB to a shared 44dp pill (18dp icon, labelMedium,
+  tighter padding) so it no longer covers filter chips or list rows;
+  same compact FAB applied to «عميل جديد» (Customers) and «مصروف
+  جديد» (Expenses) after auditing them for the same crowding. List
+  bottom padding reduced 112dp to 84dp accordingly. Functions kept.
+
 ## v1.12.1
 
 - Urgent bottom-navigation fix: the v1.11.3 fixed 56dp total height
