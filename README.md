@@ -1,3 +1,16 @@
+## v1.12.1
+
+- Urgent bottom-navigation fix: the v1.11.3 fixed 56dp total height
+  included the system navigation-bar inset, so on 3-button navigation
+  icons/labels were clipped and hidden. Bottom bar is now a 64dp
+  content row above the inset (navigationBarsPadding once, inside the
+  coloured surface extending underneath), top bar stays compact 56dp,
+  and system contrast scrims are disabled so no white strip is painted
+  over the transparent system bars. Style settings from v1.12.0 kept.
+  Also fixes the v1.12.0 build failure: missing imports for the
+  `calculateStartPadding`/`calculateEndPadding` extension functions
+  used by AppCard density scaling in Common.kt.
+
 ## v1.12.0
 
 - Professional appearance customization inside Settings («تظبيط

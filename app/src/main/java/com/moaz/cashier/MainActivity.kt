@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -65,7 +66,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
@@ -169,6 +169,14 @@ class MainActivity : ComponentActivity() {
         // the black splash all keep readable icons. Content insets
         // are handled by the Material3 bars/Scaffolds below
         // (TopAppBar statusBars, NavigationBar navigationBars).
+        // No system contrast scrim: on 3-button navigation Android
+        // otherwise paints a white/grey strip over the transparent
+        // navigation bar (the "white edge" the owner reported),
+        // even though our bar colour already extends underneath.
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT
@@ -588,18 +596,27 @@ class MainActivity : ComponentActivity() {
                                     // Bottom bar only on Compact; wider
                                     // windows use the navigation rail.
                                     if (isCompact) {
-                                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface) {
-                                      Column {
-                                        NavigationBar(
-                                            // Surface extends under the
-                                            // transparent navigation bar;
-                                            // items sit above its inset.
-                                            windowInsets =
-                                                WindowInsets.navigationBars,
-                                            modifier = Modifier.height(56.dp),
-                                            containerColor =
-                                                MaterialTheme.colorScheme.surfaceContainerLow,
-                                            tonalElevation = 0.dp
+                                    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp, shadowElevation = 0.dp) {
+                                      // v1.12.1 root-cause fix: the old
+                                      // NavigationBar had a fixed total
+                                      // height of 56dp INCLUDING the
+                                      // system navigation-bar inset it
+                                      // pads internally, so on 3-button
+                                      // navigation (~48dp inset) only
+                                      // ~8dp remained and icons/labels
+                                      // were clipped/hidden. Now the
+                                      // 64dp content row sits ABOVE the
+                                      // inset (navigationBarsPadding
+                                      // once, inside the coloured
+                                      // Surface so its colour extends
+                                      // under the system bar with no
+                                      // white strip).
+                                      Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .navigationBarsPadding()
+                                                .height(64.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             tabs.forEach { tab ->
                                                 val selected =
@@ -672,7 +689,6 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                 )
                                             }
-                                        }
                                       }
                                     }
                                     }
