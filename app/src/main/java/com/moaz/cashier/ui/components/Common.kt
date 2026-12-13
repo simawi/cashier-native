@@ -580,7 +580,7 @@ fun PrimaryButton(
         onClick = onClick,
         enabled = enabled && !loading,
         modifier = modifier
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (compact) 44.dp else 56.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -616,13 +616,14 @@ fun PrimaryButton(
             )
             Spacer(modifier = Modifier.width(8.dp))
         } else if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp))
-            Spacer(modifier = Modifier.width(8.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 17.dp else 21.dp))
+            Spacer(modifier = Modifier.width(if (compact) 4.dp else 8.dp))
         }
         Text(
             text,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 2,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
@@ -637,7 +638,8 @@ fun SecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    contentColor: Color = MaterialTheme.colorScheme.primary
+    contentColor: Color = MaterialTheme.colorScheme.primary,
+    compact: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val scale = rememberPressScale(interactionSource)
@@ -652,6 +654,7 @@ fun SecondaryButton(
             },
         shape = RoundedCornerShape(MzRadius.xl),
         interactionSource = interactionSource,
+        contentPadding = if (compact) PaddingValues(horizontal = 6.dp, vertical = 4.dp) else ButtonDefaults.ContentPadding,
         border = BorderStroke(
             1.5.dp,
             if (enabled) {

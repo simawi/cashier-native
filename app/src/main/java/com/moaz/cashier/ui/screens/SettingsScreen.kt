@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Delete
@@ -3133,6 +3135,11 @@ private fun ShopLogoPicker(
     }
 }
 
+
+private fun openSupportLink(context: android.content.Context, url: String) {
+    try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (e: Exception) { }
+}
+
 /** Discreet developer info at the very bottom of Settings. */
 @Composable
 private fun AboutSection() {
@@ -3252,23 +3259,21 @@ private fun AboutSection() {
                 }
             )
         }
-        TextButton(onClick = {
-            try {
-                val intent = android.content.Intent(
-                    android.content.Intent.ACTION_DIAL,
-                    android.net.Uri.parse("tel:+249999699906")
-                )
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                // No dialer available; the number stays visible below.
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // WhatsApp support (v1.10.23)
+            IconButton(onClick = { openSupportLink(context, "https://wa.me/249999699906") }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Chat, contentDescription = tr("دعم واتساب"), tint = Color(0xFF25D366), modifier = Modifier.size(28.dp))
             }
-        }) {
-            Text(
-                tr("للتواصل والدعم: +249999699906"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            IconButton(onClick = { openSupportLink(context, "https://t.me/Mzth3Bot") }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Send, contentDescription = tr("دعم تيليجرام"), tint = Color(0xFF229ED9), modifier = Modifier.size(28.dp))
+            }
+            IconButton(onClick = { openSupportLink(context, "mailto:moazth3.0@gmail.com") }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.Email, contentDescription = tr("دعم بالبريد الإلكتروني"))
+            }
         }
+        Text("+249999699906", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("moazth3.0@gmail.com", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -1564,7 +1564,8 @@ fun CashierScreen(
                             modifier = Modifier.weight(1f),
                             enabled = invoicePrintSale != null ||
                                 invoiceSaleId != null,
-                            icon = Icons.Filled.PictureAsPdf
+                            icon = Icons.Filled.PictureAsPdf,
+                            compact = true
                         )
                         SecondaryButton(
                             text = tr("مشاركة"),
@@ -1578,7 +1579,8 @@ fun CashierScreen(
                             modifier = Modifier.weight(1f),
                             enabled = invoicePrintSale != null ||
                                 invoiceSaleId != null,
-                            icon = Icons.Filled.Share
+                            icon = Icons.Filled.Share,
+                            compact = true
                         )
                         SecondaryButton(
                             text = tr("نسخ"),
@@ -1592,7 +1594,8 @@ fun CashierScreen(
                                 viewModel.showMessage(tr("تم نسخ الفاتورة"))
                             },
                             modifier = Modifier.weight(1f),
-                            icon = Icons.Filled.ContentCopy
+                            icon = Icons.Filled.ContentCopy,
+                            compact = true
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
