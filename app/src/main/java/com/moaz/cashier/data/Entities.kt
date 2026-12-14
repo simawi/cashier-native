@@ -306,6 +306,7 @@ object SettingKeys {
     const val BASE_CURRENCY = "base_currency"
     const val SHOP_LOGO_PATH = "shop_logo_path"
     const val LANGUAGE = "language"
+    const val ACCOUNTING_JOURNAL = "accounting_manual_journal"
     // Business-type onboarding preset (v1.10.15), see BusinessType.kt.
     const val BUSINESS_TYPE = "business_type"
     const val SUGGESTED_CATEGORIES = "suggested_categories"

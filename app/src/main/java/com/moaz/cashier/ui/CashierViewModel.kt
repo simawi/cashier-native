@@ -188,6 +188,17 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // ---- Accounting (v1.13.0): derived from existing data, no DB change ----
+    val purchases = repo.observePurchases()
+        .catch { e -> if (e is CancellationException) throw e; if (e is Exception) showRepoError(e, tr("تعذّرت قراءة بيانات المحل")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val customerPayments = repo.payments
+        .catch { e -> if (e is CancellationException) throw e; if (e is Exception) showRepoError(e, tr("تعذّرت قراءة بيانات المحل")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val supplierPaymentsAll = repo.observeSupplierPayments()
+        .catch { e -> if (e is CancellationException) throw e; if (e is Exception) showRepoError(e, tr("تعذّرت قراءة بيانات المحل")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val lowStockProducts: StateFlow<List<Product>> = repo.lowStockProducts
         .catch { e ->
             if (e is CancellationException) throw e
@@ -271,6 +282,18 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** Manual accounting journal (JSON in settings; no DB migration). */
+    val accountingJournalJson: StateFlow<String> = settingsMap
+        .map { it[SettingKeys.ACCOUNTING_JOURNAL] ?: "" }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    fun saveAccountingJournal(json: String) {
+        viewModelScope.launch {
+            try { repo.saveSetting(SettingKeys.ACCOUNTING_JOURNAL, json) }
+            catch (e: Exception) { showRepoError(e, tr("تعذّر حفظ القيد — حاول مجدداً")) }
+        }
+    }
 
     /** Saved language setting: "auto" (default, follows device) or a code. */
     val language: StateFlow<String> = settingsMap

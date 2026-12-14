@@ -1778,6 +1778,11 @@ class CashierRepository(private val db: AppDatabase) {
     fun observePurchases(): Flow<List<Purchase>> =
         db.purchaseDao().getAllDesc()
 
+    val payments: Flow<List<Payment>> = db.paymentDao().getAllDesc()
+
+    fun observeSupplierPayments(): Flow<List<SupplierPayment>> =
+        db.purchaseDao().allSupplierPayments()
+
     fun variantsForProduct(productId: Long): Flow<List<ProductVariant>> =
         db.variantDao().getByProduct(productId)
 

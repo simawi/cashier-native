@@ -126,6 +126,7 @@ import com.moaz.cashier.ui.screens.CheckingMembershipScreen
 import com.moaz.cashier.ui.screens.ManagerSetupScreen
 import com.moaz.cashier.ui.screens.ProductsScreen
 import com.moaz.cashier.ui.screens.ReportsScreen
+import com.moaz.cashier.ui.screens.AccountingScreen
 import com.moaz.cashier.ui.screens.SalesHistoryScreen
 import com.moaz.cashier.ui.screens.ShiftScreen
 import com.moaz.cashier.ui.screens.SettingsScreen
@@ -314,7 +315,7 @@ class MainActivity : ComponentActivity() {
                             // for employees below.
                             LaunchedEffect(isManager, currentRoute) {
                                 if (!isManager && currentRoute in
-                                    listOf("expenses", "reports", "settings")
+                                    listOf("expenses", "reports", "settings", "accounting")
                                 ) {
                                     navController.navigate("home") {
                                         popUpTo("home") { inclusive = true }
@@ -947,7 +948,10 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                         composable("reports") {
-                                            ReportsScreen(viewModel)
+                                            ReportsScreen(viewModel, onOpenAccounting = { navigateTo("accounting") })
+                                        }
+                                        composable("accounting") {
+                                            AccountingScreen(viewModel, onBack = { navigateTo("reports") })
                                         }
                                         composable("settings") {
                                             SettingsScreen(viewModel)

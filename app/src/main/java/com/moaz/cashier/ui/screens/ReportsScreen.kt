@@ -99,7 +99,7 @@ private fun warningColor(): Color =
 
 /** Reports — manager only, with KPI cards, chart and ranked top sellers. */
 @Composable
-fun ReportsScreen(viewModel: CashierViewModel) {
+fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}) {
     val currentUser by viewModel.currentUser.collectAsState()
     if (currentUser?.isManager != true) {
         Box(
@@ -173,6 +173,10 @@ fun ReportsScreen(viewModel: CashierViewModel) {
                     )
                 }
             )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(onClick = onOpenAccounting, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("المحاسبة — شجرة الحسابات والقيود والميزان"))
+            }
             Spacer(modifier = Modifier.height(14.dp))
             Surface(
                 shape = RoundedCornerShape(MzRadius.lg),

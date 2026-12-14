@@ -251,6 +251,9 @@ interface ExpenseDao {
 
 @Dao
 interface PaymentDao {
+    @Query("SELECT * FROM payments ORDER BY createdAt DESC")
+    fun getAllDesc(): Flow<List<Payment>>
+
     @Query("SELECT * FROM payments WHERE customerId = :customerId ORDER BY createdAt DESC")
     fun getByCustomer(customerId: Long): Flow<List<Payment>>
 
@@ -761,6 +764,9 @@ interface PurchaseDao {
             "ORDER BY createdAt DESC"
     )
     fun paymentsBySupplier(supplierId: Long): Flow<List<SupplierPayment>>
+
+    @Query("SELECT * FROM supplier_payments ORDER BY createdAt DESC")
+    fun allSupplierPayments(): Flow<List<SupplierPayment>>
 
     @Insert
     suspend fun insertPayment(payment: SupplierPayment): Long
