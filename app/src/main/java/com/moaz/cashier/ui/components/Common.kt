@@ -474,12 +474,14 @@ fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth().heightIn(min = 60.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = if (compact) 46.dp else 60.dp),
+        textStyle = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
         placeholder = {
             Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },

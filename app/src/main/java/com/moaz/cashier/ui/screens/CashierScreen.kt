@@ -1831,7 +1831,8 @@ private fun ProductsPane(
                     value = query,
                     onValueChange = onQueryChange,
                     placeholder = tr("ابحث بالاسم أو الباركود…"),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    compact = true
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
@@ -1839,7 +1840,7 @@ private fun ProductsPane(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(MzRadius.lg))
                         .clickable { onShowScanner() }
                 ) {
@@ -3207,12 +3208,12 @@ private fun CartSummaryBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(32.dp)
                     .clip(RoundedCornerShape(MzRadius.md))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center
@@ -3229,8 +3230,8 @@ private fun CartSummaryBar(
                         contentColor = Color.White,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .heightIn(min = 21.dp)
-                            .widthIn(min = 21.dp)
+                            .heightIn(min = 18.dp)
+                            .widthIn(min = 18.dp)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -3249,17 +3250,17 @@ private fun CartSummaryBar(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     if (itemCount == 0) tr("السلة فارغة") else tr("إجمالي السلة"),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 MoneyText(
                     totalMinor,
                     currency,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 2
                 )
             }
