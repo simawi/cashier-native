@@ -69,12 +69,19 @@ private val ACCOUNTS = listOf(
     Account("1010", "البنك والتحويلات", "أصول"),
     Account("1100", "ذمم العملاء", "أصول"),
     Account("1200", "المخزون", "أصول"),
+    Account("1300", "الأصول الثابتة", "أصول"),
+    Account("1310", "مجمع الإهلاك", "أصول"),
     Account("2000", "ذمم الموردين", "خصوم"),
+    Account("2100", "رواتب مستحقة", "خصوم"),
+    Account("2200", "ضرائب مستحقة", "خصوم"),
     Account("3000", "رأس المال", "حقوق ملكية"),
     Account("3100", "الأرباح المحتجزة", "حقوق ملكية"),
     Account("4000", "إيرادات المبيعات", "إيرادات"),
     Account("5000", "تكلفة البضاعة المباعة", "مصروفات"),
-    Account("5100", "المصروفات التشغيلية", "مصروفات")
+    Account("5100", "المصروفات التشغيلية", "مصروفات"),
+    Account("5200", "مصروف الإهلاك", "مصروفات"),
+    Account("5300", "الرواتب والأجور", "مصروفات"),
+    Account("5400", "مصروف الضرائب", "مصروفات")
 )
 
 private fun accountName(code: String): String =
@@ -110,6 +117,16 @@ private fun manualToJson(entries: List<JournalEntry>): String {
     return arr.toString()
 }
 
+private fun moduleRoot(json: String): JSONObject =
+    try { if (json.isBlank()) JSONObject() else JSONObject(json) } catch (e: Exception) { JSONObject() }
+private fun JSONObject.arr(key: String): JSONArray = optJSONArray(key) ?: JSONArray()
+private fun monthDiff(from: Long, to: Long): Int {
+    val a = java.util.Calendar.getInstance().apply { timeInMillis = from }
+    val b = java.util.Calendar.getInstance().apply { timeInMillis = to }
+    return ((b.get(java.util.Calendar.YEAR) - a.get(java.util.Calendar.YEAR)) * 12 +
+        b.get(java.util.Calendar.MONTH) - a.get(java.util.Calendar.MONTH)).coerceAtLeast(0)
+}
+
 @Composable
 fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -> Unit, onBack: () -> Unit) {
     val sales by viewModel.sales.collectAsState()
@@ -122,10 +139,16 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     val returns by viewModel.returns.collectAsState()
     val returnItems by viewModel.accountingReturnItems.collectAsState()
     val manualJson by viewModel.accountingJournalJson.collectAsState()
+    val modulesJson by viewModel.accountingModulesJson.collectAsState()
+    val modules = remember(modulesJson) { moduleRoot(modulesJson) }
+    fun saveModules(mutator: (JSONObject) -> Unit) {
+        val copy = moduleRoot(modules.toString()); mutator(copy)
+        viewModel.saveAccountingModules(copy.toString())
+    }
     val currency by viewModel.baseCurrency.collectAsState()
 
     val manual = remember(manualJson) { parseManual(manualJson) }
-    val entries = remember(sales, saleItems, returns, returnItems, expenses, purchases, customerPayments, supplierPayments, products, manual) {
+    val entries = remember(sales, saleItems, returns, returnItems, expenses, purchases, customerPayments, supplierPayments, products, manual, modulesJson) {
         val list = mutableListOf<JournalEntry>()
         val costBySale = saleItems.groupBy { it.saleId }
             .mapValues { (_, items) -> items.sumOf {
@@ -190,6 +213,47 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             list += JournalEntry("spay-${p.id}", p.createdAt, tr("سداد لمورد"),
                 listOf(JournalLine("2000", p.amountMinor, 0), JournalLine(acc, 0, p.amountMinor)))
         }
+        // Fixed assets, payroll and tax records (stored as JSON in
+        // settings; entries derived deterministically, never double-posted).
+        val assets = modules.arr("assets")
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            val cost = a.optLong("cost"); if (cost <= 0) continue
+            val at = a.optLong("at"); val pay = a.optString("pay", "1000")
+            list += JournalEntry("asset-" + a.optString("id"), at,
+                tr("شراء أصل ثابت") + ": " + a.optString("name"),
+                listOf(JournalLine("1300", cost, 0), JournalLine(pay, 0, cost)))
+            val life = a.optInt("life", 60).coerceAtLeast(1)
+            val months = minOf(monthDiff(at, System.currentTimeMillis()), life)
+            val monthly = cost / life
+            for (m in 1..months) {
+                val amount = if (m == life) cost - monthly * (life - 1) else monthly
+                if (amount > 0) list += JournalEntry(
+                    "depr-" + a.optString("id") + "-" + m, at + m * 2592000000L,
+                    tr("إهلاك") + ": " + a.optString("name"),
+                    listOf(JournalLine("5200", amount, 0), JournalLine("1310", 0, amount)))
+            }
+        }
+        val payroll = modules.arr("payroll")
+        for (i in 0 until payroll.length()) {
+            val r = payroll.optJSONObject(i) ?: continue
+            val gross = r.optLong("gross"); if (gross <= 0) continue
+            val ded = r.optLong("ded").coerceIn(0, gross); val net = gross - ded
+            val lines = mutableListOf(JournalLine("5300", gross, 0))
+            if (net > 0) lines += JournalLine(if (r.optBoolean("paid", true)) "1000" else "2100", 0, net)
+            if (ded > 0) lines += JournalLine("2200", 0, ded)
+            list += JournalEntry("pay-" + r.optString("id"), r.optLong("at"),
+                tr("راتب") + ": " + r.optString("name"), lines)
+        }
+        val taxes = modules.arr("taxes")
+        for (i in 0 until taxes.length()) {
+            val r = taxes.optJSONObject(i) ?: continue
+            val amount = r.optLong("amount"); if (amount <= 0) continue
+            list += JournalEntry("tax-" + r.optString("id"), r.optLong("at"),
+                tr("ضريبة") + ": " + r.optString("name") + " (" + r.optString("country") + ")",
+                listOf(JournalLine("5400", amount, 0),
+                    JournalLine(if (r.optBoolean("paid")) "1000" else "2200", 0, amount)))
+        }
         // Reconcile the inventory account to stock actually on hand.
         // Stock that existed before recorded purchases (or count
         // adjustments) is opening capital, so inventory never shows
@@ -218,7 +282,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
 
     var ledgerAccount by remember { mutableStateOf("1000") }
     var showAdd by remember { mutableStateOf(false) }
-    val tabs = listOf("شجرة الحسابات", "القيود اليومية", "الأستاذ", "ميزان المراجعة", "قائمة الدخل", "الميزانية")
+    var module by remember { mutableStateOf(0) }
+    var showModuleAdd by remember { mutableStateOf(false) }
+    val tabs = listOf("شجرة الحسابات", "القيود اليومية", "الأستاذ", "ميزان المراجعة", "قائمة الدخل", "الميزانية", "الوحدات")
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -364,12 +430,16 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 val revenue = -balance("4000")
                 val cogs = balance("5000")
                 val opex = balance("5100")
-                val net = revenue - cogs - opex
+                val depr = balance("5200"); val salaries = balance("5300"); val taxExp = balance("5400")
+                val net = revenue - cogs - opex - depr - salaries - taxExp
                 AppCard(Modifier.fillMaxWidth()) {
                     listOf(
                         tr("إيرادات المبيعات") to revenue,
                         tr("تكلفة البضاعة المباعة") to -cogs,
                         tr("المصروفات التشغيلية") to -opex,
+                        tr("مصروف الإهلاك") to -depr,
+                        tr("الرواتب والأجور") to -salaries,
+                        tr("مصروف الضرائب") to -taxExp,
                         tr("صافي الربح") to net
                     ).forEach { (label, v) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -383,18 +453,22 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            else -> item {
+            5 -> item {
                 val inventory = balance("1200")
-                val assets = balance("1000") + balance("1010") + balance("1100") + inventory
-                val liabilities = -balance("2000")
+                val fixedNet = balance("1300") + balance("1310")
+                val assets = balance("1000") + balance("1010") + balance("1100") + inventory + fixedNet
+                val liabilities = -balance("2000") - balance("2100") - balance("2200")
                 AppCard(Modifier.fillMaxWidth()) {
                     listOf(
                         tr("الصندوق") to balance("1000"),
                         tr("البنك والتحويلات") to balance("1010"),
                         tr("ذمم العملاء") to balance("1100"),
                         tr("المخزون بسعر التكلفة") to inventory,
+                        tr("الأصول الثابتة بعد الإهلاك") to fixedNet,
                         tr("إجمالي الأصول") to assets,
-                        tr("ذمم الموردين") to liabilities,
+                        tr("ذمم الموردين") to -balance("2000"),
+                        tr("رواتب مستحقة") to -balance("2100"),
+                        tr("ضرائب مستحقة") to -balance("2200"),
                         tr("صافي الأصول (حقوق الملكية)") to (assets - liabilities)
                     ).forEach { (label, v) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -403,7 +477,223 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     }
                 }
             }
+
+            else -> {
+                item {
+                    val names = listOf("الأصول والإهلاك", "الرواتب", "الضرائب", "الموازنات ومراكز التكلفة", "الفترات المالية")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        names.forEachIndexed { i, n ->
+                            FilterChip(selected = module == i, onClick = { module = i }, label = { Text(tr(n)) })
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (module < 4) Button(onClick = { showModuleAdd = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = null); Text(tr("إضافة"))
+                    }
+                }
+                when (module) {
+                    0 -> {
+                        val arr = modules.arr("assets")
+                        if (arr.length() == 0) item { Text(tr("لا توجد أصول ثابتة بعد")) }
+                        items((0 until arr.length()).map { arr.optJSONObject(it) }) { a ->
+                            if (a != null) AppCard(Modifier.fillMaxWidth()) {
+                                val cost = a.optLong("cost"); val life = a.optInt("life", 60).coerceAtLeast(1)
+                                val months = minOf(monthDiff(a.optLong("at"), System.currentTimeMillis()), life)
+                                val accum = cost * months / life
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(a.optString("name"), fontWeight = FontWeight.Bold)
+                                        Text(tr("العمر بالشهور") + ": " + life + " • " + tr("إهلاك متراكم") + " " + months + "/" + life,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        MoneyText(cost - accum, currency)
+                                        Text(tr("القيمة الدفترية"), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    IconButton(onClick = { saveModules { root ->
+                                        val old = root.arr("assets"); val kept = JSONArray()
+                                        for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != a.optString("id")) kept.put(old.get(j))
+                                        root.put("assets", kept) } }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
+                                }
+                            }
+                        }
+                    }
+                    1 -> {
+                        val arr = modules.arr("payroll")
+                        if (arr.length() == 0) item { Text(tr("لا توجد رواتب مسجلة بعد")) }
+                        items((0 until arr.length()).map { arr.optJSONObject(it) }) { r ->
+                            if (r != null) AppCard(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(r.optString("name"), fontWeight = FontWeight.Bold)
+                                        Text(if (r.optBoolean("paid", true)) tr("مدفوع") else tr("مستحق"),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    MoneyText(r.optLong("gross") - r.optLong("ded"), currency)
+                                    IconButton(onClick = { saveModules { root ->
+                                        val old = root.arr("payroll"); val kept = JSONArray()
+                                        for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
+                                        root.put("payroll", kept) } }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        val arr = modules.arr("taxes")
+                        item { Text(tr("ضرائب قابلة للتخصيص حسب الدولة: سجّل الاسم والدولة والنسبة والمبلغ، ويُقيّد تلقائياً."),
+                            style = MaterialTheme.typography.bodySmall) }
+                        if (arr.length() == 0) item { Text(tr("لا توجد ضرائب مسجلة بعد")) }
+                        items((0 until arr.length()).map { arr.optJSONObject(it) }) { r ->
+                            if (r != null) AppCard(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(r.optString("name") + " • " + r.optString("country"), fontWeight = FontWeight.Bold)
+                                        Text(r.optString("rate") + "% • " + if (r.optBoolean("paid")) tr("مدفوع") else tr("مستحق"),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    MoneyText(r.optLong("amount"), currency)
+                                    IconButton(onClick = { saveModules { root ->
+                                        val old = root.arr("taxes"); val kept = JSONArray()
+                                        for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
+                                        root.put("taxes", kept) } }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        val arr = modules.arr("budgets")
+                        if (arr.length() == 0) item { Text(tr("لا توجد موازنات بعد")) }
+                        items((0 until arr.length()).map { arr.optJSONObject(it) }) { r ->
+                            if (r != null) AppCard(Modifier.fillMaxWidth()) {
+                                val budget = r.optLong("amount")
+                                val actual = when (r.optString("account")) {
+                                    "5300" -> balance("5300"); "5200" -> balance("5200")
+                                    "5400" -> balance("5400"); else -> balance("5100") }
+                                Column {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(r.optString("name"), fontWeight = FontWeight.Bold)
+                                            Text(tr("مركز تكلفة") + ": " + r.optString("center") + " • " + accountName(r.optString("account", "5100")),
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        IconButton(onClick = { saveModules { root ->
+                                            val old = root.arr("budgets"); val kept = JSONArray()
+                                            for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
+                                            root.put("budgets", kept) } }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
+                                    }
+                                    Row(Modifier.fillMaxWidth()) {
+                                        Text(tr("الموازنة") + ": ", Modifier.weight(1f)); MoneyText(budget, currency)
+                                    }
+                                    Row(Modifier.fillMaxWidth()) {
+                                        Text(tr("الفعلي") + ": ", Modifier.weight(1f)); MoneyText(actual, currency)
+                                    }
+                                    Row(Modifier.fillMaxWidth()) {
+                                        Text(tr("المتبقي") + ": ", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                                        MoneyText(budget - actual, currency)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> item {
+                        val startMonth = modules.optInt("fiscalStartMonth", 1).coerceIn(1, 12)
+                        val closedUntil = modules.optLong("closedUntil", 0L)
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Text(tr("السنة المالية والفترات"), fontWeight = FontWeight.Bold)
+                            Text(tr("شهر بداية السنة المالية") + ": " + startMonth)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (1..12).forEach { m ->
+                                    FilterChip(selected = startMonth == m,
+                                        onClick = { saveModules { it.put("fiscalStartMonth", m) } },
+                                        label = { Text(m.toString()) })
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(if (closedUntil > 0) tr("مقفلة حتى") + " " +
+                                SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date(closedUntil))
+                                else tr("لا توجد فترة مقفلة"))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { saveModules { it.put("closedUntil", System.currentTimeMillis()) } }) {
+                                    Text(tr("إقفال حتى اليوم")) }
+                                OutlinedButton(onClick = { saveModules { it.put("closedUntil", 0L) } }) {
+                                    Text(tr("إعادة فتح")) }
+                            }
+                            Text(tr("الإقفال علامة تنظيمية للفترة؛ القيود التلقائية من عمليات المحل لا تُحذف."),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showModuleAdd) {
+        var name by remember { mutableStateOf("") }
+        var amount by remember { mutableStateOf("") }
+        var extra by remember { mutableStateOf("") }
+        var paid by remember { mutableStateOf(true) }
+        var error by remember { mutableStateOf("") }
+        val titles = listOf("أصل ثابت", "راتب موظف", "ضريبة", "موازنة")
+        AlertDialog(
+            onDismissRequest = { showModuleAdd = false },
+            title = { Text(tr(titles.getOrElse(module) { "إضافة" })) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text(tr("الاسم")) }, singleLine = true)
+                    OutlinedTextField(amount, { amount = it },
+                        label = { Text(tr(if (module == 1) "الراتب الإجمالي" else "المبلغ")) }, singleLine = true)
+                    OutlinedTextField(extra, { extra = it },
+                        label = { Text(tr(when (module) {
+                            0 -> "العمر بالشهور"; 1 -> "الاستقطاعات"
+                            2 -> "الدولة والنسبة (مثال: السودان 15)"; else -> "مركز التكلفة" })) },
+                        singleLine = true)
+                    if (module == 1 || module == 2) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = paid, onClick = { paid = true }, label = { Text(tr("مدفوع")) })
+                        FilterChip(selected = !paid, onClick = { paid = false }, label = { Text(tr("مستحق")) })
+                    }
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val minor = MoneyMath.parse(amount, currency.digits)
+                    if (name.isBlank() || minor == null || minor <= 0) {
+                        error = tr("أدخل الاسم ومبلغاً صحيحاً أكبر من صفر")
+                    } else {
+                        val now = System.currentTimeMillis()
+                        saveModules { root ->
+                            when (module) {
+                                0 -> root.put("assets", root.arr("assets").put(JSONObject()
+                                    .put("id", "a$now").put("name", name).put("cost", minor)
+                                    .put("life", extra.toIntOrNull()?.coerceIn(1, 600) ?: 60)
+                                    .put("pay", "1000").put("at", now)))
+                                1 -> root.put("payroll", root.arr("payroll").put(JSONObject()
+                                    .put("id", "p$now").put("name", name).put("gross", minor)
+                                    .put("ded", MoneyMath.parse(extra, currency.digits) ?: 0L)
+                                    .put("paid", paid).put("at", now)))
+                                2 -> {
+                                    val parts = extra.trim().split(" ")
+                                    root.put("taxes", root.arr("taxes").put(JSONObject()
+                                        .put("id", "t$now").put("name", name)
+                                        .put("country", parts.dropLast(1).joinToString(" ").ifBlank { extra })
+                                        .put("rate", parts.lastOrNull() ?: "")
+                                        .put("amount", minor).put("paid", paid).put("at", now)))
+                                }
+                                else -> root.put("budgets", root.arr("budgets").put(JSONObject()
+                                    .put("id", "b$now").put("name", name).put("amount", minor)
+                                    .put("center", extra.ifBlank { tr("عام") }).put("account", "5100").put("at", now)))
+                            }
+                        }
+                        showModuleAdd = false
+                    }
+                }) { Text(tr("حفظ")) }
+            },
+            dismissButton = { OutlinedButton(onClick = { showModuleAdd = false }) { Text(tr("إلغاء")) } }
+        )
     }
 
     if (showAdd) {

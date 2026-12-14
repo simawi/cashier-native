@@ -294,6 +294,18 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         .map { it[SettingKeys.ACCOUNTING_JOURNAL] ?: "" }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
+    val accountingModulesJson: StateFlow<String> = settingsMap
+        .map { it[SettingKeys.ACCOUNTING_MODULES] ?: "" }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    fun saveAccountingModules(json: String) {
+        if (!isManager()) return
+        viewModelScope.launch {
+            try { repo.saveSetting(SettingKeys.ACCOUNTING_MODULES, json) }
+            catch (e: Exception) { showRepoError(e, tr("تعذّر حفظ بيانات المحاسبة — حاول مجدداً")) }
+        }
+    }
+
     fun saveAccountingJournal(json: String) {
         if (!isManager()) return
         viewModelScope.launch {
