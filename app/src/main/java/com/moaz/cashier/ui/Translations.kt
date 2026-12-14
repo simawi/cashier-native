@@ -154,6 +154,8 @@ object Translations {
         "الفئة" to "Category",
         "الكاشير" to "Cashier",
         "الكل" to "All",
+        "الأدوات والفلاتر" to "Tools and filters",
+        "إخفاء الأدوات والفلاتر" to "Hide tools and filters",
         "الكل (%s)" to "All (%s)",
         "الكمية المباعة: %s" to "Quantity sold: %s",
         "المبلغ" to "Amount",

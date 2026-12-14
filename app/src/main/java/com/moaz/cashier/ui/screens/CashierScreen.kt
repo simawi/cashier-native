@@ -10,6 +10,8 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -17,6 +19,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +61,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Payments
@@ -102,6 +107,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -1707,6 +1713,11 @@ private fun ProductsPane(
     // product grid keeps a usable height.
     BoxWithConstraints(modifier = modifier) {
     val shortHeight = maxHeight < 520.dp
+    // POS curtain (v1.12.5): tools/filters start folded so more
+    // products show; drag the handle down (or tap it) to expand,
+    // drag up to fold. Search + scanner always stay visible.
+    var headerExpanded by rememberSaveable { mutableStateOf(false) }
+    val showExtras = headerExpanded && !shortHeight
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.padding(
@@ -1714,7 +1725,12 @@ private fun ProductsPane(
                 top = if (shortHeight) 6.dp else 8.dp
             )
         ) {
-            if (!shortHeight) {
+            AnimatedVisibility(
+                visible = showExtras,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+            Column {
             ScreenHeader(
                 title = tr("نقطة البيع"),
                 subtitle = null,
@@ -1809,6 +1825,7 @@ private fun ProductsPane(
             }
             Spacer(modifier = Modifier.height(6.dp))
             }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SearchField(
                     value = query,
@@ -1835,7 +1852,12 @@ private fun ProductsPane(
                     }
                 }
             }
-            if (!shortHeight) {
+            AnimatedVisibility(
+                visible = showExtras,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+            Column {
             Spacer(modifier = Modifier.height(2.dp))
             TextButton(
                 onClick = onManualBarcode,
@@ -1848,7 +1870,6 @@ private fun ProductsPane(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(tr("إدخال باركود أو كود ميزان يدوياً"))
-            }
             }
             if (categories.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
@@ -1871,6 +1892,51 @@ private fun ProductsPane(
                         )
                     }
                 }
+            }
+            }
+            }
+            // Curtain handle: tap or drag down/up to expand/fold.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 34.dp)
+                    .clip(RoundedCornerShape(MzRadius.pill))
+                    .clickable { headerExpanded = !headerExpanded }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { change, dragAmount ->
+                            change.consume()
+                            if (dragAmount > 6f) headerExpanded = true
+                            if (dragAmount < -6f) headerExpanded = false
+                        }
+                    }
+                    .padding(vertical = 4.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.width(44.dp).height(4.dp)
+                ) {}
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    tr(
+                        if (headerExpanded) "إخفاء الأدوات والفلاتر"
+                        else "الأدوات والفلاتر"
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Icon(
+                    if (headerExpanded) Icons.Filled.ExpandLess
+                    else Icons.Filled.ExpandMore,
+                    contentDescription = tr(
+                        if (headerExpanded) "إخفاء الأدوات والفلاتر"
+                        else "الأدوات والفلاتر"
+                    ),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
