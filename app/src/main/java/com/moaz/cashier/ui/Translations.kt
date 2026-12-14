@@ -19,7 +19,7 @@ object Translations {
         "تغيير عملة التطبيق" to "Change app currency",
         "عملة التطبيق للبيع والشراء في كل الأقسام" to "App currency for buying and selling in all sections",
         "عملة التطبيق الحالية — نقطة البيع والسلة والفواتير والمنتجات والتقارير والعملاء" to "Current app currency — POS, cart, invoices, products, reports and customers",
-        "الترجمة الكاملة حالياً بالعربية والإنجليزية؛ باقي اللغات تُحفظ ويتغير اتجاه الواجهة، وتظهر النصوص بالإنجليزية حتى تكتمل ترجمتها." to "Full translation is currently Arabic and English; other languages are saved and change the layout direction, with text shown in English until their translation is complete.",
+        "العربية والإنجليزية مترجمتان بالكامل. الفرنسية والإسبانية والبرتغالية والألمانية والتركية والأردية والفارسية والهندية والصينية والروسية والأمهرية والسواحيلية مترجمة للواجهة الأساسية، وما لم يُترجم بعد يظهر بالإنجليزية. باقي اللغات تُحفظ مع اتجاه الواجهة حتى تصل ترجمتها." to "Arabic and English are fully translated. French, Spanish, Portuguese, German, Turkish, Urdu, Persian, Hindi, Chinese, Russian, Amharic and Swahili cover the core interface; anything not yet translated shows in English. Other languages are saved with their layout direction until translated.",
         "رقم" to "NO.",
         "اختر صورة JPG أو PNG وحاول مجدداً" to "Choose a JPG or PNG image and try again",
         "والوزن وكود الخصم لا تُحفظ في الفاتورة " to "weight and promo code are not saved in the held ",

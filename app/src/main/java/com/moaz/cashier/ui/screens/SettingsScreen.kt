@@ -766,7 +766,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         else (currentLang?.nativeName ?: language) + "  •  " + language.uppercase()
                     )
                 }
-                Text(tr("الترجمة الكاملة حالياً بالعربية والإنجليزية؛ باقي اللغات تُحفظ ويتغير اتجاه الواجهة، وتظهر النصوص بالإنجليزية حتى تكتمل ترجمتها."),
+                Text(tr("العربية والإنجليزية مترجمتان بالكامل. الفرنسية والإسبانية والبرتغالية والألمانية والتركية والأردية والفارسية والهندية والصينية والروسية والأمهرية والسواحيلية مترجمة للواجهة الأساسية، وما لم يُترجم بعد يظهر بالإنجليزية. باقي اللغات تُحفظ مع اتجاه الواجهة حتى تصل ترجمتها."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (showLanguages) {
                     var query by remember { mutableStateOf("") }

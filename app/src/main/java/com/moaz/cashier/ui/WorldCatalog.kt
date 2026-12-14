@@ -44,55 +44,20 @@ object WorldCatalog {
             } catch (e: Exception) { opt }
         }
 
-    /**
-     * Arabic varieties named in Arabic itself. Android often has no
-     * native display name for these codes and falls back to English
-     * ("Algerian Arabic"), which broke the "each language in its own
-     * language" rule and hid that they apply the Arabic UI.
-     */
-    private val arabicVarieties: Map<String, Pair<String, String>> = mapOf(
-        "ar" to ("العربية" to "Arabic"),
-        "arb" to ("العربية الفصحى" to "Standard Arabic"),
-        "abv" to ("العربية البحرانية" to "Baharna Arabic"),
-        "acm" to ("العربية العراقية" to "Mesopotamian Arabic"),
-        "acw" to ("العربية الحجازية" to "Hijazi Arabic"),
-        "acx" to ("العربية العُمانية" to "Omani Arabic"),
-        "adf" to ("العربية الظفارية" to "Dhofari Arabic"),
-        "aec" to ("العربية الصعيدية" to "Saidi Arabic"),
-        "afb" to ("العربية الخليجية" to "Gulf Arabic"),
-        "ajp" to ("العربية الشامية الجنوبية" to "South Levantine Arabic"),
-        "apc" to ("العربية الشامية الشمالية" to "North Levantine Arabic"),
-        "apd" to ("العربية السودانية" to "Sudanese Arabic"),
-        "arq" to ("العربية الجزائرية" to "Algerian Arabic"),
-        "ars" to ("العربية النجدية" to "Najdi Arabic"),
-        "ary" to ("العربية المغربية" to "Moroccan Arabic"),
-        "arz" to ("العربية المصرية" to "Egyptian Arabic"),
-        "auz" to ("العربية الأوزبكية" to "Uzbeki Arabic"),
-        "avl" to ("العربية البدوية الشرقية" to "Eastern Egyptian Bedawi Arabic"),
-        "ayh" to ("العربية الحضرمية" to "Hadrami Arabic"),
-        "ayl" to ("العربية الليبية" to "Libyan Arabic"),
-        "ayn" to ("العربية الصنعانية" to "Sanaani Arabic"),
-        "ayp" to ("العربية الشامية الشمالية العراقية" to "North Mesopotamian Arabic"),
-        "bbz" to ("العربية الكريولية البابالية" to "Babalia Creole Arabic"),
-        "pga" to ("العربية الكريولية السودانية" to "Sudanese Creole Arabic"),
-        "shu" to ("العربية التشادية" to "Chadian Arabic"),
-        "ssh" to ("العربية الشحية" to "Shihhi Arabic")
-    )
-
     val languages: List<LanguageOption> by lazy {
+        // One Arabic only («العربية») for every Arab country — no
+        // dialect duplicates (arq, apd, arz, …) in the picker. A
+        // previously saved dialect code still resolves to Arabic UI
+        // via AppLanguage.arabicCodes.
         val fromSystem = Locale.getISOLanguages().mapNotNull { code ->
+            if (code != "ar" && AppLanguage.isArabicCode(code)) return@mapNotNull null
             val loc = Locale.forLanguageTag(code)
             val native = loc.getDisplayLanguage(loc)
             if (native.isBlank() || native == code) null
             else LanguageOption(code, native.replaceFirstChar { it.titlecase(loc) },
                 loc.getDisplayLanguage(Locale.ENGLISH))
         }
-        // Arabic varieties are always present with Arabic native names,
-        // even when the device ISO list omits a dialect code.
-        val arabic = arabicVarieties.map { (code, names) ->
-            LanguageOption(code, names.first, names.second)
-        }
-        (arabic + fromSystem)
+        (listOf(LanguageOption("ar", "العربية", "Arabic")) + fromSystem)
             .distinctBy { it.code }
             .sortedBy { it.englishName.lowercase() }
     }

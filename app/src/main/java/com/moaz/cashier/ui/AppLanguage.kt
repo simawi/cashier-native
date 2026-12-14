@@ -83,9 +83,38 @@ object AppLanguage {
     val isRtl: Boolean get() = normalize(current) in rtlCodes
 }
 
+/**
+ * Core-UI translations for major languages (v1.12.12). Arabic and
+ * English are complete; these cover the main interface (navigation,
+ * POS, settings, common actions) in 12 more languages, and any
+ * string not yet translated falls back to English — stated honestly
+ * in Settings, never claimed complete.
+ */
+fun coreTranslations(code: String): Map<String, String>? = when (code) {
+    "fr" -> UiTranslationsA.fr
+    "es" -> UiTranslationsA.es
+    "pt" -> UiTranslationsA.pt
+    "de" -> UiTranslationsA.de
+    "tr" -> UiTranslationsB.tr
+    "ur" -> UiTranslationsB.ur
+    "fa" -> UiTranslationsB.fa
+    "hi" -> UiTranslationsB.hi
+    "zh" -> UiTranslationsC.zh
+    "ru" -> UiTranslationsC.ru
+    "am" -> UiTranslationsC.am
+    "sw" -> UiTranslationsC.sw
+    else -> null
+}
+
 /** Translates an Arabic UI string to the current app language. */
-fun tr(arabic: String): String =
-    if (AppLanguage.isArabic) arabic else Translations.en[arabic] ?: arabic
+fun tr(arabic: String): String {
+    if (AppLanguage.isArabic) return arabic
+    val code = AppLanguage.normalize(AppLanguage.current)
+    if (code != AppLanguage.ENGLISH) {
+        coreTranslations(code)?.get(arabic)?.let { return it }
+    }
+    return Translations.en[arabic] ?: arabic
+}
 
 /**
  * Translates an Arabic format string. The Arabic source uses %s
