@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.displaySymbol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
 import com.moaz.cashier.ui.trRepo
@@ -2733,7 +2734,7 @@ private fun SupplierPaymentDialog(
                 AppTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = trf("مبلغ الدفعة (%s)", currency.symbol),
+                    label = trf("مبلغ الدفعة (%s)", currency.displaySymbol()),
                     leadingIcon = Icons.Filled.Payments,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
@@ -3073,7 +3074,7 @@ private fun ReceivePurchaseSheet(
                                     },
                                     label = trf(
                                         "تكلفة الوحدة (%s)",
-                                        currency.symbol
+                                        currency.displaySymbol()
                                     ),
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Decimal,
@@ -3104,7 +3105,7 @@ private fun ReceivePurchaseSheet(
             AppTextField(
                 value = paidText,
                 onValueChange = { paidText = it },
-                label = trf("المدفوع الآن (%s)", currency.symbol),
+                label = trf("المدفوع الآن (%s)", currency.displaySymbol()),
                 supportingText = tr("اتركه فارغاً أو صفراً إذا كان الشراء كله بالآجل"),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(

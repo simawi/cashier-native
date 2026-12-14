@@ -2,6 +2,7 @@ package com.moaz.cashier.ui.screens
 
 import android.content.Intent
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.displaySymbol
 import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.ui.trf
 
@@ -1481,7 +1482,7 @@ private fun ProductEditorSheet(
                 AppTextField(
                     value = cost,
                     onValueChange = { cost = cashierMoneyInput(it) },
-                    label = trf("التكلفة (%s)", currency.symbol),
+                    label = trf("التكلفة (%s)", currency.displaySymbol()),
                     leadingIcon = Icons.Filled.Payments,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
@@ -1494,7 +1495,7 @@ private fun ProductEditorSheet(
                 AppTextField(
                     value = price,
                     onValueChange = { price = cashierMoneyInput(it) },
-                    label = trf("سعر البيع (%s)", currency.symbol),
+                    label = trf("سعر البيع (%s)", currency.displaySymbol()),
                     leadingIcon = Icons.Filled.Sell,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
@@ -2201,7 +2202,7 @@ private fun VariantEditorDialog(
                     AppTextField(
                         value = price,
                         onValueChange = { price = cashierMoneyInput(it) },
-                        label = trf("سعر البيع (%s)", currency.symbol),
+                        label = trf("سعر البيع (%s)", currency.displaySymbol()),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             autoCorrect = false,
@@ -2214,7 +2215,7 @@ private fun VariantEditorDialog(
                     AppTextField(
                         value = cost,
                         onValueChange = { cost = cashierMoneyInput(it) },
-                        label = trf("التكلفة (%s)", currency.symbol),
+                        label = trf("التكلفة (%s)", currency.displaySymbol()),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             autoCorrect = false,
@@ -2535,7 +2536,7 @@ private fun AddonEditorDialog(
                 AppTextField(
                     value = price,
                     onValueChange = { price = cashierMoneyInput(it) },
-                    label = trf("سعر الإضافة (%s)", currency.symbol),
+                    label = trf("سعر الإضافة (%s)", currency.displaySymbol()),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         autoCorrect = false,

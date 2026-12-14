@@ -6,7 +6,7 @@ import java.util.Locale
 /** World currencies (ISO 4217 via Android/Java) grouped by region, and
  * world languages (ISO 639) each named in its own language. */
 object WorldCatalog {
-    data class CurrencyOption(val code: String, val name: String, val symbol: String, val digits: Int, val region: String)
+    data class CurrencyOption(val code: String, val name: String, val symbol: String, val nameAr: String, val symbolAr: String, val digits: Int, val region: String)
     data class LanguageOption(val code: String, val nativeName: String, val englishName: String)
 
     private val arab = setOf("SDG","EGP","SAR","AED","QAR","KWD","BHD","OMR","JOD","LBP","SYP","IQD","YER","LYD","TND","DZD","MAD","MRO","MRU","SOS","DJF","KMF")
@@ -22,17 +22,27 @@ object WorldCatalog {
         else -> "other"
     }
 
-    val currencies: List<CurrencyOption> by lazy {
+    private val baseCurrencies: List<CurrencyOption> by lazy {
         val ar = Locale.forLanguageTag("ar")
         Currency.getAvailableCurrencies()
             .filter { it.defaultFractionDigits >= 0 }
             .map { c ->
                 CurrencyOption(c.currencyCode, c.getDisplayName(ar), c.getSymbol(ar),
+                    c.getDisplayName(ar), c.getSymbol(ar),
                     c.defaultFractionDigits.coerceIn(0, 3), regionOf(c.currencyCode))
             }
             .distinctBy { it.code }
             .sortedWith(compareBy({ it.region }, { it.code }))
     }
+
+    /** Names/symbols in the UI language; nameAr/symbolAr stay Arabic for storage. */
+    val currencies: List<CurrencyOption>
+        get() = if (AppLanguage.isArabic) baseCurrencies else baseCurrencies.map { opt ->
+            try {
+                val c = Currency.getInstance(opt.code)
+                opt.copy(name = c.getDisplayName(Locale.ENGLISH), symbol = c.getSymbol(Locale.ENGLISH))
+            } catch (e: Exception) { opt }
+        }
 
     val languages: List<LanguageOption> by lazy {
         Locale.getISOLanguages().mapNotNull { code ->

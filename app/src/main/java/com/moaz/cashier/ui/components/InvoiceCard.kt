@@ -445,7 +445,7 @@ private fun ItemsHeader() {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "NO.",
+            text = tr("رقم"),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

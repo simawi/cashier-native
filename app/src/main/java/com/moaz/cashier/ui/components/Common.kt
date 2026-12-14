@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.components
 
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.displaySymbol
 import com.moaz.cashier.ui.trf
 
 import androidx.compose.animation.core.RepeatMode
@@ -1302,7 +1303,7 @@ private fun compactMoney(minor: Long, currency: CurrencyInfo): String {
         absolute >= 999.95 -> String.format(Locale.US, "%.1fK", major / 1_000)
         else -> MoneyMath.formatPlain(minor, currency.digits)
     }
-    return "$number ${currency.symbol}"
+    return "$number ${currency.displaySymbol()}"
 }
 
 /** Maximum size accepted for restore / import files (25 MB). */

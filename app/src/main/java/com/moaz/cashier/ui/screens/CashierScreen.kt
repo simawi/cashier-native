@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.displayName
+import com.moaz.cashier.ui.displaySymbol
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
 
@@ -2267,7 +2268,7 @@ private fun CheckoutContent(
         AppTextField(
             value = discountText,
             onValueChange = onDiscountChange,
-            label = trf("الخصم (%s)", baseCurrency.symbol),
+            label = trf("الخصم (%s)", baseCurrency.displaySymbol()),
             placeholder = "0",
             isError = discountTooLarge,
             supportingText = if (discountTooLarge) {
@@ -2621,7 +2622,7 @@ private fun CheckoutContent(
             AppTextField(
                 value = splitCashText,
                 onValueChange = onSplitCashChange,
-                label = trf("نقداً (%s)", baseCurrency.symbol),
+                label = trf("نقداً (%s)", baseCurrency.displaySymbol()),
                 placeholder = "0",
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
@@ -2633,7 +2634,7 @@ private fun CheckoutContent(
             AppTextField(
                 value = splitTransferText,
                 onValueChange = onSplitTransferChange,
-                label = trf("تحويل (%s)", baseCurrency.symbol),
+                label = trf("تحويل (%s)", baseCurrency.displaySymbol()),
                 placeholder = "0",
                 leadingIcon = Icons.Filled.SwapHoriz,
                 keyboardOptions = KeyboardOptions(
@@ -2645,7 +2646,7 @@ private fun CheckoutContent(
             AppTextField(
                 value = splitCreditText,
                 onValueChange = onSplitCreditChange,
-                label = trf("دين (%s)", baseCurrency.symbol),
+                label = trf("دين (%s)", baseCurrency.displaySymbol()),
                 placeholder = "0",
                 leadingIcon = Icons.Filled.CreditCard,
                 keyboardOptions = KeyboardOptions(
@@ -2745,9 +2746,9 @@ private fun CheckoutContent(
             value = paidText,
             onValueChange = onPaidChange,
             label = if (method == "credit") {
-                trf("الدفعة الأولى (%s)", baseCurrency.symbol)
+                trf("الدفعة الأولى (%s)", baseCurrency.displaySymbol())
             } else {
-                trf("المستلم من العميل (%s)", baseCurrency.symbol)
+                trf("المستلم من العميل (%s)", baseCurrency.displaySymbol())
             },
             placeholder = MoneyMath.formatPlain(totalMinor, baseCurrency.digits),
             leadingIcon = Icons.Filled.Payments,

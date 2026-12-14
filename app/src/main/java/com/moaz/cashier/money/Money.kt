@@ -93,8 +93,14 @@ object MoneyMath {
     }
 
     /** Formats minor units with thousands grouping and the currency symbol. */
-    fun format(minor: Long, currency: CurrencyInfo): String =
-        formatPlain(minor, currency.digits) + " " + currency.symbol
+    fun format(minor: Long, currency: CurrencyInfo): String {
+        val symbol = if (com.moaz.cashier.ui.AppLanguage.isArabic) currency.symbol
+            else try {
+                java.util.Currency.getInstance(currency.code)
+                    .getSymbol(java.util.Locale.ENGLISH)
+            } catch (e: Exception) { currency.code }
+        return formatPlain(minor, currency.digits) + " " + symbol
+    }
 
     /**
      * Formats minor units without a symbol (for editable text fields).

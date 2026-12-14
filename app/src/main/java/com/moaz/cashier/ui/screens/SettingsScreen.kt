@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.displayName
+import com.moaz.cashier.ui.displaySymbol
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trRepo
 import com.moaz.cashier.ui.trf
@@ -838,7 +839,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             Text(tr("عملة التطبيق الحالية — نقطة البيع والسلة والفواتير والمنتجات والتقارير والعملاء"),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(baseCurrency.symbol, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text(baseCurrency.displaySymbol(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -853,7 +854,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text(currency.displayName() + " (" + currency.code + ")", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(currency.symbol, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(currency.displaySymbol(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         OutlinedTextField(rateText, { rateText = it }, label = { Text(tr("السعر")) }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
@@ -3180,7 +3181,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             confirmButton = {
                 TextButton(onClick = {
                     if (target != null) viewModel.setBaseCurrency(code)
-                    else if (catalogTarget != null) viewModel.selectAppCurrency(catalogTarget.code, catalogTarget.name, catalogTarget.symbol, catalogTarget.digits)
+                    else if (catalogTarget != null) viewModel.selectAppCurrency(catalogTarget.code, catalogTarget.nameAr, catalogTarget.symbolAr, catalogTarget.digits)
                     pendingBaseCode = null
                 }) { Text(tr("نعم، غيّر")) }
             },
@@ -3784,7 +3785,7 @@ private fun PromoEditorDialog(
                     value = valueText,
                     onValueChange = { valueText = it },
                     label = if (type == "fixed") {
-                        trf("قيمة الخصم (%s)", currency.symbol)
+                        trf("قيمة الخصم (%s)", currency.displaySymbol())
                     } else {
                         tr("نسبة الخصم (%)")
                     },
@@ -3800,7 +3801,7 @@ private fun PromoEditorDialog(
                     onValueChange = { minTotalText = it },
                     label = trf(
                         "الحد الأدنى للإجمالي (%s) — اختياري",
-                        currency.symbol
+                        currency.displaySymbol()
                     ),
                     supportingText = tr("لا يعمل الكود إذا كان إجمالي الفاتورة أقل من ذلك"),
                     keyboardOptions = KeyboardOptions(

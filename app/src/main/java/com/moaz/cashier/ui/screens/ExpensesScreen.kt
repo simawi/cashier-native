@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.displaySymbol
 import com.moaz.cashier.ui.trf
 
 import androidx.compose.foundation.background
@@ -650,7 +651,7 @@ private fun AddExpenseSheet(
             AppTextField(
                 value = amount,
                 onValueChange = { amount = cashierMoneyInput(it) },
-                label = trf("المبلغ (%s)", currency.symbol),
+                label = trf("المبلغ (%s)", currency.displaySymbol()),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,

@@ -1,6 +1,7 @@
 package com.moaz.cashier.ui.screens
 
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.displaySymbol
 import com.moaz.cashier.ui.trf
 
 import androidx.compose.foundation.background
@@ -990,7 +991,7 @@ private fun RecordPaymentSheet(
             AppTextField(
                 value = amount,
                 onValueChange = { amount = cashierMoneyInput(it) },
-                label = trf("مبلغ الدفعة (%s)", currency.symbol),
+                label = trf("مبلغ الدفعة (%s)", currency.displaySymbol()),
                 leadingIcon = Icons.Filled.Payments,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,

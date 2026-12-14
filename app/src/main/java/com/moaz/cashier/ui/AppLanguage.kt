@@ -76,11 +76,19 @@ fun trf(arabicFormat: String, vararg args: Any?): String {
     }
 }
 
-/** Currency name in the current app language (data keeps the Arabic name). */
+/** Currency name in the UI language (Arabic, else English — the two full translations). */
 fun com.moaz.cashier.money.CurrencyInfo.displayName(): String {
     if (AppLanguage.isArabic && nameAr.isNotBlank()) return nameAr
     return try {
         java.util.Currency.getInstance(code)
-            .getDisplayName(java.util.Locale.forLanguageTag(AppLanguage.current))
+            .getDisplayName(java.util.Locale.ENGLISH)
     } catch (e: Exception) { nameAr.ifBlank { code } }
+}
+
+/** Currency symbol in the UI language; stored symbol is the Arabic one. */
+fun com.moaz.cashier.money.CurrencyInfo.displaySymbol(): String {
+    if (AppLanguage.isArabic) return symbol
+    return try {
+        java.util.Currency.getInstance(code).getSymbol(java.util.Locale.ENGLISH)
+    } catch (e: Exception) { code }
 }
