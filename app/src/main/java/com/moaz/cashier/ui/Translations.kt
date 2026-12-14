@@ -9,6 +9,11 @@ package com.moaz.cashier.ui
 object Translations {
     val en: Map<String, String> = mapOf(
         "المحاسبة" to "Accounting",
+        "الحسابات" to "Accounts",
+        "القيود" to "Journal",
+        "الميزان" to "Trial",
+        "الدخل" to "Income",
+        "البيع" to "Sell",
         "تكلفة البضاعة المباعة" to "Cost of goods sold",
         "مرتجع بيع" to "Sales return",
         "رصيد افتتاحي للمخزون" to "Opening inventory balance",

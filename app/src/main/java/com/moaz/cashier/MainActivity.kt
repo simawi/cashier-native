@@ -45,6 +45,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Scale
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.CloudDone
@@ -324,7 +328,20 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            val tabs = if (isManager) {
+                            var accountingTab by rememberSaveable {
+                                mutableIntStateOf(0)
+                            }
+                            val inAccounting = currentRoute == "accounting"
+                            val tabs = if (inAccounting) {
+                                listOf(
+                                    MainTab("acc0", tr("الحسابات"), Icons.Filled.AccountBalance, Icons.Filled.AccountBalance),
+                                    MainTab("acc1", tr("القيود"), Icons.Filled.ReceiptLong, Icons.Filled.ReceiptLong),
+                                    MainTab("acc2", tr("الأستاذ"), Icons.Filled.Description, Icons.Filled.Description),
+                                    MainTab("acc3", tr("الميزان"), Icons.Filled.Scale, Icons.Filled.Scale),
+                                    MainTab("acc4", tr("الدخل"), Icons.Filled.TrendingUp, Icons.Filled.TrendingUp),
+                                    MainTab("cashier", tr("البيع"), Icons.Filled.ShoppingCart, Icons.Outlined.ShoppingCart)
+                                )
+                            } else if (isManager) {
                                 listOf(
                                     MainTab(
                                         "home",
@@ -615,11 +632,15 @@ class MainActivity : ComponentActivity() {
                                         ) {
                                             tabs.forEach { tab ->
                                                 val selected =
-                                                    currentRoute == tab.route
+                                                    if (tab.route.startsWith("acc"))
+                                                        accountingTab == tab.route.drop(3).toInt()
+                                                    else currentRoute == tab.route
                                                 NavigationBarItem(
                                                     selected = selected,
                                                     onClick = {
-                                                        navigateTo(tab.route)
+                                                        if (tab.route.startsWith("acc"))
+                                                            accountingTab = tab.route.drop(3).toInt()
+                                                        else navigateTo(tab.route)
                                                     },
                                                     icon = {
                                                         val iconScale by animateFloatAsState(
@@ -718,11 +739,15 @@ class MainActivity : ComponentActivity() {
                                             Spacer(modifier = Modifier.height(MzSpacing.sm))
                                             tabs.forEach { tab ->
                                                 val selected =
-                                                    currentRoute == tab.route
+                                                    if (tab.route.startsWith("acc"))
+                                                        accountingTab == tab.route.drop(3).toInt()
+                                                    else currentRoute == tab.route
                                                 NavigationRailItem(
                                                     selected = selected,
                                                     onClick = {
-                                                        navigateTo(tab.route)
+                                                        if (tab.route.startsWith("acc"))
+                                                            accountingTab = tab.route.drop(3).toInt()
+                                                        else navigateTo(tab.route)
                                                     },
                                                     icon = {
                                                         val iconScale by animateFloatAsState(
@@ -963,7 +988,7 @@ class MainActivity : ComponentActivity() {
                                             ReportsScreen(viewModel, onOpenAccounting = { navigateTo("accounting") })
                                         }
                                         composable("accounting") {
-                                            AccountingScreen(viewModel, onBack = { navigateTo("reports") })
+                                            AccountingScreen(viewModel, tab = accountingTab, onTabChange = { accountingTab = it }, onBack = { navigateTo("cashier") })
                                         }
                                         composable("settings") {
                                             SettingsScreen(viewModel)

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -110,7 +111,7 @@ private fun manualToJson(entries: List<JournalEntry>): String {
 }
 
 @Composable
-fun AccountingScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
+fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -> Unit, onBack: () -> Unit) {
     val sales by viewModel.sales.collectAsState()
     val expenses by viewModel.expenses.collectAsState()
     val purchases by viewModel.purchases.collectAsState()
@@ -215,7 +216,6 @@ fun AccountingScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     }
     fun balance(code: String): Long { val (d, c) = totals(code); return d - c }
 
-    var tab by remember { mutableStateOf(0) }
     var ledgerAccount by remember { mutableStateOf("1000") }
     var showAdd by remember { mutableStateOf(false) }
     val tabs = listOf("شجرة الحسابات", "القيود اليومية", "الأستاذ", "ميزان المراجعة", "قائمة الدخل", "الميزانية")
@@ -227,8 +227,9 @@ fun AccountingScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = tr("رجوع"))
+                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = tr("رجوع"),
+                        modifier = Modifier.size(18.dp))
                 }
                 Column(Modifier.weight(1f)) {
                     ScreenHeader(title = tr("المحاسبة"), subtitle = tr("قيود تلقائية من عمليات المحل وقيود يدوية"))
@@ -241,7 +242,7 @@ fun AccountingScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 tabs.forEachIndexed { i, t ->
-                    FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(tr(t)) })
+                    FilterChip(selected = tab == i, onClick = { onTabChange(i) }, label = { Text(tr(t)) })
                 }
             }
         }
