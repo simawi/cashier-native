@@ -9,6 +9,14 @@ package com.moaz.cashier.ui
 object Translations {
     val en: Map<String, String> = mapOf(
         "المحاسبة" to "Accounting",
+        "تكلفة البضاعة المباعة" to "Cost of goods sold",
+        "مرتجع بيع" to "Sales return",
+        "رصيد افتتاحي للمخزون" to "Opening inventory balance",
+        "الحساب" to "Account",
+        "صافي الربح" to "Net profit",
+        "يُعرض أحدث 200 قيد من" to "Showing the latest 200 of",
+        "الإيرادات بعد المرتجعات، والتكلفة من بنود الفواتير والمرتجعات المعادة للمخزون." to "Revenue is net of returns; cost comes from invoice lines and restocked returns.",
+
         "قيود تلقائية من عمليات المحل وقيود يدوية" to "Automatic entries from shop operations plus manual entries",
         "قيد يدوي" to "Manual entry",
         "شجرة الحسابات" to "Chart of accounts",

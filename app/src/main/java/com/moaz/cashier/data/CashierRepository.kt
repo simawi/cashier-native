@@ -1182,6 +1182,9 @@ class CashierRepository(private val db: AppDatabase) {
 
     // ---- Returns / exchange (v1.6.0) ----
     val returns: Flow<List<SaleReturn>> = db.saleReturnDao().getAllDesc()
+    val saleItems: Flow<List<SaleItem>> = db.saleDao().getAllItems()
+    val returnItems: Flow<List<SaleReturnItem>> =
+        db.saleReturnDao().getAllItems()
 
     suspend fun returnsForSale(saleId: Long): List<SaleReturn> =
         db.saleReturnDao().getBySale(saleId)

@@ -195,6 +195,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     val customerPayments = repo.payments
         .catch { e -> if (e is CancellationException) throw e; if (e is Exception) showRepoError(e, tr("تعذّرت قراءة بيانات المحل")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val accountingSaleItems = repo.saleItems
+        .catch { e -> if (e is CancellationException) throw e; if (e is Exception) showRepoError(e, tr("تعذّرت قراءة بيانات المحل")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val accountingReturnItems = repo.returnItems
+        .catch { e -> if (e is CancellationException) throw e; if (e is Exception) showRepoError(e, tr("تعذّرت قراءة بيانات المحل")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val supplierPaymentsAll = repo.observeSupplierPayments()
         .catch { e -> if (e is CancellationException) throw e; if (e is Exception) showRepoError(e, tr("تعذّرت قراءة بيانات المحل")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -289,6 +295,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     fun saveAccountingJournal(json: String) {
+        if (!isManager()) return
         viewModelScope.launch {
             try { repo.saveSetting(SettingKeys.ACCOUNTING_JOURNAL, json) }
             catch (e: Exception) { showRepoError(e, tr("تعذّر حفظ القيد — حاول مجدداً")) }

@@ -207,6 +207,9 @@ interface SaleDao {
     @Query("SELECT * FROM sale_items")
     suspend fun getAllItemsOnce(): List<SaleItem>
 
+    @Query("SELECT * FROM sale_items")
+    fun getAllItems(): Flow<List<SaleItem>>
+
     @Query("SELECT * FROM sales ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<Sale>
 }
@@ -496,6 +499,9 @@ interface SaleReturnDao {
 
     @Query("SELECT * FROM sale_return_items")
     suspend fun getAllItemsOnce(): List<SaleReturnItem>
+
+    @Query("SELECT * FROM sale_return_items")
+    fun getAllItems(): Flow<List<SaleReturnItem>>
 }
 
 @Dao
