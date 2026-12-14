@@ -182,6 +182,15 @@ object MoneyMath {
         return "$whole.$fracText"
     }
 
+    /** Short readable rate for display (max 2 decimals, grouped). */
+    fun formatRateDisplay(rateMicros: Long): String {
+        val value = BigDecimal(rateMicros).movePointLeft(6)
+            .setScale(2, RoundingMode.HALF_UP)
+        val plain = value.stripTrailingZeros().toPlainString()
+        val parts = plain.split(".")
+        return groupThousands(parts[0]) + if (parts.size > 1) "." + parts[1] else ""
+    }
+
     /**
      * Recomputes every rate relative to a new base currency. Used when the
      * manager changes the base currency in Settings. Historical stored

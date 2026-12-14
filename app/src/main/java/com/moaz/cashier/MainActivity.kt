@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalWindowWidthClass provides windowSizeClass.widthSizeClass,
                     LocalLayoutDirection provides
-                        if (language == com.moaz.cashier.ui.AppLanguage.ENGLISH) {
+                        if (!com.moaz.cashier.ui.AppLanguage.isRtl) {
                             LayoutDirection.Ltr
                         } else {
                             LayoutDirection.Rtl

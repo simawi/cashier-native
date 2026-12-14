@@ -709,8 +709,27 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun selectAppCurrency(code: String, name: String, symbol: String, digits: Int) {
+        if (!isManager()) return
+        _displayCurrencyCode.value = null
+        viewModelScope.launch {
+            try {
+                if (currencies.value.none { it.code == code }) {
+                    repo.saveCurrency(com.moaz.cashier.data.CurrencyRate(
+                        code, name, symbol, digits.coerceIn(0, 3),
+                        MoneyMath.RATE_SCALE, false, currencies.value.size))
+                }
+                repo.setBaseCurrency(code)
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّر تغيير العملة الأساسية — حاول مجدداً")); return@launch
+            }
+            showMessage(tr("تم تغيير العملة الأساسية")); autoSync()
+        }
+    }
+
     fun setBaseCurrency(code: String) {
         if (!isManager()) return
+        _displayCurrencyCode.value = null
         viewModelScope.launch {
             try {
                 repo.setBaseCurrency(code)

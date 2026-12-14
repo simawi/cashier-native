@@ -21,7 +21,8 @@ object AppLanguage {
 
     var current by mutableStateOf(ARABIC)
 
-    val isArabic: Boolean get() = current != ENGLISH
+    val isArabic: Boolean get() = current == ARABIC
+    val isRtl: Boolean get() = current in setOf("ar","fa","ur","he","ps","sd","ug","yi","dv","ckb")
 }
 
 /** Translates an Arabic UI string to the current app language. */
@@ -67,16 +68,10 @@ fun trf(arabicFormat: String, vararg args: Any?): String {
 }
 
 /** Currency name in the current app language (data keeps the Arabic name). */
-fun com.moaz.cashier.money.CurrencyInfo.displayName(): String =
-    if (AppLanguage.isArabic) {
-        nameAr
-    } else {
-        when (code) {
-            "SDG" -> "Sudanese pound"
-            "USD" -> "US dollar"
-            "EGP" -> "Egyptian pound"
-            "SAR" -> "Saudi riyal"
-            "AED" -> "UAE dirham"
-            else -> nameAr
-        }
-    }
+fun com.moaz.cashier.money.CurrencyInfo.displayName(): String {
+    if (AppLanguage.isArabic && nameAr.isNotBlank()) return nameAr
+    return try {
+        java.util.Currency.getInstance(code)
+            .getDisplayName(java.util.Locale.forLanguageTag(AppLanguage.current))
+    } catch (e: Exception) { nameAr.ifBlank { code } }
+}
