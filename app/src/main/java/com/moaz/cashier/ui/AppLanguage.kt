@@ -20,18 +20,67 @@ object AppLanguage {
     const val ENGLISH = "en"
     const val AUTO = "auto"
 
-    /** Language of the device itself, e.g. "ar" or "en". */
-    fun deviceLanguage(): String =
-        java.util.Locale.getDefault().language.ifBlank { ARABIC }
+    /**
+     * Every Arabic variety in the language picker (ISO 639-3) plus the
+     * generic codes. Selecting any of these must apply the Arabic
+     * translation and RTL immediately — never fall back to English
+     * just because the code is not exactly "ar" (e.g. Algerian "arq",
+     * Sudanese "apd", Egyptian "arz").
+     */
+    val arabicCodes: Set<String> = setOf(
+        "ar", "ara", "arb", // generic / Standard Arabic
+        "abv", "acm", "acw", "acx", "adf", "aec", "afb", "ajp",
+        "apc", "apd", "arq", "ars", "ary", "arz", "auz", "avl",
+        "ayh", "ayl", "ayn", "ayp", "bbz", "pga", "shu", "ssh"
+    )
+
+    private val rtlCodes: Set<String> = arabicCodes + setOf(
+        "fa", "fas", "per", "ur", "urd", "he", "heb", "iw", "ps", "pus",
+        "sd", "snd", "ug", "uig", "yi", "yid", "dv", "div", "ckb",
+        "prs", "bal", "brh", "kas", "ks", "mzn", "lrc", "azb"
+    )
+
+    /** "ar_SD" / "ARQ" / "ar-EG" -> "ar" / "arq" / "ar". */
+    fun normalize(code: String): String =
+        code.trim().lowercase(java.util.Locale.US)
+            .replace('_', '-')
+            .substringBefore('-')
+            .ifBlank { ARABIC }
+
+    fun isArabicCode(code: String): Boolean = normalize(code) in arabicCodes
+
+    /**
+     * Language of the device itself. Reads the *system* configuration
+     * (not Locale.getDefault(), which an app locale can override), so
+     * "Automatic" follows the phone: any Arabic system language, in
+     * any regional/dialect form, opens the app in Arabic RTL.
+     */
+    fun deviceLanguage(): String {
+        val system = try {
+            val config = android.content.res.Resources.getSystem().configuration
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                config.locales.takeIf { !it.isEmpty }?.get(0)
+            } else {
+                @Suppress("DEPRECATION") config.locale
+            }
+        } catch (e: Exception) {
+            null
+        }
+        val tag = system?.toLanguageTag()?.takeIf { it.isNotBlank() && it != "und" }
+            ?: system?.language?.takeIf { it.isNotBlank() }
+            ?: java.util.Locale.getDefault().toLanguageTag()
+        return normalize(tag)
+    }
 
     /** Saved setting -> effective language ("auto" follows device). */
     fun resolve(setting: String): String =
-        if (setting == AUTO) deviceLanguage() else setting
+        if (setting.trim().lowercase(java.util.Locale.US) == AUTO) deviceLanguage()
+        else normalize(setting)
 
     var current by mutableStateOf(deviceLanguage())
 
-    val isArabic: Boolean get() = current == ARABIC
-    val isRtl: Boolean get() = current in setOf("ar","fa","ur","he","ps","sd","ug","yi","dv","ckb")
+    val isArabic: Boolean get() = isArabicCode(current)
+    val isRtl: Boolean get() = normalize(current) in rtlCodes
 }
 
 /** Translates an Arabic UI string to the current app language. */
