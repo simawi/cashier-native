@@ -780,63 +780,120 @@ fun avatarColor(name: String): Color {
 
 /**
  * Official CASHIER logo without its rectangular black plate.
- * The artwork itself is unchanged: at display time only near-black
- * background pixels become transparent (with a soft edge) and the
- * empty margins are trimmed, so the logo blends into any card/bar
- * instead of sitting inside a black box.
+ * The artwork itself is unchanged. At display time the black
+ * background is un-composited with a smoothstep alpha ramp,
+ * despilled (edge colours restored instead of staying dark),
+ * eroded by one pixel to drop black residue, then feathered so
+ * edges are anti-aliased with no hard fringe on any background.
  */
+private var cachedOfficialLogo: Bitmap? = null
+
 @Composable
 fun OfficialCashierLogo(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val bitmap = remember {
-        val options = BitmapFactory.Options().apply { inSampleSize = 2 }
-        val source = BitmapFactory.decodeResource(
-            context.resources,
-            R.drawable.file_000000007d488211985af202f3499654,
-            options
-        )
-        if (source == null) {
-            null
-        } else {
-            val width = source.width
-            val height = source.height
-            val pixels = IntArray(width * height)
-            source.getPixels(pixels, 0, width, 0, 0, width, height)
-            var left = width
-            var top = height
-            var right = -1
-            var bottom = -1
-            for (y in 0 until height) {
-                for (x in 0 until width) {
-                    val pixel = pixels[y * width + x]
-                    val red = (pixel shr 16) and 0xFF
-                    val green = (pixel shr 8) and 0xFF
-                    val blue = pixel and 0xFF
-                    val brightest = maxOf(red, green, blue)
-                    val alpha = when {
-                        brightest <= 10 -> 0
-                        brightest >= 70 -> 255
-                        else -> (brightest - 10) * 255 / 60
-                    }
-                    pixels[y * width + x] =
-                        (alpha shl 24) or (red shl 16) or (green shl 8) or blue
-                    if (alpha > 8) {
-                        if (x < left) left = x
-                        if (y < top) top = y
-                        if (x > right) right = x
-                        if (y > bottom) bottom = y
+        cachedOfficialLogo ?: run {
+            val source = BitmapFactory.decodeResource(
+                context.resources,
+                R.drawable.file_000000007d488211985af202f3499654
+            )
+            if (source == null) {
+                null
+            } else {
+                val width = source.width
+                val height = source.height
+                val pixels = IntArray(width * height)
+                source.getPixels(pixels, 0, width, 0, 0, width, height)
+                // 1) Smooth alpha from brightness (smoothstep ramp).
+                val alpha = FloatArray(width * height)
+                for (i in pixels.indices) {
+                    val pixel = pixels[i]
+                    val brightest = maxOf(
+                        (pixel shr 16) and 0xFF,
+                        (pixel shr 8) and 0xFF,
+                        pixel and 0xFF
+                    )
+                    val t = ((brightest - 6f) / 54f).coerceIn(0f, 1f)
+                    alpha[i] = t * t * (3f - 2f * t)
+                }
+                // 2) Erode one pixel (3x3 minimum) to remove residue.
+                val eroded = FloatArray(width * height)
+                for (y in 0 until height) {
+                    for (x in 0 until width) {
+                        var m = 1f
+                        for (dy in -1..1) {
+                            val yy = (y + dy).coerceIn(0, height - 1)
+                            for (dx in -1..1) {
+                                val xx = (x + dx).coerceIn(0, width - 1)
+                                val v = alpha[yy * width + xx]
+                                if (v < m) m = v
+                            }
+                        }
+                        eroded[y * width + x] = m
                     }
                 }
-            }
-            val full = Bitmap.createBitmap(
-                pixels, width, height, Bitmap.Config.ARGB_8888
-            )
-            if (right >= left && bottom >= top) {
-                Bitmap.createBitmap(
-                    full, left, top, right - left + 1, bottom - top + 1
+                // 3) Feather: two 3x3 box-blur passes for soft edges.
+                var soft = eroded
+                repeat(2) {
+                    val blurred = FloatArray(width * height)
+                    for (y in 0 until height) {
+                        for (x in 0 until width) {
+                            var sum = 0f
+                            for (dy in -1..1) {
+                                val yy = (y + dy).coerceIn(0, height - 1)
+                                for (dx in -1..1) {
+                                    val xx = (x + dx).coerceIn(0, width - 1)
+                                    sum += soft[yy * width + xx]
+                                }
+                            }
+                            blurred[y * width + x] = sum / 9f
+                        }
+                    }
+                    soft = blurred
+                }
+                // 4) Despill: restore edge colour un-composited from
+                //    black so no dark halo remains.
+                var left = width
+                var top = height
+                var right = -1
+                var bottom = -1
+                for (y in 0 until height) {
+                    for (x in 0 until width) {
+                        val i = y * width + x
+                        val a = soft[i]
+                        val pixel = pixels[i]
+                        val scale = if (a > 0.03f) {
+                            1f / maxOf(alpha[i], 0.25f)
+                        } else {
+                            1f
+                        }
+                        fun channel(shift: Int): Int =
+                            (((pixel shr shift) and 0xFF) * scale)
+                                .toInt().coerceIn(0, 255)
+                        val outAlpha = (a * 255f).toInt().coerceIn(0, 255)
+                        pixels[i] = (outAlpha shl 24) or
+                            (channel(16) shl 16) or
+                            (channel(8) shl 8) or channel(0)
+                        if (outAlpha > 8) {
+                            if (x < left) left = x
+                            if (y < top) top = y
+                            if (x > right) right = x
+                            if (y > bottom) bottom = y
+                        }
+                    }
+                }
+                val full = Bitmap.createBitmap(
+                    pixels, width, height, Bitmap.Config.ARGB_8888
                 )
-            } else {
-                full
+                val trimmed = if (right >= left && bottom >= top) {
+                    Bitmap.createBitmap(
+                        full, left, top, right - left + 1, bottom - top + 1
+                    )
+                } else {
+                    full
+                }
+                cachedOfficialLogo = trimmed
+                trimmed
             }
         }
     }
