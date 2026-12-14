@@ -480,7 +480,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
 
             else -> {
                 item {
-                    val names = listOf("الأصول والإهلاك", "الرواتب", "الضرائب", "الموازنات ومراكز التكلفة", "الفترات المالية")
+                    val names = listOf("الأصول والإهلاك", "الرواتب", "الضرائب", "الموازنات ومراكز التكلفة", "الفترات المالية", "الذكاء المالي")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         names.forEachIndexed { i, n ->
                             FilterChip(selected = module == i, onClick = { module = i }, label = { Text(tr(n)) })
@@ -597,7 +597,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             }
                         }
                     }
-                    else -> item {
+                    4 -> item {
                         val startMonth = modules.optInt("fiscalStartMonth", 1).coerceIn(1, 12)
                         val closedUntil = modules.optLong("closedUntil", 0L)
                         AppCard(Modifier.fillMaxWidth()) {
@@ -622,6 +622,51 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             }
                             Text(tr("الإقفال علامة تنظيمية للفترة؛ القيود التلقائية من عمليات المحل لا تُحذف."),
                                 style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    else -> item {
+                        val revenue = -balance("4000")
+                        val cogs = balance("5000")
+                        val costs = balance("5100") + balance("5200") + balance("5300") + balance("5400")
+                        val net = revenue - cogs - costs
+                        val margin = if (revenue > 0) net * 100.0 / revenue else 0.0
+                        val receivables = balance("1100")
+                        val inventory = balance("1200")
+                        val cashBank = balance("1000") + balance("1010")
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Text(tr("الذكاء المالي"), fontWeight = FontWeight.Bold)
+                            Text(tr("تحليل محلي ذكي من بيانات المحل الحقيقية، بدون نموذج خارجي."),
+                                style = MaterialTheme.typography.bodySmall)
+                            Text(tr("الفترة") + ": " + tr("كل البيانات المسجلة") + " • " + tr("المصدر") + ": " + tr("قيود المحاسبة والمبيعات والمخزون"),
+                                style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(8.dp))
+                            listOf(
+                                tr("إيرادات المبيعات") to revenue,
+                                tr("تكلفة البضاعة المباعة") to cogs,
+                                tr("المصروفات والرواتب والإهلاك والضرائب") to costs,
+                                tr("صافي الربح") to net,
+                                tr("ديون العملاء") to receivables,
+                                tr("المخزون بسعر التكلفة") to inventory,
+                                tr("الصندوق والبنك") to cashBank
+                            ).forEach { (label, v) ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                    Text(label, Modifier.weight(1f)); MoneyText(v, currency)
+                                }
+                            }
+                            Text(tr("هامش الربح") + ": " + String.format(Locale.US, "%.1f%%", margin),
+                                fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            Text(tr("تنبيهات وتوصيات"), fontWeight = FontWeight.Bold)
+                            val notes = mutableListOf<String>()
+                            if (revenue == 0L) notes += tr("لا توجد إيرادات مسجلة بعد؛ ابدأ البيع لتفعيل التحليل.")
+                            if (net < 0) notes += tr("صافي الربح سالب: راجع المصروفات وتكلفة البضاعة والأسعار.")
+                            if (margin in 0.0..10.0 && revenue > 0) notes += tr("هامش الربح منخفض: راجع التسعير والخصومات والمصروفات.")
+                            if (receivables > revenue / 2 && revenue > 0) notes += tr("ديون العملاء مرتفعة مقارنة بالإيرادات: تابع التحصيل.")
+                            if (inventory > revenue && revenue > 0) notes += tr("قيمة المخزون أعلى من الإيرادات: راجع الأصناف بطيئة الحركة قبل الشراء.")
+                            if (cashBank < 0) notes += tr("الصندوق والبنك بالسالب: راجع المدفوعات والقيود اليدوية.")
+                            if (notes.isEmpty()) notes += tr("المؤشرات متوازنة حالياً؛ واصل متابعة التحصيل والمخزون والمصروفات.")
+                            notes.forEach { Text("• " + it) }
                         }
                     }
                 }
