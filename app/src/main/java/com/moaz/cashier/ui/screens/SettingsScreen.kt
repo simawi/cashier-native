@@ -802,75 +802,76 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         // ---- Currencies & rates ----
     val settingsCurrencies: @Composable () -> Unit = {
             SettingsSection(title = tr("العملات وأسعار الصرف"), subtitle = tr("عملة التطبيق للبيع والشراء في كل الأقسام"), icon = Icons.Filled.CurrencyExchange, color = MaterialTheme.colorScheme.tertiary) {
-                Text(trf("عملة التطبيق الحالية: %s (%s) — تنعكس في نقطة البيع والسلة والفواتير والمنتجات والتقارير والعملاء.", baseCurrency.displayName(), baseCurrency.symbol),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                var query by remember { mutableStateOf("") }
-                var region by remember { mutableStateOf("all") }
-                OutlinedTextField(query, { query = it }, label = { Text(tr("ابحث عن عملة")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("all" to tr("الكل"), "arab" to tr("عربية"), "africa" to tr("أفريقية"), "europe" to tr("أوروبية"), "asia" to tr("آسيوية"), "other" to tr("أخرى")).forEach { (key, label) ->
-                        FilterChip(selected = region == key, onClick = { region = key }, label = { Text(label) })
+                var showPicker by remember { mutableStateOf(false) }
+                Surface(shape = RoundedCornerShape(MzRadius.lg), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        InitialAvatar(baseCurrency.code, size = 44.dp)
+                        Spacer(Modifier.size(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(baseCurrency.displayName() + " (" + baseCurrency.code + ")", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tr("عملة التطبيق الحالية — نقطة البيع والسلة والفواتير والمنتجات والتقارير والعملاء"),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(baseCurrency.symbol, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                // Existing currencies: compact cards like settings list
-                currencies.forEach { currency ->
+                OutlinedButton(onClick = { showPicker = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(tr("تغيير عملة التطبيق"))
+                }
+                // Rates for existing non-base currencies, compact
+                currencies.filter { !it.isBase }.forEach { currency ->
                     var rateText by remember(currency.code, currency.rateMicros) { mutableStateOf(MoneyMath.formatRateDisplay(currency.rateMicros)) }
                     val initialRate = remember(currency.code, currency.rateMicros) { MoneyMath.formatRateDisplay(currency.rateMicros) }
-                    Surface(shape = RoundedCornerShape(MzRadius.lg), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(currency.isBase, { if (!currency.isBase) pendingBaseCode = currency.code })
-                                InitialAvatar(currency.code, size = 36.dp)
-                                Spacer(Modifier.size(8.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(currency.displayName() + " (" + currency.code + ")", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(if (currency.isBase) tr("عملة التطبيق الحالية") else trf("رمزها %s", currency.symbol),
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Text(currency.symbol, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            }
-                            if (!currency.isBase) {
-                                Spacer(Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(rateText, { rateText = it }, label = { Text(tr("السعر")) }, singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp))
-                                    OutlinedButton(onClick = { viewModel.saveCurrencyRate(currency.code, rateText) },
-                                        enabled = rateText != initialRate && MoneyMath.rateToMicros(rateText) != null,
-                                        modifier = Modifier.heightIn(min = 44.dp)) { Text(tr("حفظ")) }
-                                }
-                            }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(currency.displayName() + " (" + currency.code + ")", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(currency.symbol, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        OutlinedTextField(rateText, { rateText = it }, label = { Text(tr("السعر")) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+                        OutlinedButton(onClick = { viewModel.saveCurrencyRate(currency.code, rateText) },
+                            enabled = rateText != initialRate && MoneyMath.rateToMicros(rateText) != null,
+                            modifier = Modifier.heightIn(min = 44.dp)) { Text(tr("حفظ")) }
                     }
                 }
-                // World catalog
-                val existingCodes = currencies.map { it.code }.toSet()
-                val catalog = com.moaz.cashier.ui.WorldCatalog.currencies.filter { opt ->
-                    opt.code !in existingCodes && (region == "all" || opt.region == region) &&
-                    (query.isBlank() || opt.name.contains(query, true) || opt.code.contains(query, true))
-                }.take(40)
-                if (catalog.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(tr("عملات العالم — اختر أي عملة لتصبح عملة التطبيق"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                    catalog.forEach { opt ->
-                        Surface(shape = RoundedCornerShape(MzRadius.lg), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { pendingBaseCode = opt.code }) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(false, { pendingBaseCode = opt.code })
-                                InitialAvatar(opt.code, size = 36.dp)
-                                Spacer(Modifier.size(8.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(opt.name + " (" + opt.code + ")", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(opt.symbol, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (showPicker) {
+                    var query by remember { mutableStateOf("") }
+                    var region by remember { mutableStateOf("all") }
+                    val filtered = com.moaz.cashier.ui.WorldCatalog.currencies.filter { opt ->
+                        (region == "all" || opt.region == region) &&
+                        (query.isBlank() || opt.name.contains(query, true) || opt.code.contains(query, true))
+                    }
+                    AlertDialog(onDismissRequest = { showPicker = false },
+                        title = { Text(tr("اختر عملة التطبيق")) },
+                        text = { Column {
+                            OutlinedTextField(query, { query = it }, label = { Text(tr("ابحث عن عملة")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("all" to tr("الكل"), "arab" to tr("عربية"), "africa" to tr("أفريقية"), "europe" to tr("أوروبية"), "asia" to tr("آسيوية"), "other" to tr("أخرى")).forEach { (key, label) ->
+                                    FilterChip(selected = region == key, onClick = { region = key }, label = { Text(label) })
                                 }
                             }
-                        }
-                    }
-                    Text(tr("تظهر أول 40 نتيجة — ابحث أو اختر المنطقة لتضييق القائمة."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                                items(filtered.size) { i -> val opt = filtered[i]
+                                    Row(Modifier.fillMaxWidth().clickable { pendingBaseCode = opt.code; showPicker = false }.padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(baseCurrency.code == opt.code, { pendingBaseCode = opt.code; showPicker = false })
+                                        InitialAvatar(opt.code, size = 36.dp)
+                                        Spacer(Modifier.size(8.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(opt.name + " (" + opt.code + ")", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(opt.symbol, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        } },
+                        confirmButton = { TextButton(onClick = { showPicker = false }) { Text(tr("إغلاق")) } })
                 }
             }
         }
