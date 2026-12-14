@@ -759,7 +759,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 var showLanguages by remember { mutableStateOf(false) }
                 val currentLang = com.moaz.cashier.ui.WorldCatalog.languages.firstOrNull { it.code == language }
                 OutlinedButton(onClick = { showLanguages = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text((currentLang?.nativeName ?: language) + "  •  " + language.uppercase())
+                    Text(
+                        if (language == com.moaz.cashier.ui.AppLanguage.AUTO)
+                            tr("تلقائي حسب لغة الجهاز")
+                        else (currentLang?.nativeName ?: language) + "  •  " + language.uppercase()
+                    )
                 }
                 Text(tr("الترجمة الكاملة حالياً بالعربية والإنجليزية؛ باقي اللغات تُحفظ ويتغير اتجاه الواجهة، وتظهر النصوص بالإنجليزية حتى تكتمل ترجمتها."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -774,6 +778,27 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             OutlinedTextField(query, { query = it }, label = { Text(tr("ابحث")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(8.dp))
                             LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                                item {
+                                    Row(Modifier.fillMaxWidth().clickable {
+                                        viewModel.saveLanguage(com.moaz.cashier.ui.AppLanguage.AUTO)
+                                        showLanguages = false
+                                    }.padding(vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(
+                                            language == com.moaz.cashier.ui.AppLanguage.AUTO,
+                                            {
+                                                viewModel.saveLanguage(com.moaz.cashier.ui.AppLanguage.AUTO)
+                                                showLanguages = false
+                                            }
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(tr("تلقائي حسب لغة الجهاز"), fontWeight = FontWeight.Bold)
+                                            Text(tr("يتبع لغة الهاتف عند فتح التطبيق"),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
                                 items(filtered.size) { i -> val item = filtered[i]
                                     Row(Modifier.fillMaxWidth().clickable { viewModel.saveLanguage(item.code); showLanguages = false }.padding(vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {

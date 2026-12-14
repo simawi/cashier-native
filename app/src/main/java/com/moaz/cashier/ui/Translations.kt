@@ -438,6 +438,8 @@ object Translations {
         "لديهم دين (%s)" to "With debt (%s)",
         "لم يتأكد البريد الإلكتروني بعد — افتح رابط التأكيد " to "Email not confirmed yet — open the confirmation link ",
         "لغة التطبيق" to "App language",
+        "تلقائي حسب لغة الجهاز" to "Automatic (device language)",
+        "يتبع لغة الهاتف عند فتح التطبيق" to "Follows the phone language when the app opens",
         "لقد أكدت حسابي" to "I have confirmed my account",
         "للتواصل والدعم: +249999699906" to "Contact & support: +249999699906",
         "للدخول مجدداً ستحتاج الإيميل وكلمة السر واتصالاً " to "To sign in again you will need your email, password and an internet connection ",

@@ -704,8 +704,8 @@ private fun AuthScaffoldColumn(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.FilterChip(
                         shape = RoundedCornerShape(MzRadius.pill),
-                        selected = language !=
-                            com.moaz.cashier.ui.AppLanguage.ENGLISH,
+                        selected = language ==
+                            com.moaz.cashier.ui.AppLanguage.ARABIC,
                         onClick = {
                             viewModel.saveLanguage(
                                 com.moaz.cashier.ui.AppLanguage.ARABIC

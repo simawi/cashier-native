@@ -114,8 +114,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
           try {
             repo.ensureCurrenciesSeeded()
             // Apply the saved UI language as early as possible.
-            AppLanguage.current =
-                repo.getSetting(SettingKeys.LANGUAGE, AppLanguage.ARABIC)
+            AppLanguage.current = AppLanguage.resolve(
+                repo.getSetting(SettingKeys.LANGUAGE, AppLanguage.AUTO)
+            )
             // v1.5.0 one-time cleanup: demo rows the owner never added
             // must never appear in reports again.
             if (repo.getSetting("demo_cleanup_v150", "") != "done") {
@@ -271,12 +272,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    /** UI language: "ar" (default) or "en". */
+    /** Saved language setting: "auto" (default, follows device) or a code. */
     val language: StateFlow<String> = settingsMap
-        .map { it[SettingKeys.LANGUAGE] ?: AppLanguage.ARABIC }
+        .map { it[SettingKeys.LANGUAGE] ?: AppLanguage.AUTO }
         .stateIn(
             viewModelScope, SharingStarted.WhileSubscribed(5000),
-            AppLanguage.ARABIC
+            AppLanguage.AUTO
         )
 
     /** Business-type preset id ("" until onboarding/Settings picks). */
@@ -393,7 +394,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveLanguage(code: String) {
-        AppLanguage.current = code
+        AppLanguage.current = AppLanguage.resolve(code)
         viewModelScope.launch {
             try {
                 repo.saveSetting(SettingKeys.LANGUAGE, code)

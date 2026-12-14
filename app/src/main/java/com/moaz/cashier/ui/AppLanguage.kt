@@ -18,8 +18,17 @@ import androidx.compose.runtime.setValue
 object AppLanguage {
     const val ARABIC = "ar"
     const val ENGLISH = "en"
+    const val AUTO = "auto"
 
-    var current by mutableStateOf(ARABIC)
+    /** Language of the device itself, e.g. "ar" or "en". */
+    fun deviceLanguage(): String =
+        java.util.Locale.getDefault().language.ifBlank { ARABIC }
+
+    /** Saved setting -> effective language ("auto" follows device). */
+    fun resolve(setting: String): String =
+        if (setting == AUTO) deviceLanguage() else setting
+
+    var current by mutableStateOf(deviceLanguage())
 
     val isArabic: Boolean get() = current == ARABIC
     val isRtl: Boolean get() = current in setOf("ar","fa","ur","he","ps","sd","ug","yi","dv","ckb")
