@@ -100,6 +100,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.moaz.cashier.R
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.ui.theme.LocalDensityScale
@@ -771,6 +775,79 @@ private val AvatarPalette = listOf(
 fun avatarColor(name: String): Color {
     if (name.isBlank()) return AvatarPalette.first()
     return AvatarPalette[Math.floorMod(name.trim().hashCode(), AvatarPalette.size)]
+}
+
+
+/**
+ * Official CASHIER logo without its rectangular black plate.
+ * The artwork itself is unchanged: at display time only near-black
+ * background pixels become transparent (with a soft edge) and the
+ * empty margins are trimmed, so the logo blends into any card/bar
+ * instead of sitting inside a black box.
+ */
+@Composable
+fun OfficialCashierLogo(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val bitmap = remember {
+        val options = BitmapFactory.Options().apply { inSampleSize = 2 }
+        val source = BitmapFactory.decodeResource(
+            context.resources,
+            R.drawable.file_000000007d488211985af202f3499654,
+            options
+        )
+        if (source == null) {
+            null
+        } else {
+            val width = source.width
+            val height = source.height
+            val pixels = IntArray(width * height)
+            source.getPixels(pixels, 0, width, 0, 0, width, height)
+            var left = width
+            var top = height
+            var right = -1
+            var bottom = -1
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    val pixel = pixels[y * width + x]
+                    val red = (pixel shr 16) and 0xFF
+                    val green = (pixel shr 8) and 0xFF
+                    val blue = pixel and 0xFF
+                    val brightest = maxOf(red, green, blue)
+                    val alpha = when {
+                        brightest <= 10 -> 0
+                        brightest >= 70 -> 255
+                        else -> (brightest - 10) * 255 / 60
+                    }
+                    pixels[y * width + x] =
+                        (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+                    if (alpha > 8) {
+                        if (x < left) left = x
+                        if (y < top) top = y
+                        if (x > right) right = x
+                        if (y > bottom) bottom = y
+                    }
+                }
+            }
+            val full = Bitmap.createBitmap(
+                pixels, width, height, Bitmap.Config.ARGB_8888
+            )
+            if (right >= left && bottom >= top) {
+                Bitmap.createBitmap(
+                    full, left, top, right - left + 1, bottom - top + 1
+                )
+            } else {
+                full
+            }
+        }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = tr("شعار CASHIER"),
+            contentScale = ContentScale.Fit,
+            modifier = modifier
+        )
+    }
 }
 
 /**

@@ -137,6 +137,7 @@ import com.moaz.cashier.ui.theme.LocalIconScale
 import com.moaz.cashier.ui.theme.LocalTopBarColor
 import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.ui.components.readableSemanticColor
+import com.moaz.cashier.ui.components.OfficialCashierLogo
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzElevation
 import com.moaz.cashier.ui.theme.MzMotion
@@ -479,28 +480,9 @@ class MainActivity : ComponentActivity() {
                                                 if (!isCompact ||
                                                     !hasShopLogo
                                                 ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(
-                                                            RoundedCornerShape(MzRadius.sm)
-                                                        )
-                                                        .background(MzColors.DarkBackground)
-                                                        .padding(
-                                                            horizontal = MzSpacing.xs,
-                                                            vertical = 2.dp
-                                                        )
-                                                ) {
-                                                    Image(
-                                                        painter = painterResource(
-                                                            R.drawable
-                                                                .file_000000007d488211985af202f3499654
-                                                        ),
-                                                        contentDescription =
-                                                            tr("شعار CASHIER"),
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier.width(38.dp)
-                                                    )
-                                                }
+                                                OfficialCashierLogo(
+                                                    modifier = Modifier.width(46.dp)
+                                                )
                                                 }
                                                 if (hasShopLogo) {
                                                     Spacer(
@@ -1011,23 +993,11 @@ private fun LoadingScreen() {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(horizontal = MzSpacing.xxl)
         ) {
-            Box(
+            OfficialCashierLogo(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(MzRadius.xl))
-                    .background(MzColors.DarkBackground)
-                    .padding(horizontal = MzSpacing.lg, vertical = MzSpacing.sm)
-            ) {
-                Image(
-                    painter = painterResource(
-                        R.drawable.file_000000007d488211985af202f3499654
-                    ),
-                    contentDescription = tr("شعار CASHIER"),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth(0.66f)
-                        .widthIn(max = 220.dp)
-                )
-            }
+                    .fillMaxWidth(0.72f)
+                    .widthIn(max = 240.dp)
+            )
             Spacer(modifier = Modifier.height(MzSpacing.xl))
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary

@@ -94,6 +94,8 @@ import com.moaz.cashier.ui.components.IconBadge
 import com.moaz.cashier.ui.components.PrimaryButton
 import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.readableSemanticColor
+import com.moaz.cashier.ui.components.OfficialCashierLogo
+import androidx.compose.ui.unit.sp
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzElevation
 import com.moaz.cashier.ui.theme.MzGradients
@@ -636,35 +638,21 @@ private fun AuthScaffoldColumn(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .shadow(
-                                    elevation = MzElevation.raised,
-                                    shape = RoundedCornerShape(MzRadius.lg),
-                                    clip = false
-                                )
-                                .clip(RoundedCornerShape(MzRadius.lg))
-                                .background(Color.Black)
-                                .padding(horizontal = 20.dp, vertical = 12.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(
-                                    R.drawable.file_000000007d488211985af202f3499654
-                                ),
-                                contentDescription = tr("شعار CASHIER"),
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.widthIn(max = 238.dp).width(220.dp)
-                            )
-                        }
+                        // Logo blends into the hero card: no black plate.
+                        OfficialCashierLogo(
+                            modifier = Modifier.widthIn(max = 260.dp).width(248.dp)
+                        )
                         Spacer(modifier = Modifier.height(MzSpacing.md))
                         Text(
                             text = shopName,
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                lineHeight = 34.sp
+                            ),
                             color = Color.White,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                         Spacer(modifier = Modifier.height(5.dp))
                         Text(

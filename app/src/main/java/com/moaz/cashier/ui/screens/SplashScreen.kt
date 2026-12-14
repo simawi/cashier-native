@@ -58,6 +58,7 @@ import androidx.core.view.WindowCompat
 import com.moaz.cashier.R
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.components.OfficialCashierLogo
 import kotlinx.coroutines.delay
 
 /**
@@ -215,8 +216,9 @@ fun SplashScreen(
                             )
                         )
                 )
-                // Official logo plate, exact artwork as sent.
-                Box(
+                // Official logo, exact artwork, blended into the
+                // splash gradient with no black plate around it.
+                OfficialCashierLogo(
                     modifier = Modifier
                         .graphicsLayer {
                             alpha = logoAlpha
@@ -224,53 +226,8 @@ fun SplashScreen(
                             scaleY = logoScale
                             translationY = (1f - logoAlpha) * 36f
                         }
-                        .shadow(
-                            elevation = 18.dp,
-                            shape = RoundedCornerShape(30.dp),
-                            clip = false
-                        )
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(Color.Black)
-                        .border(
-                            width = 1.dp,
-                            color = MzColors.Cyan.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(30.dp)
-                        )
-                        .padding(horizontal = 28.dp, vertical = 18.dp)
-                ) {
-                    Image(
-                        painter = painterResource(
-                            R.drawable.file_000000007d488211985af202f3499654
-                        ),
-                        contentDescription = tr("شعار CASHIER"),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.width(logoWidth)
-                    )
-                    // Shine sweep crossing the plate once.
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clip(RoundedCornerShape(30.dp))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .offset(x = (-340 + 680 * shineProgress).dp)
-                                .width(90.dp)
-                                .fillMaxHeight()
-                                .graphicsLayer { rotationZ = 18f }
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color.White.copy(alpha = 0.26f),
-                                            Color.Transparent
-                                        )
-                                    )
-                                )
-                        )
-                    }
-                }
+                        .width(logoWidth)
+                )
             }
 
             Spacer(
