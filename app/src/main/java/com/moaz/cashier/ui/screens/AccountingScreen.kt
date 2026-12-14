@@ -569,9 +569,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         items((0 until arr.length()).map { arr.optJSONObject(it) }) { r ->
                             if (r != null) AppCard(Modifier.fillMaxWidth()) {
                                 val budget = r.optLong("amount")
-                                val actual = when (r.optString("account")) {
-                                    "5300" -> balance("5300"); "5200" -> balance("5200")
-                                    "5400" -> balance("5400"); else -> balance("5100") }
+                                val actual = balance(r.optString("account", "5100"))
                                 Column {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
@@ -636,6 +634,8 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
         var amount by remember { mutableStateOf("") }
         var extra by remember { mutableStateOf("") }
         var paid by remember { mutableStateOf(true) }
+        var payAccount by remember { mutableStateOf("1000") }
+        var budgetAccount by remember { mutableStateOf("5100") }
         var error by remember { mutableStateOf("") }
         val titles = listOf("أصل ثابت", "راتب موظف", "ضريبة", "موازنة")
         AlertDialog(
@@ -651,6 +651,18 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             0 -> "العمر بالشهور"; 1 -> "الاستقطاعات"
                             2 -> "الدولة والنسبة (مثال: السودان 15)"; else -> "مركز التكلفة" })) },
                         singleLine = true)
+                    if (module == 0) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("1000", "1010", "3000").forEach { code ->
+                            FilterChip(selected = payAccount == code, onClick = { payAccount = code },
+                                label = { Text(accountName(code)) })
+                        }
+                    }
+                    if (module == 3) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("5100", "5200", "5300", "5400", "5000").forEach { code ->
+                            FilterChip(selected = budgetAccount == code, onClick = { budgetAccount = code },
+                                label = { Text(accountName(code)) })
+                        }
+                    }
                     if (module == 1 || module == 2) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = paid, onClick = { paid = true }, label = { Text(tr("مدفوع")) })
                         FilterChip(selected = !paid, onClick = { paid = false }, label = { Text(tr("مستحق")) })
@@ -670,7 +682,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                 0 -> root.put("assets", root.arr("assets").put(JSONObject()
                                     .put("id", "a$now").put("name", name).put("cost", minor)
                                     .put("life", extra.toIntOrNull()?.coerceIn(1, 600) ?: 60)
-                                    .put("pay", "1000").put("at", now)))
+                                    .put("pay", payAccount).put("at", now)))
                                 1 -> root.put("payroll", root.arr("payroll").put(JSONObject()
                                     .put("id", "p$now").put("name", name).put("gross", minor)
                                     .put("ded", MoneyMath.parse(extra, currency.digits) ?: 0L)
@@ -685,7 +697,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                 }
                                 else -> root.put("budgets", root.arr("budgets").put(JSONObject()
                                     .put("id", "b$now").put("name", name).put("amount", minor)
-                                    .put("center", extra.ifBlank { tr("عام") }).put("account", "5100").put("at", now)))
+                                    .put("center", extra.ifBlank { tr("عام") }).put("account", budgetAccount).put("at", now)))
                             }
                         }
                         showModuleAdd = false
