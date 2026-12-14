@@ -933,7 +933,7 @@ private fun DashboardHero(
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "$shopName  •  $dateText",
+                        text = "${com.moaz.cashier.ui.displayShopName(shopName)}  •  $dateText",
                         style = MaterialTheme.typography.bodySmall,
                         color = MzColors.CardSurface.copy(alpha = 0.88f),
                         maxLines = 2,

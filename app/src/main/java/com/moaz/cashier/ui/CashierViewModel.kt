@@ -2958,7 +2958,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             val customerName = invoiceCustomer?.name
             com.moaz.cashier.util.InvoicePrinter.print(
                 context = context,
-                shopName = shopName.value,
+                shopName = displayShopName(shopName.value),
                 phone = shopPhone.value,
                 logoPath = shopLogoPath.value,
                 currency = baseCurrency.value,
@@ -3065,7 +3065,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 val bitmap = withContext(Dispatchers.Default) {
                     ReceiptRenderer.renderInvoice(
                         dotsWidth = config.dotsWidth,
-                        shopName = shopName.value,
+                        shopName = displayShopName(shopName.value),
                         phone = shopPhone.value,
                         logoPath = shopLogoPath.value,
                         currency = baseCurrency.value,
@@ -3103,7 +3103,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 val bitmap = withContext(Dispatchers.Default) {
                     ReceiptRenderer.renderRows(
                         dotsWidth = config.dotsWidth,
-                        shopName = shopName.value,
+                        shopName = displayShopName(shopName.value),
                         phone = shopPhone.value,
                         logoPath = shopLogoPath.value,
                         title = title,
@@ -3130,7 +3130,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 val bitmap = withContext(Dispatchers.Default) {
                     ReceiptRenderer.renderTest(
                         dotsWidth = config.dotsWidth,
-                        shopName = shopName.value,
+                        shopName = displayShopName(shopName.value),
                         paperWidthMm = config.paperWidthMm
                     )
                 }
@@ -3174,7 +3174,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             com.moaz.cashier.util.InvoicePrinter.saveInvoicePdf(
                 context = context,
                 uri = uri,
-                shopName = shopName.value,
+                shopName = displayShopName(shopName.value),
                 phone = shopPhone.value,
                 logoPath = shopLogoPath.value,
                 currency = baseCurrency.value,
@@ -3203,7 +3203,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             val customerName = invoiceCustomer?.name
             com.moaz.cashier.util.InvoicePrinter.shareInvoicePdf(
                 context = context,
-                shopName = shopName.value,
+                shopName = displayShopName(shopName.value),
                 phone = shopPhone.value,
                 logoPath = shopLogoPath.value,
                 currency = baseCurrency.value,
@@ -3233,7 +3233,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             com.moaz.cashier.util.InvoicePrinter.saveReceiptPdf(
                 context = context,
                 uri = uri,
-                shopName = shopName.value,
+                shopName = displayShopName(shopName.value),
                 phone = shopPhone.value,
                 logoPath = shopLogoPath.value,
                 title = title,
@@ -3267,7 +3267,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             }
             com.moaz.cashier.util.InvoicePrinter.shareReceiptPdf(
                 context = context,
-                shopName = shopName.value,
+                shopName = displayShopName(shopName.value),
                 phone = shopPhone.value,
                 logoPath = shopLogoPath.value,
                 title = title,
@@ -3287,7 +3287,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         val invoiceCustomer = sale.customerId?.let { repo.getCustomer(it) }
             val customerName = invoiceCustomer?.name
         return com.moaz.cashier.util.InvoiceFormatter.format(
-            shopName = shopName.value,
+            shopName = displayShopName(shopName.value),
             currency = baseCurrency.value,
             phone = shopPhone.value,
             sale = sale,

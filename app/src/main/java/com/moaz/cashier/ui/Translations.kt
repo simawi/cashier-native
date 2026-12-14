@@ -772,6 +772,7 @@ object Translations {
         "مثال: نقد إضافي من الخزنة" to "e.g. extra float from the safe",
         "مثال: مقاس غير مناسب" to "e.g. wrong size",
         "محلنا" to "our shop",
+        "محلي" to "My Shop",
         "مدفوع تحويل" to "Paid by transfer",
         "مدفوع نقداً" to "Paid in cash",
         "مرتجع" to "Return",

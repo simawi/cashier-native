@@ -92,3 +92,10 @@ fun com.moaz.cashier.money.CurrencyInfo.displaySymbol(): String {
         java.util.Currency.getInstance(code).getSymbol(java.util.Locale.ENGLISH)
     } catch (e: Exception) { code }
 }
+
+/**
+ * Shop name for display: the untouched default «محلي» follows the app
+ * language; a custom shop name is shown exactly as the owner typed it.
+ */
+fun displayShopName(name: String): String =
+    if (name.trim() == "محلي") tr("محلي") else name

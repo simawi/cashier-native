@@ -516,7 +516,7 @@ class MainActivity : ComponentActivity() {
                                                         .weight(1f)
                                                 ) {
                                                     Text(
-                                                        shopName,
+                                                        com.moaz.cashier.ui.displayShopName(shopName),
                                                         fontWeight = FontWeight.Bold,
                                                         style = MaterialTheme
                                                             .typography.titleSmall,

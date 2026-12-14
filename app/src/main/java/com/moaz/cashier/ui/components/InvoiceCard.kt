@@ -254,7 +254,7 @@ private fun InvoiceHeader(shopName: String, phone: String, logoPath: String?) {
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = shopName,
+                        text = com.moaz.cashier.ui.displayShopName(shopName),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
                         color = Color.White,

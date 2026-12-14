@@ -771,7 +771,7 @@ private fun CustomerCard(
                         val message = trf(
                             "السلام عليكم %s، معك %s. نذكّرك بلطف بأن لديك رصيداً مستحقاً قدره %s. نشكر تعاملك معنا، ويسعدنا استلام السداد في الوقت المناسب لك.",
                             customer.name,
-                            shopName.ifBlank { tr("محلنا") },
+                            com.moaz.cashier.ui.displayShopName(shopName).ifBlank { tr("محلنا") },
                             MoneyMath.format(debtMinor, currency)
                         )
                         try {

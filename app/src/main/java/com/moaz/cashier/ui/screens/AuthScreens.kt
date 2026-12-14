@@ -644,7 +644,7 @@ private fun AuthScaffoldColumn(
                         )
                         Spacer(modifier = Modifier.height(MzSpacing.md))
                         Text(
-                            text = shopName,
+                            text = com.moaz.cashier.ui.displayShopName(shopName),
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 lineHeight = 34.sp
                             ),
