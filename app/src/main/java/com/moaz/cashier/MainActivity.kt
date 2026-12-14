@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -545,6 +546,17 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
+                                            // Accounting entry in the
+                                            // free space beside the shop
+                                            // name (manager only).
+                                            if (isManager) {
+                                                TopBarIconButton(
+                                                    icon = Icons.Filled.AccountBalance,
+                                                    description = tr("المحاسبة"),
+                                                    selected = currentRoute == "accounting",
+                                                    onClick = { navigateTo("accounting") }
+                                                )
+                                            }
                                             SyncStatusPill(
                                                 syncing = syncing,
                                                 pendingCount = pendingSync,
