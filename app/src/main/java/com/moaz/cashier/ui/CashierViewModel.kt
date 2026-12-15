@@ -1946,6 +1946,17 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     val pendingWeightProduct: StateFlow<Product?> =
         _pendingWeightProduct.asStateFlow()
 
+    /**
+     * Set when a manager taps a plain product whose stock is zero;
+     * the POS screen asks for the real quantity, saves it, then adds
+     * the product to the cart. Employees never see this (stock edits
+     * are manager-only); they get a clear out-of-stock message.
+     */
+    private val _pendingOutOfStockProduct =
+        MutableStateFlow<Product?>(null)
+    val pendingOutOfStockProduct: StateFlow<Product?> =
+        _pendingOutOfStockProduct.asStateFlow()
+
     /** Promo code currently applied to the cart (null = none). */
     private val _appliedPromo = MutableStateFlow<PromoCode?>(null)
     val appliedPromo: StateFlow<PromoCode?> = _appliedPromo.asStateFlow()
@@ -1966,6 +1977,43 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val productVariants = variantsFor(product.id)
+        // Zero stock must never fail silently (Moaz, 2026-12-15:
+        // tapping the product did nothing). A manager is asked for
+        // the real quantity and the product is then added; an
+        // employee is told clearly to ask the manager. Variant
+        // products with every variant empty get the same clear
+        // message instead of a dead selection sheet.
+        if (productVariants.isNotEmpty() &&
+            productVariants.all { it.stock <= 0 }
+        ) {
+            showMessage(
+                if (isManager()) {
+                    trf(
+                        "نفد من المخزون: %s — عدّل كميات الأنواع من تبويب المنتجات",
+                        product.name
+                    )
+                } else {
+                    trf(
+                        "نفد من المخزون: %s — راجع المدير لتعديل المخزون",
+                        product.name
+                    )
+                }
+            )
+            return
+        }
+        if (productVariants.isEmpty() && product.stock <= 0) {
+            if (isManager()) {
+                _pendingOutOfStockProduct.value = product
+            } else {
+                showMessage(
+                    trf(
+                        "نفد من المخزون: %s — راجع المدير لتعديل المخزون",
+                        product.name
+                    )
+                )
+            }
+            return
+        }
         val productAddons = addonsFor(product.id)
         if (productVariants.isNotEmpty() || productAddons.isNotEmpty()) {
             _pendingSelection.value = PendingCartSelection(
@@ -2002,6 +2050,62 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelPendingWeight() {
         _pendingWeightProduct.value = null
+    }
+
+    fun cancelPendingOutOfStock() {
+        _pendingOutOfStockProduct.value = null
+    }
+
+    /**
+     * Manager entered the real quantity for a zero-stock product:
+     * save it as the product stock, then add one unit to the cart.
+     * The sale itself still revalidates stock in the repository, so
+     * inventory can never go negative through this path.
+     */
+    fun confirmOutOfStockQuantity(quantity: Int) {
+        val product = _pendingOutOfStockProduct.value ?: return
+        if (!isManager()) {
+            _pendingOutOfStockProduct.value = null
+            showMessage(tr("تعديل المنتجات والأسعار للمدير فقط"))
+            return
+        }
+        if (quantity <= 0) {
+            showMessage(
+                tr("المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر")
+            )
+            return
+        }
+        _pendingOutOfStockProduct.value = null
+        val updated = product.copy(stock = quantity)
+        audit(
+            AuditActions.PRODUCT_SAVE,
+            product.name + " — stock=" + quantity
+        )
+        viewModelScope.launch {
+            try {
+                repo.saveProduct(updated)
+            } catch (e: Exception) {
+                showRepoError(
+                    e,
+                    tr("تعذّر حفظ المنتج — حاول مجدداً")
+                )
+                return@launch
+            }
+            autoSync()
+            // Addons still get their selection sheet; plain products
+            // go straight into the cart with the fresh stock.
+            val productAddons = addonsFor(updated.id)
+            if (productAddons.isNotEmpty()) {
+                _pendingSelection.value = PendingCartSelection(
+                    product = updated,
+                    variants = emptyList(),
+                    addons = productAddons
+                )
+            } else {
+                addLine(CartLine(updated, 1))
+                showMessage(trf("تمت إضافة %s", updated.name))
+            }
+        }
     }
 
     /**
@@ -3798,8 +3902,21 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     else -> product.stock > 0
                 }
                 if (!available) {
-                    showMessage(trf("نفد من المخزون: %s", product.name))
-                    onResult(false)
+                    // Plain zero-stock: same handling as tapping the
+                    // card (manager quantity dialog / clear message),
+                    // never a silent refusal. The barcode dialog
+                    // closes so the quantity dialog can show.
+                    if (productVariants.isEmpty() &&
+                        !product.soldByWeight
+                    ) {
+                        addToCart(product)
+                        onResult(true)
+                    } else {
+                        showMessage(
+                            trf("نفد من المخزون: %s", product.name)
+                        )
+                        onResult(false)
+                    }
                 } else {
                     addToCart(product)
                     if (!product.soldByWeight &&

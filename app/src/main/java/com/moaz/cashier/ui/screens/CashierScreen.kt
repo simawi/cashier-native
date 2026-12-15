@@ -200,6 +200,8 @@ fun CashierScreen(
     val allAddons by viewModel.addons.collectAsState()
     val pendingSelection by viewModel.pendingSelection.collectAsState()
     val pendingWeightProduct by viewModel.pendingWeightProduct.collectAsState()
+    val pendingOutOfStockProduct by
+        viewModel.pendingOutOfStockProduct.collectAsState()
     val appliedPromo by viewModel.appliedPromo.collectAsState()
     val loyaltySettings by viewModel.loyaltySettings.collectAsState()
     val promoError by viewModel.promoError.collectAsState()
@@ -994,6 +996,18 @@ fun CashierScreen(
             onDismiss = { viewModel.cancelPendingSelection() },
             onConfirm = { variant, selectedAddons ->
                 viewModel.confirmSelection(variant, selectedAddons)
+            }
+        )
+    }
+
+    // Zero-stock product tapped by the manager: enter the real
+    // quantity, save it, and the product is added to the cart.
+    pendingOutOfStockProduct?.let { product ->
+        OutOfStockQuantityDialog(
+            product = product,
+            onDismiss = { viewModel.cancelPendingOutOfStock() },
+            onConfirm = { quantity ->
+                viewModel.confirmOutOfStockQuantity(quantity)
             }
         )
     }
@@ -3038,7 +3052,10 @@ private fun ProductGridCard(
     val selected = quantityInCart > 0
     Card(
         onClick = onClick,
-        enabled = !outOfStock,
+        // Always clickable: an out-of-stock tap must explain itself
+        // (manager quantity dialog / clear message), never do
+        // nothing silently (Moaz, 2026-12-15).
+        enabled = true,
         modifier = Modifier
             .fillMaxWidth()
             .height(168.dp)
@@ -3634,6 +3651,104 @@ private fun VariantAddonSheet(
             )
         }
     }
+}
+
+/**
+ * Zero-stock quantity entry: the manager types the real quantity on
+ * hand; it is saved as the product stock and one unit is added to
+ * the cart. Cancel/outside/back simply close it.
+ */
+@Composable
+private fun OutOfStockQuantityDialog(
+    product: Product,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var quantityText by remember(product.id) { mutableStateOf("") }
+    val quantity = quantityText.trim()
+        .map { ch ->
+            when (ch) {
+                in '٠'..'٩' -> '0' + (ch - '٠')
+                in '۰'..'۹' -> '0' + (ch - '۰')
+                else -> ch
+            }
+        }
+        .joinToString("")
+        .toIntOrNull() ?: 0
+    val quantityInvalid = quantityText.isNotBlank() && quantity <= 0
+    AlertDialog(
+        shape = RoundedCornerShape(MzRadius.xl),
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                trf("نفد من المخزون: %s", product.name),
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    tr(
+                        "كمية هذا المنتج في المخزون صفر، لذلك لم يُضف للسلة. اكتب الكمية الموجودة فعلاً وسيُحفظ المخزون ويُضاف المنتج للسلة."
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                AppTextField(
+                    value = quantityText,
+                    onValueChange = { input ->
+                        quantityText = input.filter { ch ->
+                            ch.isDigit() || ch in '٠'..'٩' ||
+                                ch in '۰'..'۹'
+                        }
+                    },
+                    label = tr("الكمية الموجودة في المخزون"),
+                    placeholder = "10",
+                    isError = quantityInvalid,
+                    supportingText = if (quantityInvalid) {
+                        tr(
+                            "المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر"
+                        )
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (quantity > 0) onConfirm(quantity)
+                        }
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(quantity) },
+                enabled = quantity > 0,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(tr("حفظ وإضافة للسلة"))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(tr("إلغاء"))
+            }
+        }
+    )
 }
 
 /**
