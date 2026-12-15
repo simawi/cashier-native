@@ -1109,6 +1109,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                }
                                     // Voice control (v1.14.7): clear mic
                                     // button above the bottom bar and
                                     // clear of each screen's own action
@@ -1131,7 +1132,6 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
-                                    }
                                 }
                             }
                         }
