@@ -107,6 +107,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -313,6 +315,12 @@ class MainActivity : ComponentActivity() {
                             }
                             var showLogoutConfirm by rememberSaveable {
                                 mutableStateOf(false)
+                            }
+                            // Top-bar sync pill -> Settings sync
+                            // section (manager only; Settings itself
+                            // is manager-only).
+                            var settingsSyncSignal by rememberSaveable {
+                                mutableIntStateOf(0)
                             }
 
                             // Employee route guard remains in place even
@@ -579,7 +587,23 @@ class MainActivity : ComponentActivity() {
                                                 pendingCount = pendingSync,
                                                 isManager = isManager ||
                                                     user.ownerUid.isNotBlank(),
-                                                compact = isCompact
+                                                compact = isCompact,
+                                                onClick = {
+                                                    if (isManager) {
+                                                        settingsSyncSignal++
+                                                        if (currentRoute != "settings") {
+                                                            navigateTo("settings")
+                                                        }
+                                                    } else {
+                                                        viewModel.showMessage(
+                                                            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                                                "المزامنة تتم تلقائياً — إعدادات المزامنة للمدير فقط"
+                                                            } else {
+                                                                "Sync runs automatically — sync settings are for the manager only"
+                                                            }
+                                                        )
+                                                    }
+                                                }
                                             )
                                             if (isManager) {
                                                 TopBarIconButton(
@@ -991,7 +1015,13 @@ class MainActivity : ComponentActivity() {
                                             AccountingScreen(viewModel, tab = accountingTab, onTabChange = { accountingTab = it }, onBack = { navigateTo("cashier") })
                                         }
                                         composable("settings") {
-                                            SettingsScreen(viewModel)
+                                            SettingsScreen(
+                                                viewModel,
+                                                openSyncSignal = settingsSyncSignal,
+                                                onOpenSyncConsumed = {
+                                                    settingsSyncSignal = 0
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -1087,7 +1117,8 @@ private fun SyncStatusPill(
     syncing: Boolean,
     pendingCount: Int,
     isManager: Boolean,
-    compact: Boolean = false
+    compact: Boolean = false,
+    onClick: () -> Unit = {}
 ) {
     // Firestore sync runs under the manager's shop UID; a linked
     // employee syncs the same copy from their own phone. Only a
@@ -1114,18 +1145,22 @@ private fun SyncStatusPill(
         onDarkBackground = true
     )
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(MzRadius.pill),
         color = color.copy(alpha = 0.20f),
         contentColor = color,
         modifier = Modifier
             .padding(horizontal = MzSpacing.xs)
             .widthIn(max = 190.dp)
+            .semantics { contentDescription = label }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = MzSpacing.sm, vertical = MzSpacing.xs),
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .padding(horizontal = MzSpacing.sm, vertical = MzSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp))
             // On phones the pill is icon-only so the shop name and the
             // settings/logout actions keep their space; the full status
             // stays available as the icon's content description.

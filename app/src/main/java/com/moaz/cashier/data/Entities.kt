@@ -1,5 +1,6 @@
 package com.moaz.cashier.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.moaz.cashier.money.CurrencyInfo
@@ -113,7 +114,10 @@ data class Expense(
     val amountMinor: Long = 0,
     val note: String = "",
     val createdByName: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** cash | transfer — only cash leaves the shift drawer (v1.14.3). */
+    @ColumnInfo(defaultValue = "'cash'")
+    val method: String = "cash"
 )
 
 @Entity(tableName = "payments")
@@ -565,6 +569,9 @@ data class Purchase(
     val supplierId: Long,
     val totalMinor: Long = 0,
     val paidMinor: Long = 0,
+    /** cash | transfer for the on-the-spot paid part (v1.14.3). */
+    @ColumnInfo(defaultValue = "'cash'")
+    val paidMethod: String = "cash",
     val note: String = "",
     val createdByName: String = "",
     val createdAt: Long = System.currentTimeMillis()

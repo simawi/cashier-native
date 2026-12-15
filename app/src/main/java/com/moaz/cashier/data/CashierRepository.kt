@@ -150,21 +150,26 @@ class CashierRepository(private val db: AppDatabase) {
      * orphan the debt. Throws an Arabic error in that case.
      */
     suspend fun deleteCustomer(customer: Customer) {
-        if (customerDebt(customer.id) > 0L) {
-            throw IllegalStateException(
-                "لا يمكن حذف عميل عليه دين مستحق — سدّد الدين أولاً"
-            )
-        }
-        val storedPoints =
-            db.customerDao().getById(customer.id)?.loyaltyPoints ?: 0L
-        if (storedPoints > 0L) {
-            throw IllegalStateException(
-                "لا يمكن حذف عميل لديه نقاط ولاء — استبدل النقاط أو أبقِ العميل"
-            )
-        }
+        // Debt/points are re-checked INSIDE the deleting
+        // transaction, against the stored row: a credit sale or a
+        // loyalty award landing between an outside check and the
+        // delete must not be orphaned/erased by a stale decision.
+        // Sales/payments history itself is kept (never cascaded).
         db.withTransaction {
-            db.customerDao().delete(customer)
-            enqueueDelete("customers", customer.id)
+            val stored = db.customerDao().getById(customer.id)
+                ?: return@withTransaction
+            if (customerDebt(stored.id) > 0L) {
+                throw IllegalStateException(
+                    "لا يمكن حذف عميل عليه دين مستحق — سدّد الدين أولاً"
+                )
+            }
+            if (stored.loyaltyPoints > 0L) {
+                throw IllegalStateException(
+                    "لا يمكن حذف عميل لديه نقاط ولاء — استبدل النقاط أو أبقِ العميل"
+                )
+            }
+            db.customerDao().delete(stored)
+            enqueueDelete("customers", stored.id)
         }
     }
 
@@ -201,22 +206,32 @@ class CashierRepository(private val db: AppDatabase) {
         db.paymentDao().getByCustomer(customerId)
 
     suspend fun recordPayment(payment: Payment): Long {
+        // Financial input guard (repository is the last line, the
+        // UI checks too): a non-positive amount or a payment with
+        // no real customer reference is rejected, never stored —
+        // a negative payment would silently inflate the debt and
+        // an orphan payment would corrupt drawer/debt totals.
+        if (payment.amountMinor <= 0L) {
+            throw IllegalStateException(
+                "أدخل مبلغاً صحيحاً أكبر من صفر"
+            )
+        }
+        if (payment.method != "cash" && payment.method != "transfer") {
+            throw IllegalStateException("طريقة دفع غير صالحة")
+        }
         var id = payment.id
         db.withTransaction {
-            // Re-check the debt cap inside the transaction: the UI
-            // check can race another payment/return. Editing an
-            // existing payment adds its old amount back to the cap.
-            val oldAmount = if (payment.id != 0L) {
-                db.paymentDao().getById(payment.id)?.amountMinor ?: 0L
-            } else {
-                0L
-            }
-            val cap = customerDebt(payment.customerId) + oldAmount
-            if (payment.amountMinor > cap) {
+            if (payment.customerId <= 0L ||
+                db.customerDao().getById(payment.customerId) == null
+            ) {
                 throw IllegalStateException(
-                    "المبلغ أكبر من الدين المتبقي — راجع المبلغ"
+                    "اختر العميل أولاً — الدفعة بلا مرجع عميل صالح"
                 )
             }
+            // Overpayment is allowed (v1.14.3): customerDebt() floors
+            // at zero, so any excess stays as a credit balance in the
+            // customer's favour and is applied automatically to
+            // their next credit sale.
             id = db.paymentDao().upsert(payment)
             enqueueUpsert("payments", id, paymentPayload(payment.copy(id = id)))
         }
@@ -671,10 +686,25 @@ class CashierRepository(private val db: AppDatabase) {
     val expenses: Flow<List<Expense>> = db.expenseDao().getAllDesc()
 
     suspend fun addExpense(expense: Expense): Long {
-        var id = expense.id
+        // Same financial guard as payments: a non-positive or
+        // untitled expense is rejected, never stored — a negative
+        // expense would silently inflate profit/drawer figures.
+        if (expense.amountMinor <= 0L) {
+            throw IllegalStateException(
+                "أدخل مبلغاً صحيحاً أكبر من صفر"
+            )
+        }
+        if (expense.title.isBlank()) {
+            throw IllegalStateException("اكتب عنوان المصروف")
+        }
+        if (expense.method != "cash" && expense.method != "transfer") {
+            throw IllegalStateException("طريقة دفع غير صالحة")
+        }
+        val cleaned = expense.copy(title = expense.title.trim())
+        var id = cleaned.id
         db.withTransaction {
-            id = db.expenseDao().upsert(expense)
-            enqueueUpsert("expenses", id, expensePayload(expense.copy(id = id)))
+            id = db.expenseDao().upsert(cleaned)
+            enqueueUpsert("expenses", id, expensePayload(cleaned.copy(id = id)))
         }
         return id
     }
@@ -1175,7 +1205,12 @@ class CashierRepository(private val db: AppDatabase) {
                 // sync_queue is NOT cleared: the DELETE entries above
                 // (and any older pending entries) must still sync.
             ).forEach { sql.execSQL("DELETE FROM $it") }
-            // Settings, currencies and user account mappings are kept.
+            // Manual accounting entries/modules belong to the wiped
+            // shop data — clear them too, or the journal would keep
+            // entries for sales/purchases that no longer exist.
+            // Other settings, currencies and user mappings are kept.
+            db.settingDao().delete(SettingKeys.ACCOUNTING_JOURNAL)
+            db.settingDao().delete(SettingKeys.ACCOUNTING_MODULES)
         }
     }
 
@@ -1471,19 +1506,24 @@ class CashierRepository(private val db: AppDatabase) {
             .totalBetweenByMethodAndUser(from, to, "cash", shift.userName)
         val debtTransfer = db.paymentDao()
             .totalBetweenByMethodAndUser(from, to, "transfer", shift.userName)
+        // Only cash expenses leave the drawer; transfer expenses
+        // are reported in expensesMinor but excluded from expected.
         val expenses = db.expenseDao()
             .totalBetweenByUser(from, to, shift.userName)
+        val cashExpenses = db.expenseDao()
+            .cashTotalBetweenByUser(from, to, shift.userName)
         val supplierCash = db.purchaseDao()
             .totalSupplierPaymentsBetweenByMethodAndUser(
                 from, to, "cash", shift.userName
-            )
+            ) + db.purchaseDao()
+            .cashPaidOnPurchasesBetweenByUser(from, to, shift.userName)
         val cashIn = db.cashMovementDao()
             .totalByShiftTypeAndUser(shift.id, "in", shift.userName)
         val cashOut = db.cashMovementDao()
             .totalByShiftTypeAndUser(shift.id, "out", shift.userName)
         val cashSales = sales.sumOf { it.cashPaidMinor }
         val expected = shift.openingCashMinor + cashSales + debtCash +
-            cashIn - cashReturns - expenses - cashOut - supplierCash
+            cashIn - cashReturns - cashExpenses - cashOut - supplierCash
         return ShiftSummary(
             shift = shift,
             cashSalesMinor = cashSales,
@@ -1613,10 +1653,13 @@ class CashierRepository(private val db: AppDatabase) {
     /**
      * Saves a stocktake draft: [counts] maps productId -> counted
      * quantity for the products actually counted. The expected
-     * quantity is snapshotted from the database inside the same
-     * transaction, so the variance report is exact for the moment
-     * of saving. Passing [existingId] updates that draft (refused
-     * once applied). Returns the session id.
+     * quantity is snapshotted when a product FIRST enters the
+     * session (the start of its count) and then pinned: editing
+     * the draft later never re-snapshots it from current stock,
+     * so sales/purchases between draft saves cannot move the
+     * variance baseline and hide or invent shrinkage. Passing
+     * [existingId] updates that draft (refused once applied).
+     * Returns the session id.
      */
     suspend fun saveStocktakeDraft(
         existingId: Long?,
@@ -1657,22 +1700,35 @@ class CashierRepository(private val db: AppDatabase) {
             )
             sessionId = db.stocktakeDao().upsert(session)
             val storedSession = session.copy(id = sessionId)
-            // Rebuild items from the fresh snapshot; old item rows
-            // are deleted locally and in the cloud queue.
+            // Rebuild items reusing existing row ids and WITHOUT any
+            // cloud DELETE (v1.14.3): employees may upsert stocktake
+            // items but Firestore rules deny them DELETE, and one
+            // denied delete used to poison the whole sync queue.
+            // Products dropped from the count keep their row with
+            // counted = expected (zero variance), so nothing is
+            // deleted locally or in the cloud.
             val oldItems = db.stocktakeDao().getItems(sessionId)
-            db.stocktakeDao().deleteItems(sessionId)
-            oldItems.forEach { enqueueDelete("stocktake_item", it.id) }
+            val oldByProduct = oldItems.associateBy { it.productId }
+            val countedProductIds = counts.keys
+            val dropped = oldItems
+                .filter { it.productId !in countedProductIds }
+                .map { it.copy(countedQty = it.expectedQty) }
             val items = counts.entries.mapNotNull { (productId, counted) ->
                 val product = db.productDao().getById(productId)
                     ?: return@mapNotNull null
                 StocktakeItem(
+                    id = oldByProduct[productId]?.id ?: 0L,
                     stocktakeId = sessionId,
                     productId = product.id,
                     productName = product.name,
-                    expectedQty = product.stock,
+                    // Pinned at first entry into the session; only
+                    // a product counted for the first time snapshots
+                    // the current stock as its expected quantity.
+                    expectedQty = oldByProduct[productId]?.expectedQty
+                        ?: product.stock,
                     countedQty = counted
                 )
-            }
+            } + dropped
             if (items.isEmpty()) {
                 throw IllegalStateException(
                     "المنتجات المعدودة غير موجودة في المخزون"
@@ -1892,26 +1948,37 @@ class CashierRepository(private val db: AppDatabase) {
     }
 
     /**
-     * Deletes a supplier together with its purchases, purchase items
-     * and supplier payments (all queued as cloud deletes), so no
-     * orphan balance/history is left behind. Product stock received
-     * earlier is not reversed.
+     * Deletes a supplier ONLY when it has no financial record at
+     * all. Purchases, purchase items and supplier payments are
+     * history and are NEVER cascade-deleted with the supplier:
+     * if any such record exists the delete is refused outright.
+     * The record check runs INSIDE the deleting transaction, so a
+     * purchase/payment landing between an outside check and the
+     * delete cannot be erased by a stale decision.
      */
     suspend fun deleteSupplier(s: Supplier) {
         db.withTransaction {
-            val purchases = db.purchaseDao().getBySupplierOnce(s.id)
-            val purchaseItems = purchases.flatMap {
-                db.purchaseDao().getItems(it.id)
+            val stored = db.supplierDao().getById(s.id)
+                ?: return@withTransaction
+            val purchases =
+                db.purchaseDao().getBySupplierOnce(stored.id)
+            val payments =
+                db.purchaseDao().paymentsBySupplierOnce(stored.id)
+            if (purchases.isNotEmpty() || payments.isNotEmpty()) {
+                val balance = supplierBalance(stored.id)
+                throw IllegalStateException(
+                    if (balance != 0L) {
+                        "لا يمكن حذف المورد: عليه مستحق/رصيد قائم — " +
+                            "سوِّ الحساب أولاً، وسجل المشتريات والمدفوعات " +
+                            "يبقى محفوظاً"
+                    } else {
+                        "لا يمكن حذف المورد: له سجل مشتريات/مدفوعات " +
+                            "مالي يجب أن يبقى محفوظاً"
+                    }
+                )
             }
-            val payments = db.purchaseDao().paymentsBySupplierOnce(s.id)
-            db.purchaseDao().deleteItemsBySupplier(s.id)
-            db.purchaseDao().deletePurchasesBySupplier(s.id)
-            db.purchaseDao().deletePaymentsBySupplier(s.id)
-            db.supplierDao().delete(s)
-            purchaseItems.forEach { enqueueDelete("purchase_item", it.id) }
-            purchases.forEach { enqueueDelete("purchase", it.id) }
-            payments.forEach { enqueueDelete("supplier_payment", it.id) }
-            enqueueDelete("supplier", s.id)
+            db.supplierDao().delete(stored)
+            enqueueDelete("supplier", stored.id)
         }
     }
 
@@ -1926,9 +1993,27 @@ class CashierRepository(private val db: AppDatabase) {
             db.purchaseDao().totalPayments(supplierId)
 
     suspend fun recordSupplierPayment(p: SupplierPayment): Long {
-        val cleaned = p.copy(amountMinor = p.amountMinor.coerceAtLeast(0L))
+        // Rejected, not silently coerced to a zero row: a
+        // non-positive amount or a payment with no real supplier
+        // reference must never enter the supplier ledger/drawer.
+        if (p.amountMinor <= 0L) {
+            throw IllegalStateException(
+                "أدخل مبلغاً صحيحاً أكبر من صفر"
+            )
+        }
+        if (p.method != "cash" && p.method != "transfer") {
+            throw IllegalStateException("طريقة دفع غير صالحة")
+        }
+        val cleaned = p
         var id = cleaned.id
         db.withTransaction {
+            if (cleaned.supplierId <= 0L ||
+                db.supplierDao().getById(cleaned.supplierId) == null
+            ) {
+                throw IllegalStateException(
+                    "اختر المورد أولاً — الدفعة بلا مرجع مورد صالح"
+                )
+            }
             id = db.purchaseDao().insertPayment(cleaned)
             enqueueUpsert(
                 "supplier_payment", id,
@@ -1960,7 +2045,8 @@ class CashierRepository(private val db: AppDatabase) {
         lines: List<PurchaseItem>,
         paidMinor: Long,
         note: String,
-        createdByName: String
+        createdByName: String,
+        paidMethod: String = "cash"
     ): Long {
         val valid = mutableListOf<Pair<Product, PurchaseItem>>()
         for (line in lines) {
@@ -2000,6 +2086,11 @@ class CashierRepository(private val db: AppDatabase) {
                     supplierId = supplierId,
                     totalMinor = total,
                     paidMinor = paidMinor.coerceIn(0L, total),
+                    paidMethod = if (paidMethod == "transfer") {
+                        "transfer"
+                    } else {
+                        "cash"
+                    },
                     note = note.trim(),
                     createdByName = createdByName
                 )
@@ -2181,7 +2272,10 @@ class CashierRepository(private val db: AppDatabase) {
      * Replaces ALL shop data from a backup inside one transaction.
      * The backup is fully validated first ([BackupValidator]); a
      * malformed backup throws an Arabic error and deletes nothing.
-     * Settings and currencies are replaced, not merged. Sync: a
+     * Currencies are replaced; settings present in the backup win,
+     * but local settings ABSENT from the backup are preserved, so
+     * restoring an old backup (made before e.g. the accounting
+     * journal/modules existed) can never wipe them. Sync: a
      * DELETE is queued for every pre-restore cloud row that is not
      * in the backup, and an UPSERT for every restored row, so the
      * cloud copy ends up matching the restore. The pending queue is
@@ -2252,7 +2346,11 @@ class CashierRepository(private val db: AppDatabase) {
                 "product_addons", "product_variants", "products",
                 "stocktake_items", "stocktakes"
             ).forEach { sql.execSQL("DELETE FROM $it") }
-            // Settings/currencies are replaced, not merged.
+            // Local settings snapshot BEFORE the wipe: keys the
+            // backup does not carry (old backup predating the
+            // accounting journal/modules, device prefs...) are
+            // restored back below instead of being erased.
+            val localSettings = db.settingDao().getAllOnce()
             db.settingDao().deleteAll()
             db.currencyDao().deleteAll()
 
@@ -2294,11 +2392,30 @@ class CashierRepository(private val db: AppDatabase) {
                 db.stocktakeDao().upsertItems(data.stocktakeItems)
             }
             data.currencies.forEach { db.currencyDao().upsert(it) }
+            // Restore ALL settings from the backup (v1.14.3) —
+            // manual accounting journal/modules, language, theme,
+            // printer and scale settings included. Only the local
+            // shop-logo file path is skipped: it points at a file
+            // on the device that made the backup.
             data.settings.forEach { (key, value) ->
-                if (key in SettingKeys.SYNCED_KEYS &&
-                    value.length <= 500
-                ) {
+                if (key != SettingKeys.SHOP_LOGO_PATH) {
                     db.settingDao().upsert(Setting(key, value))
+                }
+            }
+            // Preserve local settings the backup does not carry:
+            // an old backup has no accounting_manual_journal /
+            // accounting_modules_v1 (and may lack newer device
+            // prefs), and restoring it must not erase the local
+            // accounting data or settings. Keys present in the
+            // backup already won above; the local shop-logo path
+            // is preserved too (the backup's is skipped). Nothing
+            // here is queued for sync: preserved keys are local
+            // state the backup never claimed to replace.
+            localSettings.forEach { local ->
+                if (local.key == SettingKeys.SHOP_LOGO_PATH ||
+                    local.key !in data.settings
+                ) {
+                    db.settingDao().upsert(local)
                 }
             }
 
@@ -2375,9 +2492,13 @@ class CashierRepository(private val db: AppDatabase) {
                     "stocktake_item", it.id, stocktakeItemPayload(it)
                 )
             }
-            // Restored shop-wide settings sync to the other devices.
+            // Restored shop-wide settings sync to the other devices;
+            // device-local settings (language/theme/printer/journal)
+            // are restored locally only, never pushed to the cloud.
             data.settings.forEach { (key, value) ->
-                enqueueSetting(key, value)
+                if (key in SettingKeys.SYNCED_KEYS) {
+                    enqueueSetting(key, value)
+                }
             }
         }
     }
@@ -2454,7 +2575,8 @@ class CashierRepository(private val db: AppDatabase) {
     private fun expensePayload(e: Expense): String = JsonUtil.obj(
         listOf(
             "id" to e.id, "title" to e.title, "category" to e.category,
-            "amountMinor" to e.amountMinor, "note" to e.note,
+            "amountMinor" to e.amountMinor, "method" to e.method,
+            "note" to e.note,
             "createdByName" to e.createdByName,
             "createdAt" to e.createdAt
         )
@@ -2504,6 +2626,7 @@ class CashierRepository(private val db: AppDatabase) {
         listOf(
             "id" to p.id, "supplierId" to p.supplierId,
             "totalMinor" to p.totalMinor, "paidMinor" to p.paidMinor,
+            "paidMethod" to p.paidMethod,
             "note" to p.note, "createdByName" to p.createdByName,
             "createdAt" to p.createdAt
         )

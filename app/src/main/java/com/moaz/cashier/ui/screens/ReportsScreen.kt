@@ -1,5 +1,6 @@
 package com.moaz.cashier.ui.screens
 
+import com.moaz.cashier.ui.AppLanguage
 import com.moaz.cashier.ui.displayName
 import com.moaz.cashier.ui.tr
 import com.moaz.cashier.ui.trf
@@ -307,7 +308,12 @@ fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}
                             minor = convert(data.profitMinor),
                             currency = displayCurrency,
                             icon = Icons.Filled.TrendingUp,
-                            color = successColor(),
+                            color = if (data.profitMinor < 0)
+                                readableSemanticColor(MzColors.Danger)
+                            else successColor(),
+                            valueColor = if (data.profitMinor < 0)
+                                readableSemanticColor(MzColors.Danger)
+                            else successColor(),
                             subtitle = tr("بعد تكلفة المنتجات"),
                             modifier = modifier
                         )
@@ -324,15 +330,29 @@ fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}
                         )
                     },
                     { modifier ->
+                        // Real net profit: profitMinor is already sales
+                        // minus COGS minus returned profit, so only
+                        // expenses remain to deduct. (Previously this
+                        // was sales - expenses, ignoring COGS/returns.)
                         StatCard(
-                            label = tr("صافي الفترة"),
+                            label = tr("صافي ربح الفترة"),
                             minor = convert(
-                                data.salesTotalMinor - data.expensesTotalMinor
+                                data.profitMinor - data.expensesTotalMinor
                             ),
                             currency = displayCurrency,
                             icon = Icons.Filled.AccountBalanceWallet,
-                            color = MaterialTheme.colorScheme.primary,
-                            subtitle = tr("المبيعات ناقص المصروفات"),
+                            color = if (data.profitMinor - data.expensesTotalMinor < 0)
+                                readableSemanticColor(MzColors.Danger)
+                            else MaterialTheme.colorScheme.primary,
+                            valueColor = if (data.profitMinor - data.expensesTotalMinor < 0)
+                                readableSemanticColor(MzColors.Danger)
+                            else Color.Unspecified,
+                            // State the boundary: operating expenses
+                            // only — accounting payroll/taxes/
+                            // depreciation live in Accounting, not here.
+                            subtitle = if (AppLanguage.isArabic)
+                                "بعد المصروفات التشغيلية فقط؛ بلا رواتب/ضرائب/إهلاك المحاسبة"
+                            else "After operating expenses only; excl. accounting payroll/tax/depreciation",
                             modifier = modifier
                         )
                     },
@@ -450,7 +470,7 @@ fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}
                     ) {
                         Box(modifier = Modifier.weight(1.2f)) {
                             ReportsChartCard(
-                                dailyTotals = data.dailyTotals,
+                                dailyTotals = data.dailyTotals.map { it.first to convert(it.second) },
                                 currency = displayCurrency,
                                 bestDayMinor = bestDayMinor
                             )
@@ -468,7 +488,7 @@ fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}
                     }
                 } else {
                     ReportsChartCard(
-                        dailyTotals = data.dailyTotals,
+                        dailyTotals = data.dailyTotals.map { it.first to convert(it.second) },
                         currency = displayCurrency,
                         bestDayMinor = bestDayMinor
                     )
@@ -537,7 +557,9 @@ fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}
                                                         fontWeight = FontWeight.Bold,
                                                         fontFeatureSettings = "tnum"
                                                     ),
-                                                    color = successColor(),
+                                                    color = if (entry.profitMinor < 0)
+                                                        readableSemanticColor(MzColors.Danger)
+                                                    else successColor(),
                                                     maxLines = 2,
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -705,7 +727,7 @@ private fun ReportsChartCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            tr("أعلى مبيعات يومية في الفترة"),
+                            tr("أعلى مبيعات يومية في الفترة") + " — " + tr("آخر 14 يوماً"),
                             modifier = Modifier.weight(1f),
                             fontWeight = FontWeight.Bold
                         )

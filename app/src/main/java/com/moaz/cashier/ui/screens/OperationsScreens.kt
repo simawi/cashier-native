@@ -616,16 +616,38 @@ private fun SaleDetailSheet(
                     text = tr("حفظ PDF"),
                     icon = Icons.Filled.PictureAsPdf,
                     onClick = {
-                        savePdfLauncher.launch(
-                            InvoicePrinter.invoiceFileName(customerName, sale.id)
-                        )
+                        runCatching {
+                            savePdfLauncher.launch(
+                                InvoicePrinter.invoiceFileName(customerName, sale.id)
+                            )
+                        }.onFailure {
+                            viewModel.showMessage(
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّر فتح منتقي الملفات — حاول مجدداً"
+                                } else {
+                                    "Could not open the file picker — try again"
+                                }
+                            )
+                        }
                     },
                     modifier = Modifier.weight(1f)
                 )
                 SecondaryButton(
                     text = tr("مشاركة PDF"),
                     icon = Icons.Filled.Share,
-                    onClick = { viewModel.shareInvoicePdf(context, sale.id) },
+                    onClick = {
+                        runCatching {
+                            viewModel.shareInvoicePdf(context, sale.id)
+                        }.onFailure {
+                            viewModel.showMessage(
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّرت مشاركة الفاتورة — حاول مجدداً"
+                                } else {
+                                    "Could not share the invoice — try again"
+                                }
+                            )
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1031,14 +1053,25 @@ private fun ReturnForm(
                     TextButton(
                         onClick = {
                             pendingPdfReturnId = returnId
-                            saveReturnPdfLauncher.launch(
-                                InvoicePrinter.returnFileName(
-                                    allCustomers.firstOrNull {
-                                        it.id == sale.customerId
-                                    }?.name,
-                                    returnId
+                            runCatching {
+                                saveReturnPdfLauncher.launch(
+                                    InvoicePrinter.returnFileName(
+                                        allCustomers.firstOrNull {
+                                            it.id == sale.customerId
+                                        }?.name,
+                                        returnId
+                                    )
                                 )
-                            )
+                            }.onFailure {
+                                pendingPdfReturnId = null
+                                viewModel.showMessage(
+                                    if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                        "تعذّر فتح منتقي الملفات — حاول مجدداً"
+                                    } else {
+                                        "Could not open the file picker — try again"
+                                    }
+                                )
+                            }
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
@@ -1052,7 +1085,17 @@ private fun ReturnForm(
                     }
                     TextButton(
                         onClick = {
-                            viewModel.shareReturnReceiptPdf(context, returnId)
+                            runCatching {
+                                viewModel.shareReturnReceiptPdf(context, returnId)
+                            }.onFailure {
+                                viewModel.showMessage(
+                                    if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                        "تعذّرت مشاركة إيصال المرتجع — حاول مجدداً"
+                                    } else {
+                                        "Could not share the return receipt — try again"
+                                    }
+                                )
+                            }
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
@@ -1156,7 +1199,13 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         ownOpenShift?.let { viewModel.cashMovements(it.id) }
             ?: flowOf(emptyList())
     }
-    val movements by movementsFlow.collectAsState(initial = emptyList())
+    val movements by movementsFlow
+        .catch { e ->
+            if (e is CancellationException) throw e
+            viewModel.showMessage(tr("تعذّرت قراءة بيانات المحل"))
+            emit(emptyList())
+        }
+        .collectAsState(initial = emptyList())
 
     var summary by remember { mutableStateOf<CashierRepository.ShiftSummary?>(null) }
     var zReport by remember {
@@ -2375,7 +2424,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             products = products,
             currency = currency,
             onDismiss = { showReceive = false },
-            onConfirm = { supplierId, lines, paidMinor, note ->
+            onConfirm = { supplierId, lines, paidMinor, note, paidMethod ->
                 if (viewModel.isManager()) {
                     scope.launch {
                         val purchaseId = try {
@@ -2385,7 +2434,8 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                 lines,
                                 paidMinor,
                                 note,
-                                currentUser?.name ?: ""
+                                currentUser?.name ?: "",
+                                paidMethod = paidMethod
                             )
                         } catch (e: CancellationException) {
                             throw e
@@ -2631,7 +2681,6 @@ private fun SupplierEditorDialog(
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
         modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
@@ -2643,7 +2692,6 @@ private fun SupplierEditorDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2718,7 +2766,6 @@ private fun SupplierPaymentDialog(
     val amountMinor = MoneyMath.parse(amountText, currency.digits)
 
     AlertDialog(
-        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
         modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
@@ -2726,7 +2773,6 @@ private fun SupplierPaymentDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2822,7 +2868,8 @@ private fun ReceivePurchaseSheet(
         supplierId: Long,
         lines: List<PurchaseItem>,
         paidMinor: Long,
-        note: String
+        note: String,
+        paidMethod: String
     ) -> Unit
 ) {
     var supplierId by remember {
@@ -2831,6 +2878,7 @@ private fun ReceivePurchaseSheet(
     var query by remember { mutableStateOf("") }
     var lines by remember { mutableStateOf<List<PurchaseLineDraft>>(emptyList()) }
     var paidText by remember { mutableStateOf("") }
+    var paidMethod by remember { mutableStateOf("cash") }
     var note by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -3114,6 +3162,25 @@ private fun ReceivePurchaseSheet(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+            // Method for the on-the-spot paid amount only; the
+            // remainder stays owed to the supplier either way.
+            Text(tr("طريقة الدفع"), fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = paidMethod != "transfer",
+                    onClick = { paidMethod = "cash" },
+                    label = { Text(tr("نقداً")) }
+                )
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = paidMethod == "transfer",
+                    onClick = { paidMethod = "transfer" },
+                    label = { Text(tr("تحويل")) }
+                )
+            }
             if (paidMinor != null && totalMinor > 0 &&
                 paidMinor > totalMinor
             ) {
@@ -3181,7 +3248,8 @@ private fun ReceivePurchaseSheet(
                                     )
                                 },
                                 paidMinor ?: 0L,
-                                note.trim()
+                                note.trim(),
+                                paidMethod
                             )
                         }
                     },

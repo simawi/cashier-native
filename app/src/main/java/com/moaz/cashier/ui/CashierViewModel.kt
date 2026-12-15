@@ -511,10 +511,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            settingsMap.collect {
-                if (!resettingAppearance) {
-                    _appearance.value = parseAppearance(it)
+            try {
+                settingsMap.collect {
+                    if (!resettingAppearance) {
+                        _appearance.value = parseAppearance(it)
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّرت قراءة بيانات المحل"))
             }
         }
     }
@@ -859,7 +865,17 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     /** Writes one audit-log row for a sensitive action (v1.6.0). */
     private fun audit(action: String, details: String) {
         val name = _currentUser.value?.name ?: return
-        viewModelScope.launch { repo.audit(name, action, details) }
+        viewModelScope.launch {
+            // Auditing must never crash the action it records.
+            try {
+                repo.audit(name, action, details)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Silent: the main action already succeeded/failed
+                // on its own merits.
+            }
+        }
     }
 
     /** Signed-in account email, for display in Settings. */
@@ -879,9 +895,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            repo.users.collect { list ->
-                _usersList.value = list
-                resolveAccountState()
+            try {
+                repo.users.collect { list ->
+                    _usersList.value = list
+                    resolveAccountState()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(e, tr("تعذّرت قراءة بيانات المحل"))
             }
         }
     }
@@ -2574,23 +2596,21 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun recordPayment(payment: Payment) {
+    fun recordPayment(
+        payment: Payment,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         if (payment.amountMinor <= 0L) {
             showMessage(tr("أدخل مبلغاً صحيحاً أكبر من صفر"))
+            onDone(false)
             return
         }
         viewModelScope.launch {
-            // Never collect more than the customer actually owes.
+            // Overpayment becomes a credit balance in the
+            // customer's favour (applied to their next credit
+            // sale) — it is no longer rejected.
             val debt = repo.customerDebt(payment.customerId)
-            if (payment.amountMinor > debt) {
-                showMessage(
-                    trf(
-                        "المبلغ أكبر من الدين المتبقي (%s) — راجع المبلغ",
-                        MoneyMath.format(debt, baseCurrency.value)
-                    )
-                )
-                return@launch
-            }
+            val creditAfter = payment.amountMinor - debt
             audit(
                 AuditActions.DEBT_PAYMENT,
                 MoneyMath.format(payment.amountMinor, baseCurrency.value) +
@@ -2604,9 +2624,22 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 )
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر تسجيل الدفعة — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
-            showMessage(tr("تم تسجيل الدفعة"))
+            if (creditAfter > 0L) {
+                showMessage(
+                    trf(
+                        "تم تسجيل الدفعة — الزيادة (%s) رصيد لصالح العميل",
+                        MoneyMath.format(
+                            creditAfter, baseCurrency.value
+                        )
+                    )
+                )
+            } else {
+                showMessage(tr("تم تسجيل الدفعة"))
+            }
+            onDone(true)
             autoSync()
         }
     }
@@ -3388,8 +3421,16 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     _openShift.value = null
                 } else {
                     shiftJob = viewModelScope.launch {
-                        repo.openShift(user.uid).collect {
-                            _openShift.value = it
+                        try {
+                            repo.openShift(user.uid).collect {
+                                _openShift.value = it
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            showRepoError(
+                                e, tr("تعذّرت قراءة بيانات المحل")
+                            )
                         }
                     }
                 }

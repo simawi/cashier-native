@@ -250,6 +250,16 @@ interface ExpenseDao {
             "AND createdByName = :name"
     )
     suspend fun totalBetweenByUser(from: Long, to: Long, name: String): Long
+
+    /** Cash expenses only — transfer expenses never touch the drawer. */
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM expenses " +
+            "WHERE createdAt BETWEEN :from AND :to " +
+            "AND createdByName = :name AND method = 'cash'"
+    )
+    suspend fun cashTotalBetweenByUser(
+        from: Long, to: Long, name: String
+    ): Long
 }
 
 @Dao
@@ -324,6 +334,9 @@ interface SettingDao {
 
     @Query("DELETE FROM settings")
     suspend fun deleteAll()
+
+    @Query("DELETE FROM settings WHERE `key` = :key")
+    suspend fun delete(key: String)
 }
 
 @Dao
@@ -378,6 +391,49 @@ interface SyncQueueDao {
 
     @Query("SELECT * FROM sync_queue WHERE syncedAt IS NULL ORDER BY createdAt ASC, id ASC LIMIT :limit")
     suspend fun pending(limit: Int): List<SyncQueueEntry>
+
+    /**
+     * Pushable rows only, after a (createdAt, id) cursor:
+     * quarantined rows (attempts >= [maxAttempts]) are excluded in
+     * the query itself, and the cursor walks past rows isolated
+     * earlier in the run, so a block of poison/rejected rows at the
+     * head of the queue can never starve newer rows (e.g. sales)
+     * behind the batch limit. A cursor (not an IN exclude-list)
+     * keeps the bind-variable count constant however many rows are
+     * isolated. Start a run with afterCreatedAt = Long.MIN_VALUE.
+     */
+    @Query(
+        "SELECT * FROM sync_queue WHERE syncedAt IS NULL " +
+            "AND attempts < :maxAttempts " +
+            "AND (createdAt > :afterCreatedAt OR " +
+            "(createdAt = :afterCreatedAt AND id > :afterId)) " +
+            "ORDER BY createdAt ASC, id ASC LIMIT :limit"
+    )
+    suspend fun pendingPushableAfter(
+        limit: Int, maxAttempts: Int,
+        afterCreatedAt: Long, afterId: Long
+    ): List<SyncQueueEntry>
+
+    /**
+     * Still-retryable pending rows (quarantined rows excluded), for
+     * pull protection: a dead-lettered row must not freeze its
+     * entity against pull forever.
+     */
+    @Query(
+        "SELECT * FROM sync_queue WHERE syncedAt IS NULL " +
+            "AND attempts < :maxAttempts " +
+            "ORDER BY createdAt ASC, id ASC LIMIT :limit"
+    )
+    suspend fun pendingRetryable(
+        limit: Int, maxAttempts: Int
+    ): List<SyncQueueEntry>
+
+    /** Dead-lettered rows still waiting (attempts >= [maxAttempts]). */
+    @Query(
+        "SELECT COUNT(*) FROM sync_queue WHERE syncedAt IS NULL " +
+            "AND attempts >= :maxAttempts"
+    )
+    suspend fun quarantinedCount(maxAttempts: Int): Int
 
     @Query("SELECT COUNT(*) FROM sync_queue WHERE syncedAt IS NULL")
     fun pendingCount(): Flow<Int>
@@ -824,17 +880,11 @@ interface PurchaseDao {
         supplierId: Long
     ): List<SupplierPayment>
 
-    @Query(
-        "DELETE FROM purchase_items WHERE purchaseId IN " +
-            "(SELECT id FROM purchases WHERE supplierId = :supplierId)"
-    )
-    suspend fun deleteItemsBySupplier(supplierId: Long)
-
-    @Query("DELETE FROM purchases WHERE supplierId = :supplierId")
-    suspend fun deletePurchasesBySupplier(supplierId: Long)
-
-    @Query("DELETE FROM supplier_payments WHERE supplierId = :supplierId")
-    suspend fun deletePaymentsBySupplier(supplierId: Long)
+    // No delete-by-supplier cascade here on purpose: purchases,
+    // purchase items and supplier payments are financial history.
+    // A supplier with any such record cannot be deleted at all
+    // (see CashierRepository.deleteSupplier), so no DAO may erase
+    // that history as a side effect of deleting the supplier row.
 
     /** Supplier payments in a shift window by user+method (cash out). */
     @Query(
@@ -844,6 +894,16 @@ interface PurchaseDao {
     )
     suspend fun totalSupplierPaymentsBetweenByMethodAndUser(
         from: Long, to: Long, method: String, name: String
+    ): Long
+
+    /** Cash paid on the spot when receiving purchases (drawer out). */
+    @Query(
+        "SELECT COALESCE(SUM(paidMinor), 0) FROM purchases " +
+            "WHERE createdAt BETWEEN :from AND :to " +
+            "AND paidMethod = 'cash' AND createdByName = :name"
+    )
+    suspend fun cashPaidOnPurchasesBetweenByUser(
+        from: Long, to: Long, name: String
     ): Long
 }
 

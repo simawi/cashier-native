@@ -109,7 +109,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -242,6 +245,8 @@ fun CashierScreen(
     var calculatorForPaid by remember { mutableStateOf(false) }
     var showManualBarcode by remember { mutableStateOf(false) }
     var manualBarcodeText by remember { mutableStateOf("") }
+    var manualBarcodeError by remember { mutableStateOf<String?>(null) }
+    var manualBarcodeSubmitting by remember { mutableStateOf(false) }
     var showHoldDialog by remember { mutableStateOf(false) }
     var holdLabelText by remember { mutableStateOf("") }
     var showHeldList by remember { mutableStateOf(false) }
@@ -884,10 +889,41 @@ fun CashierScreen(
     }
 
     if (showManualBarcode) {
+        val barcodeFocusRequester = remember { FocusRequester() }
+        val keyboardController = LocalSoftwareKeyboardController.current
+        fun closeManualBarcode() {
+            keyboardController?.hide()
+            manualBarcodeText = ""
+            manualBarcodeError = null
+            manualBarcodeSubmitting = false
+            showManualBarcode = false
+        }
+        fun submitManualBarcode() {
+            // Normalize Arabic-Indic digits (٠١٢٣ / ۰۱۲۳) to Latin
+            // before lookup, matching cashierBarcodeMatches search.
+            val code = cashierLatinDigits(manualBarcodeText.trim())
+            if (code.isEmpty() || manualBarcodeSubmitting) return
+            manualBarcodeSubmitting = true
+            manualBarcodeError = null
+            viewModel.addScannedToCart(code) { added ->
+                manualBarcodeSubmitting = false
+                if (added) {
+                    closeManualBarcode()
+                } else {
+                    manualBarcodeError = trf("لا يوجد منتج بالباركود %s", code)
+                }
+            }
+        }
+        LaunchedEffect(Unit) {
+            runCatching { barcodeFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
-            properties = DialogProperties(decorFitsSystemWindows = false),
-            onDismissRequest = { showManualBarcode = false },
+            // Default decor fitting: opting out of it could offset
+            // touch targets on some devices, making Cancel/Add
+            // appear frozen (Moaz, 2026-12-15).
+            onDismissRequest = { closeManualBarcode() },
             title = {
                 Text(
                     tr("إدخال الباركود يدوياً"),
@@ -904,7 +940,13 @@ fun CashierScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     AppTextField(
                         value = manualBarcodeText,
-                        onValueChange = { manualBarcodeText = it },
+                        onValueChange = {
+                            manualBarcodeText = it
+                            manualBarcodeError = null
+                        },
+                        modifier = Modifier.focusRequester(barcodeFocusRequester),
+                        isError = manualBarcodeError != null,
+                        supportingText = manualBarcodeError,
                         label = tr("الباركود"),
                         placeholder = "20…",
                         leadingIcon = Icons.Filled.QrCodeScanner,
@@ -917,36 +959,26 @@ fun CashierScreen(
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
-                            onDone = {
-                                val code = manualBarcodeText.trim()
-                                manualBarcodeText = ""
-                                showManualBarcode = false
-                                if (code.isNotEmpty()) {
-                                    viewModel.addScannedToCart(code) {}
-                                }
-                            }
+                            onDone = { submitManualBarcode() }
                         )
                     )
                 }
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        val code = manualBarcodeText.trim()
-                        manualBarcodeText = ""
-                        showManualBarcode = false
-                        if (code.isNotEmpty()) {
-                            viewModel.addScannedToCart(code) {}
-                        }
-                    },
-                    enabled = manualBarcodeText.isNotBlank(),
+                    onClick = { submitManualBarcode() },
+                    enabled = manualBarcodeText.isNotBlank() &&
+                        !manualBarcodeSubmitting,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(tr("إضافة"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showManualBarcode = false }) {
+                TextButton(
+                    onClick = { closeManualBarcode() },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("إلغاء"))
                 }
             }
@@ -980,7 +1012,6 @@ fun CashierScreen(
     if (showHoldDialog) {
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
-            properties = DialogProperties(decorFitsSystemWindows = false),
             onDismissRequest = { showHoldDialog = false },
             title = {
                 Text(tr("تعليق الفاتورة"), modifier = Modifier.fillMaxWidth())
@@ -1261,7 +1292,6 @@ fun CashierScreen(
     if (showCustomerPicker) {
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
-            properties = DialogProperties(decorFitsSystemWindows = false),
             onDismissRequest = { showCustomerPicker = false },
             title = {
                 Text(tr("اختر العميل"), modifier = Modifier.fillMaxWidth())
@@ -1562,11 +1592,22 @@ fun CashierScreen(
                                     ?: invoiceSaleId
                                 if (pdfId != null) {
                                     pendingPdfSaleId = pdfId
-                                    savePdfLauncher.launch(
-                                        InvoicePrinter.invoiceFileName(
-                                            invoiceCustomerName, pdfId
+                                    runCatching {
+                                        savePdfLauncher.launch(
+                                            InvoicePrinter.invoiceFileName(
+                                                invoiceCustomerName, pdfId
+                                            )
                                         )
-                                    )
+                                    }.onFailure {
+                                        pendingPdfSaleId = null
+                                        viewModel.showMessage(
+                                            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                                "تعذّر فتح منتقي الملفات — حاول مجدداً"
+                                            } else {
+                                                "Could not open the file picker — try again"
+                                            }
+                                        )
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -1581,7 +1622,17 @@ fun CashierScreen(
                                 val pdfId = invoicePrintSale?.id
                                     ?: invoiceSaleId
                                 if (pdfId != null) {
-                                    viewModel.shareInvoicePdf(context, pdfId)
+                                    runCatching {
+                                        viewModel.shareInvoicePdf(context, pdfId)
+                                    }.onFailure {
+                                        viewModel.showMessage(
+                                            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                                "تعذّرت مشاركة الفاتورة — حاول مجدداً"
+                                            } else {
+                                                "Could not share the invoice — try again"
+                                            }
+                                        )
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -3620,7 +3671,6 @@ private fun WeightEntryDialog(
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
-        properties = DialogProperties(decorFitsSystemWindows = false),
         onDismissRequest = onDismiss,
         title = {
             Text(

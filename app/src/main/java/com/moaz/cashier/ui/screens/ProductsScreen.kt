@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -101,7 +102,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import com.moaz.cashier.CashierApp
 import com.moaz.cashier.data.CashierRepository
 import com.moaz.cashier.data.Expiry
@@ -136,13 +136,14 @@ import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.util.ImportedProduct
 import com.moaz.cashier.util.ProductImporter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class ProductFilter {
-    ALL, LOW_STOCK, OUT_OF_STOCK, EXPIRING_SOON, EXPIRED
+    ALL, LOW_STOCK, OUT_OF_STOCK, EXPIRY_ALERTS, EXPIRING_SOON, EXPIRED
 }
 
 /** Products and inventory, with manager-only editing preserved. */
@@ -167,6 +168,20 @@ fun ProductsScreen(
         (context.applicationContext as CashierApp).repository
     }
     val scope = rememberCoroutineScope()
+    // Variant stock is a separate pool from product.stock (a variant
+    // sale decrements only the variant), so low/out/expiry counts and
+    // inventory totals must include it or variant-only stock is
+    // invisible / falsely "out of stock".
+    val allVariants by repository.observeVariants()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            viewModel.showMessage(tr("تعذّرت قراءة بيانات المحل"))
+            emit(emptyList())
+        }
+        .collectAsState(initial = emptyList())
+    val variantsByProduct = remember(allVariants) {
+        allVariants.groupBy { it.productId }
+    }
     var importPreview by remember { mutableStateOf<ImportPreview?>(null) }
     var importReport by remember { mutableStateOf<ImportReportUi?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -234,7 +249,9 @@ fun ProductsScreen(
 
     LaunchedEffect(openExpirySignal) {
         if (openExpirySignal > 0) {
-            filter = ProductFilter.EXPIRING_SOON
+            // Dashboard expiry alert counts expired + expiring-soon,
+            // so its destination must show both, not soon-only.
+            filter = ProductFilter.EXPIRY_ALERTS
             onOpenExpiryConsumed()
         }
     }
@@ -259,12 +276,28 @@ fun ProductsScreen(
             selectedCategory = null
         }
     }
-    val lowStockCount = products.count {
-        it.stock in 1..it.lowStockThreshold
-    }
-    val outOfStockCount = products.count { it.stock <= 0 }
-    val inventoryUnits = products.sumOf { it.stock.coerceAtLeast(0) }
+    fun variantStockOf(product: Product): Int =
+        variantsByProduct[product.id]
+            ?.sumOf { it.stock.coerceAtLeast(0) } ?: 0
+    fun effectiveStock(product: Product): Int =
+        product.stock.coerceAtLeast(0) + variantStockOf(product)
+    fun isOutOfStock(product: Product): Boolean =
+        effectiveStock(product) <= 0
+    fun isLowStock(product: Product): Boolean =
+        !isOutOfStock(product) && (
+            effectiveStock(product) <= product.lowStockThreshold ||
+                // A single variant at/below the threshold (or empty)
+                // needs reordering even if total stock looks healthy.
+                variantsByProduct[product.id].orEmpty().any {
+                    it.stock <= product.lowStockThreshold
+                }
+            )
+    val lowStockCount = products.count { isLowStock(it) }
+    val outOfStockCount = products.count { isOutOfStock(it) }
+    val inventoryUnits = products.sumOf { effectiveStock(it) }
     val inventoryValueMinor = products.sumOf {
+        it.priceMinor * it.stock.coerceAtLeast(0).toLong()
+    } + allVariants.sumOf {
         it.priceMinor * it.stock.coerceAtLeast(0).toLong()
     }
     // Search ignores Arabic letter variants/diacritics and matches
@@ -289,9 +322,13 @@ fun ProductsScreen(
     fun matchesStock(product: Product, stockFilter: ProductFilter): Boolean =
         when (stockFilter) {
             ProductFilter.ALL -> true
-            ProductFilter.LOW_STOCK ->
-                product.stock in 1..product.lowStockThreshold
-            ProductFilter.OUT_OF_STOCK -> product.stock <= 0
+            ProductFilter.LOW_STOCK -> isLowStock(product)
+            ProductFilter.OUT_OF_STOCK -> isOutOfStock(product)
+            // Expiry date lives on the product and covers its variant
+            // stock too; no stock gate, so the dashboard alert
+            // destination always shows what the alert counted.
+            ProductFilter.EXPIRY_ALERTS ->
+                Expiry.needsAlert(product.expiryDate, nowMillis)
             ProductFilter.EXPIRING_SOON ->
                 Expiry.isExpiringSoon(product.expiryDate, nowMillis)
             ProductFilter.EXPIRED ->
@@ -309,13 +346,15 @@ fun ProductsScreen(
     val categoryCounts = remember(categoryFacetBase) {
         categoryFacetBase.groupingBy { it.category.trim() }.eachCount()
     }
-    val filtered = remember(queryFiltered, filter, selectedCategory) {
+    val filtered = remember(
+        queryFiltered, filter, selectedCategory, variantsByProduct
+    ) {
         queryFiltered.filter { product ->
             matchesStock(product, filter) &&
                 (selectedCategory == null ||
                     product.category.trim() == selectedCategory)
         }.sortedWith(
-            compareBy<Product> { it.stock > it.lowStockThreshold }
+            compareBy<Product> { !isLowStock(it) && !isOutOfStock(it) }
                 .thenBy { it.name.lowercase() }
         )
     }
@@ -340,6 +379,9 @@ fun ProductsScreen(
     }
 
     Scaffold(
+        // Outer shell already applies system-bar insets; zero here
+        // avoids double top/bottom padding (white edges).
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             if (isManager && filtered.isNotEmpty()) {
@@ -407,15 +449,25 @@ fun ProductsScreen(
                                         enabled = !importing,
                                         onClick = {
                                             showToolsMenu = false
-                                            importPicker.launch(
-                                                arrayOf(
-                                                    "text/csv",
-                                                    "text/comma-separated-values",
-                                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                                    "application/octet-stream",
-                                                    "*/*"
+                                            runCatching {
+                                                importPicker.launch(
+                                                    arrayOf(
+                                                        "text/csv",
+                                                        "text/comma-separated-values",
+                                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                        "application/octet-stream",
+                                                        "*/*"
+                                                    )
                                                 )
-                                            )
+                                            }.onFailure {
+                                                viewModel.showMessage(
+                                                    if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                                        "تعذّر فتح منتقي الملفات — حاول مجدداً"
+                                                    } else {
+                                                        "Could not open the file picker — try again"
+                                                    }
+                                                )
+                                            }
                                         }
                                     )
                                     DropdownMenuItem(
@@ -433,10 +485,12 @@ fun ProductsScreen(
                                             val reorder = products
                                                 .filter {
                                                     !it.soldByWeight &&
-                                                        it.stock <=
-                                                        it.lowStockThreshold
+                                                        (isLowStock(it) ||
+                                                            isOutOfStock(it))
                                                 }
-                                                .sortedBy { it.stock }
+                                                .sortedBy {
+                                                    effectiveStock(it)
+                                                }
                                             if (reorder.isEmpty()) {
                                                 viewModel.showMessage(
                                                     tr("لا توجد منتجات تحتاج إعادة طلب")
@@ -450,7 +504,9 @@ fun ProductsScreen(
                                                         appendLine(
                                                             "- " + product.name +
                                                                 " (" +
-                                                                product.stock +
+                                                                effectiveStock(
+                                                                    product
+                                                                ) +
                                                                 ")"
                                                         )
                                                     }
@@ -464,12 +520,22 @@ fun ProductsScreen(
                                                         text
                                                     )
                                                 }
-                                                context.startActivity(
-                                                    Intent.createChooser(
-                                                        intent,
-                                                        tr("قائمة إعادة الطلب")
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent.createChooser(
+                                                            intent,
+                                                            tr("قائمة إعادة الطلب")
+                                                        )
                                                     )
-                                                )
+                                                }.onFailure {
+                                                    viewModel.showMessage(
+                                                        if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                                            "تعذّرت المشاركة — لا يوجد تطبيق متاح للمشاركة"
+                                                        } else {
+                                                            "Could not share — no app is available for sharing"
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     )
@@ -624,9 +690,7 @@ fun ProductsScreen(
                             label = trf(
                                 "قرب النفاد (%s)",
                                 cashierGrouped(
-                                    stockFacetBase.count {
-                                        it.stock in 1..it.lowStockThreshold
-                                    }
+                                    stockFacetBase.count { isLowStock(it) }
                                 )
                             ),
                             selected = filter == ProductFilter.LOW_STOCK,
@@ -638,11 +702,32 @@ fun ProductsScreen(
                             label = trf(
                                 "نفدت (%s)",
                                 cashierGrouped(
-                                    stockFacetBase.count { it.stock <= 0 }
+                                    stockFacetBase.count {
+                                        isOutOfStock(it)
+                                    }
                                 )
                             ),
                             selected = filter == ProductFilter.OUT_OF_STOCK,
                             onClick = { filter = ProductFilter.OUT_OF_STOCK }
+                        )
+                    }
+                    item {
+                        ProductFilterChip(
+                            label = trf(
+                                "المنتهية وقرب الانتهاء (%s)",
+                                cashierGrouped(
+                                    stockFacetBase.count {
+                                        Expiry.needsAlert(
+                                            it.expiryDate, nowMillis
+                                        )
+                                    }
+                                )
+                            ),
+                            selected =
+                                filter == ProductFilter.EXPIRY_ALERTS,
+                            onClick = {
+                                filter = ProductFilter.EXPIRY_ALERTS
+                            }
                         )
                     }
                     item {
@@ -774,6 +859,13 @@ fun ProductsScreen(
                                 product = entry,
                                 currency = baseCurrency,
                                 isManager = isManager,
+                                variantStock = variantStockOf(entry),
+                                hasLowVariant =
+                                    variantsByProduct[entry.id]
+                                        .orEmpty().any {
+                                            it.stock <=
+                                                entry.lowStockThreshold
+                                        },
                                 onEdit = {
                                     editing = entry
                                     showEditor = true
@@ -1119,10 +1211,18 @@ private fun ProductListCard(
     currency: CurrencyInfo,
     isManager: Boolean,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    variantStock: Int = 0,
+    hasLowVariant: Boolean = false
 ) {
-    val outOfStock = product.stock <= 0
-    val lowStock = !outOfStock && product.stock <= product.lowStockThreshold
+    // Base + variant pools: a product whose stock lives in variants
+    // must not read as out of stock / low from product.stock alone.
+    val effectiveStock =
+        product.stock.coerceAtLeast(0) + variantStock.coerceAtLeast(0)
+    val outOfStock = effectiveStock <= 0
+    val lowStock = !outOfStock && (
+        effectiveStock <= product.lowStockThreshold || hasLowVariant
+        )
     AppCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp)
@@ -1209,11 +1309,11 @@ private fun ProductListCard(
                         outOfStock -> tr("نفد من المخزون")
                         lowStock -> trf(
                             "قرب النفاد • %s",
-                            cashierGrouped(product.stock)
+                            cashierGrouped(effectiveStock)
                         )
                         else -> trf(
                             "المخزون %s",
-                            cashierGrouped(product.stock)
+                            cashierGrouped(effectiveStock)
                         )
                     },
                     color = when {
@@ -1964,6 +2064,11 @@ private fun VariantsSection(
     viewModel: CashierViewModel
 ) {
     val allVariants by repository.observeVariants()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            viewModel.showMessage(tr("تعذّرت قراءة بيانات المحل"))
+            emit(emptyList())
+        }
         .collectAsState(initial = emptyList())
     val variants = remember(allVariants, product.id) {
         allVariants.filter { it.productId == product.id }
@@ -2174,7 +2279,6 @@ private fun VariantEditorDialog(
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
-        properties = DialogProperties(decorFitsSystemWindows = false),
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -2318,6 +2422,11 @@ private fun AddonsSection(
     viewModel: CashierViewModel
 ) {
     val allAddons by repository.observeAddons()
+        .catch { e ->
+            if (e is CancellationException) throw e
+            viewModel.showMessage(tr("تعذّرت قراءة بيانات المحل"))
+            emit(emptyList())
+        }
         .collectAsState(initial = emptyList())
     val addons = remember(allAddons, product.id) {
         allAddons.filter { it.productId == product.id }
@@ -2507,7 +2616,6 @@ private fun AddonEditorDialog(
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
-        properties = DialogProperties(decorFitsSystemWindows = false),
         onDismissRequest = onDismiss,
         title = {
             Text(

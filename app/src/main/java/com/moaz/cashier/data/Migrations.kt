@@ -444,3 +444,21 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
         )
     }
 }
+
+/**
+ * v7 (v1.14.3): payment method for expenses and for the on-the-spot
+ * paid part of a purchase, so the shift drawer (Z) only counts cash.
+ * Additive columns with SQL defaults matching @ColumnInfo defaults.
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE expenses ADD COLUMN method " +
+                "TEXT NOT NULL DEFAULT 'cash'"
+        )
+        db.execSQL(
+            "ALTER TABLE purchases ADD COLUMN paidMethod " +
+                "TEXT NOT NULL DEFAULT 'cash'"
+        )
+    }
+}

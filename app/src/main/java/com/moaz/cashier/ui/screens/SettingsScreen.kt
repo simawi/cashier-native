@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -87,6 +89,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -159,7 +162,11 @@ private fun warningColor(): Color =
 /** Settings — manager only (spec 4.7). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(viewModel: CashierViewModel) {
+fun SettingsScreen(
+    viewModel: CashierViewModel,
+    openSyncSignal: Int = 0,
+    onOpenSyncConsumed: () -> Unit = {}
+) {
     val currentUser by viewModel.currentUser.collectAsState()
     if (currentUser?.isManager != true) {
         Box(
@@ -195,6 +202,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val auditLog by viewModel.auditLog.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    val settingsListState = rememberLazyListState()
     // Same repository instance the ViewModel uses (exposed by the
     // Application); v1.9.0 sections call it directly. This whole screen
     // is already manager-only (guard at the top).
@@ -263,6 +271,19 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     // same sections in two columns (Expanded only) while Compact/Medium keep one centered
     // column (max 720.dp).
     val useTwoColumns = rememberIsExpanded()
+
+    // Sync pill in the top bar: expand the cloud-sync section (via
+    // expandSignal below) and scroll it into view, then consume the
+    // signal so returning to Settings does not re-scroll. Item index:
+    // single column sync is item 6; two-column it is in item 2.
+    LaunchedEffect(openSyncSignal, useTwoColumns) {
+        if (openSyncSignal > 0) {
+            settingsListState.animateScrollToItem(
+                if (useTwoColumns) 2 else 6
+            )
+            onOpenSyncConsumed()
+        }
+    }
 
     val settingsHeader: @Composable () -> Unit = {
             ScreenHeader(
@@ -1067,7 +1088,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
         // ---- Cloud sync (Firestore, tied to the manager account) ----
     val settingsSync: @Composable () -> Unit = {
-            SettingsSection(title = tr("المزامنة السحابية"), subtitle = tr("نسخة احتياطية تلقائية مرتبطة بحساب المدير — البيع يعمل دائماً دون إنترنت"), icon = Icons.Filled.CloudSync, color = MzColors.Cyan) {
+            SettingsSection(title = tr("المزامنة السحابية"), subtitle = tr("نسخة احتياطية تلقائية مرتبطة بحساب المدير — البيع يعمل دائماً دون إنترنت"), icon = Icons.Filled.CloudSync, color = MzColors.Cyan, expandSignal = openSyncSignal) {
                 Surface(
                     shape = RoundedCornerShape(MzRadius.md),
                     color = when {
@@ -1172,7 +1193,21 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { restorePicker.launch(arrayOf("application/json", "*/*")) },
+                    onClick = {
+                        runCatching {
+                            restorePicker.launch(
+                                arrayOf("application/json", "*/*")
+                            )
+                        }.onFailure {
+                            viewModel.showMessage(
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّر فتح منتقي الملفات — حاول مجدداً"
+                                } else {
+                                    "Could not open the file picker — try again"
+                                }
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
                     Icon(Icons.Filled.Restore, contentDescription = null)
@@ -1530,12 +1565,21 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             btStatus = tr("هذا الجهاز لا يدعم البلوتوث")
                             viewModel.showMessage(btStatus!!)
                         }
-                        !adapter.isEnabled -> btEnableLauncher.launch(
-                            android.content.Intent(
-                                android.bluetooth.BluetoothAdapter
-                                    .ACTION_REQUEST_ENABLE
+                        !adapter.isEnabled -> runCatching {
+                            btEnableLauncher.launch(
+                                android.content.Intent(
+                                    android.bluetooth.BluetoothAdapter
+                                        .ACTION_REQUEST_ENABLE
+                                )
                             )
-                        )
+                        }.onFailure {
+                            btStatus = if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                "تعذّر فتح إعدادات البلوتوث — شغّله من إعدادات الهاتف وحاول مجدداً"
+                            } else {
+                                "Could not open Bluetooth settings — turn it on in phone settings and try again"
+                            }
+                            viewModel.showMessage(btStatus!!)
+                        }
                         else -> reportBtRefresh()
                     }
                 } else {
@@ -1563,15 +1607,33 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             android.os.Build.VERSION_CODES.S &&
                             !com.moaz.cashier.printer.ThermalPrinter
                                 .hasBluetoothPermission(context) ->
-                            btPermissionLauncher.launch(
-                                android.Manifest.permission.BLUETOOTH_CONNECT
+                            runCatching {
+                                btPermissionLauncher.launch(
+                                    android.Manifest.permission.BLUETOOTH_CONNECT
+                                )
+                            }.onFailure {
+                                btStatus = if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّر فتح إعدادات البلوتوث — شغّله من إعدادات الهاتف وحاول مجدداً"
+                                } else {
+                                    "Could not open Bluetooth settings — turn it on in phone settings and try again"
+                                }
+                                viewModel.showMessage(btStatus!!)
+                            }
+                        !adapter.isEnabled -> runCatching {
+                            btEnableLauncher.launch(
+                                android.content.Intent(
+                                    android.bluetooth.BluetoothAdapter
+                                        .ACTION_REQUEST_ENABLE
+                                )
                             )
-                        !adapter.isEnabled -> btEnableLauncher.launch(
-                            android.content.Intent(
-                                android.bluetooth.BluetoothAdapter
-                                    .ACTION_REQUEST_ENABLE
-                            )
-                        )
+                        }.onFailure {
+                            btStatus = if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                "تعذّر فتح إعدادات البلوتوث — شغّله من إعدادات الهاتف وحاول مجدداً"
+                            } else {
+                                "Could not open Bluetooth settings — turn it on in phone settings and try again"
+                            }
+                            viewModel.showMessage(btStatus!!)
+                        }
                         else -> reportBtRefresh()
                     }
                 }
@@ -2036,6 +2098,13 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         // ---- Scale barcode (v1.9.0) ----
     val settingsScale: @Composable () -> Unit = {
             val settingsMap by repository.settingsFlow()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    viewModel.showMessage(
+                        tr("تعذّرت قراءة بيانات المحل")
+                    )
+                    emit(emptyMap())
+                }
                 .collectAsState(initial = emptyMap())
             var enabled by remember(settingsMap[SettingKeys.SCALE_ENABLED]) {
                 mutableStateOf(settingsMap[SettingKeys.SCALE_ENABLED] == "1")
@@ -2276,6 +2345,13 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         // ---- Promo codes (v1.9.0, manager only) ----
     val settingsPromos: @Composable () -> Unit = {
             val promos by repository.observePromos()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    viewModel.showMessage(
+                        tr("تعذّرت قراءة بيانات المحل")
+                    )
+                    emit(emptyList())
+                }
                 .collectAsState(initial = emptyList())
             var editingPromo by remember { mutableStateOf<PromoCode?>(null) }
             var showPromoEditor by remember { mutableStateOf(false) }
@@ -2714,6 +2790,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         maxWidth = if (useTwoColumns) 1100.dp else 720.dp
     ) {
     LazyColumn(
+        state = settingsListState,
         modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 16.dp,
@@ -2907,7 +2984,6 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         var creating by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
             modifier = Modifier.imePadding(),
             shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { if (!creating) showAddEmployee = false },
@@ -2916,7 +2992,6 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Column(
                     modifier = Modifier
                         .heightIn(max = 520.dp)
-                        .imePadding()
                         .verticalScroll(rememberScrollState())
                 ) {
                     OutlinedTextField(
@@ -3042,7 +3117,6 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         var linking by remember { mutableStateOf(false) }
         var linkError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
             modifier = Modifier.imePadding(),
             shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { if (!linking) showLinkEmployee = false },
@@ -3051,7 +3125,6 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 Column(
                     modifier = Modifier
                         .heightIn(max = 520.dp)
-                        .imePadding()
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
@@ -3218,19 +3291,32 @@ fun SettingsScreen(viewModel: CashierViewModel) {
         var confirmWord by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
             modifier = Modifier.imePadding(),
             shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { showClearStep2 = false },
             title = { Text(tr("تأكيد المسح النهائي")) },
             text = {
-                Column(modifier = Modifier.imePadding()) {
-                    Text(tr("اكتب كلمة «حذف» لتأكيد مسح كل البيانات نهائياً."))
+                Column {
+                    Text(
+                        if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                            "اكتب كلمة «حذف» أو DELETE لتأكيد مسح كل البيانات نهائياً."
+                        } else {
+                            "Type DELETE or «حذف» to confirm permanently deleting all data."
+                        }
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = confirmWord,
                         onValueChange = { confirmWord = it },
-                        label = { Text(tr("اكتب: حذف")) },
+                        label = {
+                            Text(
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "اكتب: حذف أو DELETE"
+                                } else {
+                                    "Type: DELETE or حذف"
+                                }
+                            )
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             autoCorrect = false,
@@ -3246,11 +3332,19 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (confirmWord.trim() == "حذف") {
+                    val typedWord = confirmWord.trim()
+                    if (typedWord == "حذف" ||
+                        typedWord.equals("DELETE", ignoreCase = true)
+                    ) {
                         viewModel.clearAllData()
                         showClearStep2 = false
                     } else {
-                        error = tr("اكتب كلمة «حذف» بالضبط للتأكيد")
+                        error =
+                            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                "اكتب كلمة «حذف» أو DELETE بالضبط للتأكيد"
+                            } else {
+                                "Type DELETE or «حذف» exactly to confirm"
+                            }
                     }
                 }) { Text(tr("نعم، امسح كل شيء"), color = MaterialTheme.colorScheme.error) }
             },
@@ -3335,9 +3429,15 @@ private fun SettingsSection(
     subtitle: String,
     icon: ImageVector,
     color: Color,
+    expandSignal: Int = 0,
     content: @Composable () -> Unit
 ) {
     var expanded by rememberSaveable(title) { mutableStateOf(false) }
+    // External open request (top-bar sync pill): expand in place.
+    // Consuming the signal (back to 0) never collapses the section.
+    LaunchedEffect(expandSignal) {
+        if (expandSignal > 0) expanded = true
+    }
     AppCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -3484,7 +3584,19 @@ private fun ShopLogoPicker(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
-                    onClick = { picker.launch("image/*") },
+                    onClick = {
+                        runCatching {
+                            picker.launch("image/*")
+                        }.onFailure {
+                            onError(
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّر فتح منتقي الصور — حاول مجدداً"
+                                } else {
+                                    "Could not open the image picker — try again"
+                                }
+                            )
+                        }
+                    },
                     enabled = !saving,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
@@ -3522,7 +3634,24 @@ private fun ShopLogoPicker(
 
 
 private fun openSupportLink(context: android.content.Context, url: String) {
-    try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (e: Exception) { }
+    runCatching {
+        context.startActivity(
+            android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(url)
+            )
+        )
+    }.onFailure {
+        android.widget.Toast.makeText(
+            context,
+            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                "تعذّر فتح الرابط — لا يوجد تطبيق متاح لفتحه"
+            } else {
+                "Could not open the link — no app is available to open it"
+            },
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    }
 }
 
 /** Discreet developer info at the very bottom of Settings. */
@@ -3560,6 +3689,7 @@ private fun AboutSection() {
             mutableStateOf(com.moaz.cashier.util.CrashLog.read(context))
         }
         var showCrash by remember { mutableStateOf(false) }
+        var crashShareError by remember { mutableStateOf<String?>(null) }
         if (crashReport != null) {
             TextButton(onClick = { showCrash = true }) {
                 Text(
@@ -3613,11 +3743,19 @@ private fun AboutSection() {
                         ) {
                             Text(tr("حذف السجل"))
                         }
+                        crashShareError?.let { shareError ->
+                            Text(
+                                shareError,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        try {
+                        crashShareError = null
+                        runCatching {
                             val send = android.content.Intent(
                                 android.content.Intent.ACTION_SEND
                             ).apply {
@@ -3632,8 +3770,14 @@ private fun AboutSection() {
                                     send, tr("آخر خطأ")
                                 )
                             )
-                        } catch (e: Exception) {
+                        }.onFailure {
                             // No share target; copy still works.
+                            crashShareError =
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّرت المشاركة — لا يوجد تطبيق متاح، انسخ السجل بدلاً من ذلك"
+                                } else {
+                                    "Could not share — no app is available, copy the report instead"
+                                }
                         }
                     }) { Text(tr("مشاركة")) }
                 },
@@ -3731,7 +3875,6 @@ private fun PromoEditorDialog(
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
         modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
         onDismissRequest = onDismiss,
@@ -3745,7 +3888,6 @@ private fun PromoEditorDialog(
             Column(
                 modifier = Modifier
                     .heightIn(max = 520.dp)
-                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

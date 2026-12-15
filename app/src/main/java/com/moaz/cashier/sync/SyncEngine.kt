@@ -1,7 +1,9 @@
 package com.moaz.cashier.sync
 
 import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
 
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
@@ -29,6 +31,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Outcome of one sync attempt, shown to the manager in Settings. */
@@ -62,19 +66,39 @@ sealed class SyncResult {
  * talks to the network:
  *  - PUSH: writes pending outbox rows to Firestore in batches of 200,
  *    repeating until the queue is empty (capped, see MAX_PUSH_BATCHES),
- *    marking each row synced. A network/permission failure stops the run
- *    and records the error on that row. Rows that have already failed
- *    [MAX_ATTEMPTS] times are quarantined: skipped so one poison row can
- *    never block everything behind it, and counted in the result.
+ *    marking each row synced. A PERMISSION_DENIED on one row is isolated
+ *    to that row (skipped for the rest of the run, reported as Partial)
+ *    so it can never block later rows such as sales; a row an employee
+ *    may never write (any DELETE, or a manager-only collection) also
+ *    records the failure, so after [MAX_ATTEMPTS] runs it is quarantined
+ *    as a dead letter. Other failures (offline, auth, timeout) stop the
+ *    run. Rows that have already failed [MAX_ATTEMPTS] times are
+ *    quarantined: excluded in the push query itself, and a
+ *    (createdAt, id) cursor walks past rows isolated earlier in the
+ *    run, so any number of poison rows
+ *    at the head of the queue can never starve newer rows behind the
+ *    batch limit, and counted in the result. A row with an unknown
+ *    operation or entity type is never guessed at (no fall-through
+ *    to a document write, never stamped synced): it records a
+ *    failure and dead-letters into quarantine like a malformed row.
+ *    Only one sync runs at a time, process-wide ([SYNC_MUTEX]).
  *  - PULL: only after the push loop drains, fetches each collection from
  *    the SERVER (never the Firestore cache, so a stale cache can never
  *    overwrite newer local rows or stamp a fake "last sync") and applies
  *    documents locally by id (last-write-wins; deletes made on other
- *    devices are not propagated). Entities that still have a pending
- *    outbox row (e.g. quarantined) are skipped, so pull never clobbers a
- *    local change that has not reached the server yet. Pulled rows are
+ *    devices are not propagated). Entities that still have a
+ *    retryable pending outbox row are skipped, so pull never clobbers
+ *    a local change that has not reached the server yet; quarantined
+ *    (dead-lettered) rows no longer freeze their entity against pull
+ *    forever, and a permission-denied DELETE does not block pull of
+ *    its entity either (the server copy is the truth for a delete
+ *    the rules refused). Pulled rows are
  *    written through the DAOs directly, bypassing the repository, so they
- *    are never queued back into the outbox.
+ *    are never queued back into the outbox. An employee actor only pulls
+ *    the collections the rules let employees read
+ *    ([EMPLOYEE_READ_COLLECTIONS]); a PERMISSION_DENIED on any other
+ *    collection skips just that collection, continues with the rest
+ *    (sales included) and is reported as Partial, never as success.
  *
  * Data layout: shops/{ownerUid}/{collection}/{docId}. Collection names
  * follow the existing convention — the plural table name: products,
@@ -90,10 +114,13 @@ sealed class SyncResult {
  * key, only [SettingKeys.SYNCED_KEYS] shop-wide keys), both taken
  * from the payload. Document fields are the parsed JSON payload map
  * (numbers stay [Long]).
- * Security rules (see README) let the owner AND any active member of
- * the shop (memberships/{uid}.ownerUid == ownerUid, v1.10.15) read
- * and write shops/{ownerUid}/..., so employees sync the same shop
- * data under the manager's UID from their own phones.
+ * Security rules (see FIRESTORE-RULES.md) are least-privilege: the
+ * manager (ownerUid == own UID) has full access to shops/{ownerUid}/...,
+ * while an active employee syncing under the manager's UID may only read
+ * [EMPLOYEE_READ_COLLECTIONS], create/update [EMPLOYEE_WRITE_COLLECTIONS]
+ * (plus a promo usedCount increment), and never delete anything. The
+ * actor is therefore an employee exactly when the signed-in UID differs
+ * from [syncNow]'s ownerUid; no role is passed to this engine.
  *
  * Firestore offline persistence is left at its default (enabled). A write
  * that times out here may therefore still land on the server later; that is
@@ -113,46 +140,118 @@ sealed class SyncResult {
  */
 class SyncEngine(private val db: AppDatabase) {
 
-    suspend fun syncNow(ownerUid: String): SyncResult = withContext(Dispatchers.IO) {
-        if (ownerUid.isBlank()) return@withContext SyncResult.NotSignedIn
+    /**
+     * Runs one sync at a time, process-wide: auto-sync after a sale
+     * and a manual sync (or two repository/engine instances) can
+     * never interleave pushes/pulls over the same outbox. A call
+     * made while another sync runs waits its turn, then syncs
+     * whatever is pending by then; it never runs concurrently.
+     */
+    suspend fun syncNow(ownerUid: String): SyncResult {
+        if (ownerUid.isBlank()) return SyncResult.NotSignedIn
+        return SYNC_MUTEX.withLock { syncNowLocked(ownerUid) }
+    }
+
+    private suspend fun syncNowLocked(ownerUid: String): SyncResult =
+        withContext(Dispatchers.IO) {
 
         var pushed = 0
         var pulled = 0
-        // Distinct quarantined outbox row ids seen in this run.
-        val quarantinedIds = mutableSetOf<Long>()
+        // Dead-lettered outbox rows: those already quarantined
+        // before this run (counted from the DB inside the try,
+        // since the push query now excludes them) plus rows that
+        // cross MAX_ATTEMPTS during this run.
+        var quarantinedTotal = 0
+        // Outbox rows isolated this run after PERMISSION_DENIED: not
+        // retried again in this run, never block the rows behind them.
+        val permissionSkippedPushIds = mutableSetOf<Long>()
+        // Pull collections skipped this run after PERMISSION_DENIED.
+        val permissionSkippedPullCollections = mutableListOf<String>()
+        // Role is not passed in: the manager syncs under their own UID,
+        // an employee under the manager's UID (see class doc). A null
+        // actor (signed out / auth unavailable) is unknown, not employee,
+        // so nothing is pre-filtered and denials are only isolated.
+        val actorUid = try {
+            FirebaseAuth.getInstance().currentUser?.uid
+        } catch (e: Exception) {
+            null
+        }
+        val isEmployeeActor = !actorUid.isNullOrBlank() && actorUid != ownerUid
         try {
+            quarantinedTotal =
+                db.syncQueueDao().quarantinedCount(MAX_ATTEMPTS)
             val shop = FirebaseFirestore.getInstance()
                 .collection("shops").document(ownerUid)
 
             // ---- PUSH pending outbox rows, oldest first, until drained ----
             var batches = 0
             var queueDrained = false
+            // (createdAt, id) cursor over pushable rows: quarantined
+            // rows are excluded by the query and the cursor walks
+            // past rows isolated earlier in this run, so neither can
+            // fill a batch and starve newer rows behind them.
+            var cursorCreatedAt = Long.MIN_VALUE
+            var cursorId = Long.MIN_VALUE
             while (batches < MAX_PUSH_BATCHES) {
                 batches++
-                val pending = db.syncQueueDao().pending(limit = PUSH_BATCH_SIZE)
+                val pending = db.syncQueueDao().pendingPushableAfter(
+                    limit = PUSH_BATCH_SIZE,
+                    maxAttempts = MAX_ATTEMPTS,
+                    afterCreatedAt = cursorCreatedAt,
+                    afterId = cursorId
+                )
                 if (pending.isEmpty()) {
                     queueDrained = true
                     break
                 }
+                cursorCreatedAt = pending.last().createdAt
+                cursorId = pending.last().id
                 var progressed = false
                 for (entry in pending) {
-                    // Poison-pill quarantine: a row that keeps failing is
-                    // skipped (and counted) instead of blocking the queue.
-                    if (entry.attempts >= MAX_ATTEMPTS) {
-                        quarantinedIds.add(entry.id)
+                    val collection = collectionFor(entry.entityType)
+                    if (entry.entityType !in KNOWN_ENTITY_TYPES ||
+                        (entry.operation != SyncOps.UPSERT &&
+                            entry.operation != SyncOps.DELETE)
+                    ) {
+                        // Unknown operation/entity: never guess. An
+                        // unknown operation used to fall through to
+                        // a document write and be stamped synced, and
+                        // an unknown entity wrote to an arbitrary
+                        // collection. Record the failure instead; it
+                        // dead-letters into quarantine after
+                        // MAX_ATTEMPTS and is reported, never silent.
+                        db.syncQueueDao().recordFailure(
+                            entry.id,
+                            tr("عملية مزامنة غير معروفة — عُزلت حتى لا تفسد بيانات السحابة")
+                        )
+                        if (entry.attempts + 1 >= MAX_ATTEMPTS) {
+                            quarantinedTotal++
+                        }
+                        progressed = true
                         continue
                     }
                     val payload = JsonUtil.parse(entry.payload) as? Map<*, *>
-                    val collection = collectionFor(entry.entityType)
                     val docId = docIdFor(collection, entry.entityId, payload)
-                    if (payload == null || docId == null) {
+                    // Identity must be coherent: a normal entity needs
+                    // a real id and a payload carrying that same id,
+                    // else the write would land on a bogus document
+                    // (or one pull can never apply) yet be stamped
+                    // synced. Currencies/settings key on code/key.
+                    val payloadId =
+                        (payload?.get("id") as? Number)?.toLong()
+                    val badIdentity =
+                        collection != "currencies" &&
+                            collection != "settings" &&
+                            (entry.entityId <= 0L ||
+                                payloadId != entry.entityId)
+                    if (payload == null || docId == null || badIdentity) {
                         // Malformed row: record the failure and move on;
-                        // after MAX_ATTEMPTS it is quarantined above.
+                        // after MAX_ATTEMPTS it is quarantined.
                         db.syncQueueDao().recordFailure(
                             entry.id, tr("بيانات مزامنة غير صالحة")
                         )
                         if (entry.attempts + 1 >= MAX_ATTEMPTS) {
-                            quarantinedIds.add(entry.id)
+                            quarantinedTotal++
                         }
                         progressed = true
                         continue
@@ -161,10 +260,11 @@ class SyncEngine(private val db: AppDatabase) {
                     // withTimeoutOrNull: Firestore calls can hang while
                     // offline. A timeout returns null and is treated as a
                     // failure; the outbox row stays pending.
-                    // Systemic failures (offline, auth, permission) must
-                    // not count toward quarantine: five offline syncs
-                    // would otherwise quarantine healthy rows one by one.
+                    // Systemic failures (offline, auth) must not count
+                    // toward quarantine: five offline syncs would
+                    // otherwise quarantine healthy rows one by one.
                     var systemicFailure = false
+                    var failureException: Exception? = null
                     val failure: String? = try {
                         val done = withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
                             if (entry.operation == SyncOps.DELETE) {
@@ -186,6 +286,7 @@ class SyncEngine(private val db: AppDatabase) {
                         throw e
                     } catch (e: Exception) {
                         systemicFailure = isSystemic(e)
+                        failureException = e
                         friendlyError(e)
                     }
                     if (failure == null) {
@@ -194,23 +295,58 @@ class SyncEngine(private val db: AppDatabase) {
                         )
                         pushed++
                         progressed = true
+                    } else if (isPermissionDenied(failureException)) {
+                        // Isolate this row only: a permission denial (e.g.
+                        // an employee DELETE, which the rules never allow)
+                        // must not poison the queue or block later sales.
+                        // The row stays pending, so pull also keeps
+                        // skipping its entity (no resurrection/clobber).
+                        permissionSkippedPushIds.add(entry.id)
+                        if (isEmployeeActor &&
+                            isEmployeeForbiddenWrite(collection, entry.operation)
+                        ) {
+                            // Deterministically forbidden for an employee:
+                            // record it so repeated runs dead-letter the
+                            // row into quarantine instead of retrying it
+                            // forever. Denials that could be systemic
+                            // (unpublished rules, inactive membership,
+                            // manager actor) do NOT count toward
+                            // quarantine, so healthy rows are never
+                            // dead-lettered by a rules problem.
+                            db.syncQueueDao().recordFailure(
+                                entry.id,
+                                tr("لا تسمح صلاحيات الموظف برفع هذا العنصر — عُزل حتى لا يوقف بقية المزامنة")
+                            )
+                            if (entry.attempts + 1 >= MAX_ATTEMPTS) {
+                                quarantinedTotal++
+                            }
+                        }
+                        progressed = true
+                        continue
                     } else {
-                        // Network/permission failures are systemic: stop at
-                        // the first one; the queue keeps the rest. The row
-                        // still counts toward quarantine on later runs.
+                        // Other failures (offline, auth, timeout) are
+                        // systemic: stop at the first one; the queue
+                        // keeps the rest.
                         if (!systemicFailure) {
                             db.syncQueueDao().recordFailure(entry.id, failure)
                             if (entry.attempts + 1 >= MAX_ATTEMPTS) {
-                                quarantinedIds.add(entry.id)
+                                quarantinedTotal++
                             }
                         }
                         return@withContext SyncResult.Partial(
-                            pushed, pulled, failure, quarantinedIds.size
+                            pushed, pulled,
+                            withSkippedNote(
+                                failure,
+                                permissionSkippedPushIds.size,
+                                permissionSkippedPullCollections
+                            ),
+                            quarantinedTotal
                         )
                     }
                 }
-                // A batch of only quarantined rows makes no progress; the
-                // queue is as drained as it can get this run.
+                // Defensive: a batch that somehow made no progress
+                // (the cursor has passed every row) must not loop;
+                // the queue is as drained as it can get this run.
                 if (!progressed) {
                     queueDrained = true
                     break
@@ -221,17 +357,34 @@ class SyncEngine(private val db: AppDatabase) {
                 // unpushed local changes and do not stamp last-sync.
                 return@withContext SyncResult.Partial(
                     pushed, pulled,
-                    tr("تبقّت عناصر كثيرة بانتظار الرفع — شغّل المزامنة مجدداً"),
-                    quarantinedIds.size
+                    withSkippedNote(
+                        tr("تبقّت عناصر كثيرة بانتظار الرفع — شغّل المزامنة مجدداً"),
+                        permissionSkippedPushIds.size,
+                        permissionSkippedPullCollections
+                    ),
+                    quarantinedTotal
                 )
             }
 
-            // Entities still pending (quarantined rows, or rows queued
+            // Entities with a still-retryable pending row (or queued
             // while pushing) must not be overwritten by pull.
-            val pendingKeys = pendingEntityKeys()
+            // Quarantined rows and permission-denied DELETEs do not
+            // block pull (see pendingEntityKeys).
+            val pendingKeys =
+                pendingEntityKeys(permissionSkippedPushIds)
 
             // ---- PULL remote documents (server only) and apply by id ----
-            for (collection in PULL_COLLECTIONS) {
+            // Employees never even request the manager-only collections
+            // (suppliers/expenses/purchases/purchase_items/
+            // supplier_payments): the rules deny them, and requesting
+            // suppliers before sales used to abort the whole pull.
+            val pullCollections = if (isEmployeeActor) {
+                PULL_COLLECTIONS.filter { it in EMPLOYEE_READ_COLLECTIONS }
+            } else {
+                PULL_COLLECTIONS
+            }
+            var pullCollectionsSucceeded = 0
+            for (collection in pullCollections) {
                 val snapshot = try {
                     withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
                         shop.collection(collection).get(Source.SERVER).await()
@@ -239,12 +392,32 @@ class SyncEngine(private val db: AppDatabase) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (isPermissionDenied(e)) {
+                        // Skip only this collection and keep pulling the
+                        // rest (sales included); reported as Partial
+                        // below, never as success, no last-sync stamp.
+                        permissionSkippedPullCollections.add(collection)
+                        continue
+                    }
                     return@withContext failureResult(
-                        pushed, pulled, friendlyError(e), quarantinedIds.size
+                        pushed, pulled,
+                        withSkippedNote(
+                            friendlyError(e),
+                            permissionSkippedPushIds.size,
+                            permissionSkippedPullCollections
+                        ),
+                        quarantinedTotal
                     )
                 } ?: return@withContext failureResult(
-                    pushed, pulled, TIMEOUT_MESSAGE, quarantinedIds.size
+                    pushed, pulled,
+                    withSkippedNote(
+                        TIMEOUT_MESSAGE,
+                        permissionSkippedPushIds.size,
+                        permissionSkippedPullCollections
+                    ),
+                    quarantinedTotal
                 )
+                pullCollectionsSucceeded++
                 val rows = snapshot.documents.mapNotNull { doc ->
                     val data = doc.data ?: return@mapNotNull null
                     // Security: payload identity must match the
@@ -266,25 +439,53 @@ class SyncEngine(private val db: AppDatabase) {
             db.syncQueueDao().deleteSyncedBefore(
                 System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
             )
-            if (quarantinedIds.isNotEmpty()) {
+            val skippedMessage = skippedNote(
+                permissionSkippedPushIds.size,
+                permissionSkippedPullCollections
+            )
+            if (quarantinedTotal > 0 || skippedMessage != null) {
                 // Not a full success: leave LAST_SYNC_AT untouched so the
-                // manager can see the sync never fully completed.
-                return@withContext SyncResult.Partial(
-                    pushed, pulled,
-                    tr("اكتملت المزامنة مع عزل عناصر فشلت مراراً"),
-                    quarantinedIds.size
-                )
+                // manager can see the sync never fully completed. An
+                // employee pull pre-filtered to role-allowed collections
+                // reaches Success below instead: that is complete for
+                // the employee's role, nothing was skipped by a denial.
+                val parts = mutableListOf<String>()
+                if (quarantinedTotal > 0) {
+                    parts.add(tr("اكتملت المزامنة مع عزل عناصر فشلت مراراً"))
+                }
+                if (skippedMessage != null) parts.add(skippedMessage)
+                val message = parts.joinToString(" — ")
+                return@withContext if (quarantinedTotal == 0 &&
+                    pushed == 0 && pulled == 0 &&
+                    pullCollectionsSucceeded == 0
+                ) {
+                    // Nothing moved at all (e.g. every collection
+                    // denied): that is a failure, not a partial sync.
+                    SyncResult.Failed(message)
+                } else {
+                    SyncResult.Partial(
+                        pushed, pulled, message, quarantinedTotal
+                    )
+                }
             }
             // Only a complete push + server pull stamps last-sync; cache
             // reads and failures above never reach this line.
             db.settingDao().upsert(
                 Setting(SettingKeys.LAST_SYNC_AT, System.currentTimeMillis().toString())
             )
-            SyncResult.Success(pushed, pulled, quarantinedIds.size)
+            SyncResult.Success(pushed, pulled, quarantinedTotal)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            failureResult(pushed, pulled, friendlyError(e), quarantinedIds.size)
+            failureResult(
+                pushed, pulled,
+                withSkippedNote(
+                    friendlyError(e),
+                    permissionSkippedPushIds.size,
+                    permissionSkippedPullCollections
+                ),
+                quarantinedTotal
+            )
         }
     }
 
@@ -301,13 +502,111 @@ class SyncEngine(private val db: AppDatabase) {
         }
 
     /**
-     * (collection, entityId) pairs that still have a pending outbox row.
-     * Currencies key on entityId 0 in the outbox, so their code is read
-     * from the payload and hashed into the key via [currencyKey].
+     * Honest note about permission-isolated work, or null if nothing was
+     * skipped. Skipped work is never folded into a success message.
      */
-    private suspend fun pendingEntityKeys(): Set<Pair<String, Long>> {
+    private fun skippedNote(
+        skippedPushCount: Int,
+        skippedPullCollections: List<String>
+    ): String? {
+        val parts = mutableListOf<String>()
+        if (skippedPushCount > 0) {
+            parts.add(
+                trf(
+                    "عُزل %s عنصر رفضته صلاحيات الحساب حتى لا يوقف بقية المزامنة",
+                    skippedPushCount
+                )
+            )
+        }
+        if (skippedPullCollections.isNotEmpty()) {
+            parts.add(
+                trf(
+                    "تعذّر تنزيل مجموعات لا تسمح بها الصلاحيات: %s",
+                    skippedPullCollections.joinToString(", ")
+                )
+            )
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" — ")
+    }
+
+    private fun withSkippedNote(
+        error: String,
+        skippedPushCount: Int,
+        skippedPullCollections: List<String>
+    ): String {
+        val note = skippedNote(skippedPushCount, skippedPullCollections)
+        return if (note == null) error else "$error — $note"
+    }
+
+    /**
+     * True only for a genuine rules/role PERMISSION_DENIED. "Firestore
+     * not created / API disabled" also surfaces as PERMISSION_DENIED but
+     * is systemic for every row/collection, so it is excluded here and
+     * keeps aborting with its own guidance (see [friendlyError]).
+     */
+    private fun isPermissionDenied(e: Exception?): Boolean {
+        if (e == null || isNotEnabled(e)) return false
+        val code = (e as? FirebaseFirestoreException)?.code
+        if (code != null) {
+            return code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+        }
+        val raw = (e.message ?: "").lowercase()
+        return "permission" in raw || "insufficient permissions" in raw
+    }
+
+    /** Firestore database/API not enabled yet (see [friendlyError]). */
+    private fun isNotEnabled(e: Exception): Boolean {
+        val raw = (e.message ?: "").lowercase()
+        return "has not been used" in raw ||
+            "is disabled" in raw ||
+            "not enabled" in raw ||
+            "does not exist" in raw ||
+            "database (default) does not exist" in raw
+    }
+
+    /**
+     * True when the rules can never let an employee do this write:
+     * employees never delete, and may only create/update
+     * [EMPLOYEE_WRITE_COLLECTIONS]. promo_codes is deliberately absent:
+     * an employee may only increment usedCount by one, so a denied promo
+     * upsert is isolated/dead-lettered like other forbidden writes.
+     */
+    private fun isEmployeeForbiddenWrite(
+        collection: String,
+        operation: String
+    ): Boolean =
+        operation == SyncOps.DELETE ||
+            collection !in EMPLOYEE_WRITE_COLLECTIONS
+
+    /**
+     * (collection, entityId) pairs pull must not overwrite: entities
+     * with a still-retryable pending outbox row. Quarantined
+     * (dead-lettered) rows are excluded by the query, so they never
+     * freeze their entity against pull forever; the quarantine is
+     * still reported in the sync result. A permission-denied DELETE
+     * ([permissionSkippedPushIds]) also does not block pull: the
+     * delete was refused by the rules, so the server copy is the
+     * truth and may come back, instead of the entity being frozen
+     * by a delete that can never land. A denied UPSERT still blocks
+     * (pull must not clobber the unsynced local change), as do
+     * malformed rows until they quarantine. Currencies key on
+     * entityId 0 in the outbox, so their code is read from the
+     * payload and hashed into the key via [currencyKey].
+     */
+    private suspend fun pendingEntityKeys(
+        permissionSkippedPushIds: Set<Long> = emptySet()
+    ): Set<Pair<String, Long>> {
         val keys = mutableSetOf<Pair<String, Long>>()
-        for (entry in db.syncQueueDao().pending(limit = MAX_PENDING_KEYS)) {
+        val retryable = db.syncQueueDao().pendingRetryable(
+            limit = MAX_PENDING_KEYS, maxAttempts = MAX_ATTEMPTS
+        )
+        for (entry in retryable) {
+            if (entry.entityType !in KNOWN_ENTITY_TYPES) continue
+            if (entry.operation == SyncOps.DELETE &&
+                entry.id in permissionSkippedPushIds
+            ) {
+                continue
+            }
             val collection = collectionFor(entry.entityType)
             if (collection == "currencies") {
                 val payload = JsonUtil.parse(entry.payload) as? Map<*, *>
@@ -408,18 +707,14 @@ class SyncEngine(private val db: AppDatabase) {
         // PERMISSION_DENIED, so use the server message to tell it apart
         // from a genuine rules/ownership denial.
         val raw = (e.message ?: "").lowercase()
-        val notEnabled = "has not been used" in raw ||
-            "is disabled" in raw ||
-            "not enabled" in raw ||
-            "does not exist" in raw ||
-            "database (default) does not exist" in raw
+        val notEnabled = isNotEnabled(e)
         // v1.10.19: permission-denied must never read as offline.
         // The code is authoritative; the raw message only covers
         // wrapped exceptions that lost their Firestore type.
-        val permissionDenied =
-            code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
-                (code == null && ("permission" in raw ||
-                    "insufficient permissions" in raw))
+        // (isPermissionDenied excludes the not-enabled case, which the
+        // when below checks first anyway.)
+        val permissionDenied = isPermissionDenied(e) ||
+            code == FirebaseFirestoreException.Code.PERMISSION_DENIED
         val offline =
             code == FirebaseFirestoreException.Code.UNAVAILABLE ||
                 code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
@@ -575,7 +870,8 @@ class SyncEngine(private val db: AppDatabase) {
                             amountMinor = row.longField("amountMinor", 0),
                             note = row.stringField("note") ?: "",
                             createdByName = row.stringField("createdByName") ?: "",
-                            createdAt = row.longField("createdAt", System.currentTimeMillis())
+                            createdAt = row.longField("createdAt", System.currentTimeMillis()),
+                            method = row.methodField("method")
                         )
                     )
                     "payments" -> db.paymentDao().upsert(
@@ -668,6 +964,7 @@ class SyncEngine(private val db: AppDatabase) {
                             supplierId = row.longField("supplierId", 0),
                             totalMinor = row.longField("totalMinor", 0),
                             paidMinor = row.longField("paidMinor", 0),
+                            paidMethod = row.methodField("paidMethod"),
                             note = row.stringField("note") ?: "",
                             createdByName = row.stringField("createdByName") ?: "",
                             createdAt = row.longField(
@@ -743,6 +1040,11 @@ class SyncEngine(private val db: AppDatabase) {
     private fun Map<*, *>.stringField(key: String): String? =
         this[key] as? String
 
+    /** cash | transfer payment method; missing/invalid defaults to cash. */
+    private fun Map<*, *>.methodField(key: String): String =
+        stringField(key)?.takeIf { it == "cash" || it == "transfer" }
+            ?: "cash"
+
     private fun Map<*, *>.longField(key: String, default: Long): Long =
         when (val value = this[key]) {
             is Long -> value
@@ -777,6 +1079,38 @@ class SyncEngine(private val db: AppDatabase) {
         }
 
     companion object {
+        /**
+         * Process-wide sync lock (see [syncNow]): one sync at a
+         * time even across engine/repository instances.
+         */
+        private val SYNC_MUTEX = Mutex()
+
+        /**
+         * Every outbox entityType the repository may enqueue
+         * (singular and plural spellings). Anything else is an
+         * unknown/corrupt row: it is never written to Firestore
+         * under a guessed collection name and never stamped
+         * synced; it records failures into quarantine instead.
+         */
+        private val KNOWN_ENTITY_TYPES = setOf(
+            "products", "product", "customers", "customer",
+            "sales", "sale", "sale_items", "sale_item",
+            "expenses", "expense", "payments", "payment",
+            "currencies", "currency",
+            "sale_returns", "sale_return",
+            "sale_return_items", "sale_return_item",
+            "product_variants", "product_variant",
+            "product_addons", "product_addon",
+            "promo_codes", "promo_code",
+            "suppliers", "supplier",
+            "purchases", "purchase",
+            "purchase_items", "purchase_item",
+            "supplier_payments", "supplier_payment",
+            "stocktakes", "stocktake",
+            "stocktake_items", "stocktake_item",
+            "settings", "setting"
+        )
+
         /** Pull order respects references (sales before their items). */
         private val PULL_COLLECTIONS = listOf(
             "settings", "currencies", "products", "product_variants",
@@ -784,6 +1118,34 @@ class SyncEngine(private val db: AppDatabase) {
             "sales", "sale_items", "expenses", "payments",
             "sale_returns", "sale_return_items",
             "purchases", "purchase_items", "supplier_payments",
+            "stocktakes", "stocktake_items"
+        )
+
+        /**
+         * Collections an active employee may read (FIRESTORE-RULES.md).
+         * Everything else in [PULL_COLLECTIONS] — suppliers, expenses,
+         * purchases, purchase_items, supplier_payments — is manager-only
+         * and is never requested for an employee actor.
+         */
+        private val EMPLOYEE_READ_COLLECTIONS = setOf(
+            "settings", "currencies", "products", "product_variants",
+            "product_addons", "customers", "promo_codes",
+            "sales", "sale_items", "payments",
+            "sale_returns", "sale_return_items",
+            "stocktakes", "stocktake_items"
+        )
+
+        /**
+         * Collections an active employee may create/update
+         * (FIRESTORE-RULES.md). Deletes are manager-only for every
+         * collection; promo_codes only allows a usedCount increment,
+         * so it is not a general employee write (see
+         * [isEmployeeForbiddenWrite]).
+         */
+        private val EMPLOYEE_WRITE_COLLECTIONS = setOf(
+            "products", "product_variants", "customers",
+            "sales", "sale_items", "payments",
+            "sale_returns", "sale_return_items",
             "stocktakes", "stocktake_items"
         )
 

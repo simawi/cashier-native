@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Inventory
@@ -35,11 +35,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,8 +90,35 @@ fun StocktakeScreen(
     val scope = rememberCoroutineScope()
 
     var query by rememberSaveable { mutableStateOf("") }
-    // productId -> counted qty text (blank/absent = not counted)
-    var counts by remember {
+    // productId -> counted qty text (blank/absent = not counted).
+    // Saveable so an in-progress count survives rotation/process
+    // death; an explicit list saver keeps the map Bundle-safe.
+    var counts by rememberSaveable(
+        saver = listSaver<MutableState<Map<Long, String>>, String>(
+            save = { state ->
+                state.value.map { (productId, text) ->
+                    "$productId\u0001$text"
+                }
+            },
+            restore = { saved ->
+                mutableStateOf(
+                    saved.mapNotNull { entry ->
+                        val separator = entry.indexOf('\u0001')
+                        if (separator <= 0) {
+                            null
+                        } else {
+                            val productId = entry
+                                .substring(0, separator)
+                                .toLongOrNull()
+                            productId?.let {
+                                it to entry.substring(separator + 1)
+                            }
+                        }
+                    }.toMap()
+                )
+            }
+        )
+    ) {
         mutableStateOf<Map<Long, String>>(emptyMap())
     }
     var note by rememberSaveable { mutableStateOf("") }
@@ -170,7 +199,7 @@ fun StocktakeScreen(
                     trailing = {
                         IconButton(onClick = onBack) {
                             Icon(
-                                Icons.Filled.ArrowBack,
+                                Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = tr("رجوع")
                             )
                         }
@@ -324,18 +353,29 @@ fun StocktakeScreen(
                                         !invalidCount,
                                     onClick = {
                                         busy = true
-                                        viewModel.saveStocktakeDraft(
-                                            editingId,
-                                            entered.associate {
-                                                it.first.id to it.second
-                                            },
-                                            note
-                                        ) { id, _ ->
-                                            busy = false
-                                            if (id != null) {
-                                                editingId = id
-                                                dirty = false
+                                        try {
+                                            viewModel.saveStocktakeDraft(
+                                                editingId,
+                                                entered.associate {
+                                                    it.first.id to it.second
+                                                },
+                                                note
+                                            ) { id, _ ->
+                                                busy = false
+                                                if (id != null) {
+                                                    editingId = id
+                                                    dirty = false
+                                                }
                                             }
+                                        } catch (e: Exception) {
+                                            busy = false
+                                            viewModel.showMessage(
+                                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                                    "تعذّر حفظ مسودة الجرد — حاول مجدداً"
+                                                } else {
+                                                    "Could not save the stocktake draft — try again"
+                                                }
+                                            )
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
@@ -525,23 +565,39 @@ fun StocktakeScreen(
                             if (!busy) {
                                 busy = true
                                 scope.launch {
-                                    val items =
-                                        viewModel.stocktakeItems(
-                                            session.id
+                                    try {
+                                        val items =
+                                            viewModel.stocktakeItems(
+                                                session.id
+                                            )
+                                        counts = items.associate {
+                                            it.productId to
+                                                it.countedQty.toString()
+                                        }
+                                        note = session.note
+                                        editingId =
+                                            if (session.isApplied) {
+                                                null
+                                            } else {
+                                                session.id
+                                            }
+                                        viewingApplied =
+                                            session.isApplied
+                                        dirty = false
+                                    } catch (e: Exception) {
+                                        if (e is kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        }
+                                        viewModel.showMessage(
+                                            if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                                "تعذّر فتح جلسة الجرد — حاول مجدداً"
+                                            } else {
+                                                "Could not open the stocktake session — try again"
+                                            }
                                         )
-                                    counts = items.associate {
-                                        it.productId to
-                                            it.countedQty.toString()
+                                    } finally {
+                                        busy = false
                                     }
-                                    note = session.note
-                                    editingId = if (session.isApplied) {
-                                        null
-                                    } else {
-                                        session.id
-                                    }
-                                    viewingApplied = session.isApplied
-                                    dirty = false
-                                    busy = false
                                 }
                             }
                         }
@@ -626,9 +682,20 @@ fun StocktakeScreen(
                         showApplyConfirm = false
                         val id = editingId ?: return@TextButton
                         busy = true
-                        viewModel.applyStocktake(id) { success ->
+                        try {
+                            viewModel.applyStocktake(id) { success ->
+                                busy = false
+                                if (success) clearEditor()
+                            }
+                        } catch (e: Exception) {
                             busy = false
-                            if (success) clearEditor()
+                            viewModel.showMessage(
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّر اعتماد الجرد — حاول مجدداً"
+                                } else {
+                                    "Could not apply the stocktake — try again"
+                                }
+                            )
                         }
                     }
                 ) {

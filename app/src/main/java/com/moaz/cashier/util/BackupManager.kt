@@ -122,6 +122,7 @@ object BackupManager {
                     .put("id", e.id).put("title", e.title)
                     .put("category", e.category)
                     .put("amountMinor", e.amountMinor)
+                    .put("method", e.method)
                     .put("note", e.note)
                     .put("createdByName", e.createdByName)
                     .put("createdAt", e.createdAt))
@@ -235,6 +236,7 @@ object BackupManager {
                     .put("id", p.id).put("supplierId", p.supplierId)
                     .put("totalMinor", p.totalMinor)
                     .put("paidMinor", p.paidMinor)
+                    .put("paidMethod", p.paidMethod)
                     .put("note", p.note)
                     .put("createdByName", p.createdByName)
                     .put("createdAt", p.createdAt))
@@ -460,7 +462,8 @@ object BackupManager {
                     amountMinor = o.optLong("amountMinor"),
                     note = o.optString("note"),
                     createdByName = o.optString("createdByName"),
-                    createdAt = o.optLong("createdAt")
+                    createdAt = o.optLong("createdAt"),
+                    method = o.optString("method", "cash")
                 )
             },
             payments = objects("payments").map { o ->
@@ -569,6 +572,7 @@ object BackupManager {
                     supplierId = o.optLong("supplierId"),
                     totalMinor = o.optLong("totalMinor"),
                     paidMinor = o.optLong("paidMinor"),
+                    paidMethod = o.optString("paidMethod", "cash"),
                     note = o.optString("note"),
                     createdByName = o.optString("createdByName"),
                     createdAt = o.optLong("createdAt")

@@ -162,28 +162,30 @@ private fun rememberPressScale(interactionSource: MutableInteractionSource): Flo
  * Keyboard-safe editor sheet (v1.10.9). Material3 ModalBottomSheet in
  * this Compose version does not deliver IME insets to its content, so
  * the keyboard covered the phone field and save button in editors.
- * This Dialog opts out of decor-fits-system-windows, applies imePadding
- * to the whole sheet, scrolls the fields and keeps [footer] (save /
- * cancel) pinned above the keyboard.
+ * This Dialog keeps the default decor fitting (opting out offset
+ * touch targets on the owner's device, 2026-12-15), applies
+ * imePadding to the whole sheet, scrolls the fields and keeps
+ * [footer] (save / cancel) pinned above the keyboard. A null
+ * [footer] renders nothing at all — no dead padding column.
  */
 @Composable
 fun EditorSheet(
     onDismissRequest: () -> Unit,
-    footer: @Composable ColumnScope.() -> Unit = {},
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            usePlatformDefaultWidth = false
         )
     ) {
-        // Edge-to-edge dialog: the scrim covers the FULL screen
-        // including under the transparent status bar; only the
-        // sheet height is capped below the status-bar inset, and
-        // the sheet column below applies ime + navigation-bar
-        // padding so the footer stays above keyboard/gesture bar.
+        // Default decor fitting: the dialog window stays inside the
+        // system bars, so touch targets line up with what is drawn.
+        // The sheet height is still capped below the status-bar
+        // inset when one is reported, and the sheet column below
+        // applies ime + navigation-bar padding so the footer stays
+        // above keyboard/gesture bar.
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -241,16 +243,18 @@ fun EditorSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         content = content
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = 20.dp, end = 20.dp,
-                                top = 12.dp, bottom = 20.dp
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        content = footer
-                    )
+                    if (footer != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 20.dp, end = 20.dp,
+                                    top = 12.dp, bottom = 20.dp
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            content = footer
+                        )
+                    }
                 }
             }
         }

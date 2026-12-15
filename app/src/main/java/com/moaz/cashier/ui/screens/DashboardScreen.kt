@@ -101,6 +101,13 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/** One low-stock row: a product pool or a single variant pool. */
+private data class LowStockAlert(
+    val key: String,
+    val name: String,
+    val stock: Int
+)
+
 enum class DashboardAction {
     NEW_SALE,
     ADD_PRODUCT,
@@ -134,7 +141,7 @@ fun DashboardScreen(
     val expenses by viewModel.expenses.collectAsState()
     val products by viewModel.products.collectAsState()
     val customers by viewModel.customers.collectAsState()
-    val lowStock by viewModel.lowStockProducts.collectAsState()
+    val variants by viewModel.variants.collectAsState()
     val report by viewModel.report.collectAsState()
     val reportPeriod by viewModel.reportPeriod.collectAsState()
     val appearance by viewModel.appearance.collectAsState()
@@ -191,6 +198,62 @@ fun DashboardScreen(
         .sumOf { it.amountMinor }
     val todayReport = report?.takeIf {
         reportPeriod == CashierViewModel.ReportPeriod.TODAY
+    }
+    // Low-stock alerts include variant pools: variant stock is
+    // separate from product stock (a variant sale decrements only
+    // the variant), and variants have no threshold of their own, so
+    // the parent product's threshold applies. A product pool at 0
+    // with variants is the unused pool, not an alert; a positive
+    // product pool is sellable stock and still alerts when low.
+    val lowStockAlerts = remember(products, variants) {
+        val variantsByProduct = variants.groupBy { it.productId }
+        val alerts = mutableListOf<LowStockAlert>()
+        products.forEach { product ->
+            val ownVariants = variantsByProduct[product.id].orEmpty()
+            if (product.stock <= product.lowStockThreshold &&
+                (ownVariants.isEmpty() || product.stock > 0)
+            ) {
+                alerts += LowStockAlert(
+                    key = "p-${product.id}",
+                    name = product.name,
+                    stock = product.stock
+                )
+            }
+            ownVariants.forEach { variant ->
+                if (variant.stock <= product.lowStockThreshold) {
+                    alerts += LowStockAlert(
+                        key = "v-${variant.id}",
+                        name = product.name + " — " + variant.name,
+                        stock = variant.stock
+                    )
+                }
+            }
+        }
+        alerts.sortedWith(
+            compareBy<LowStockAlert> { it.stock }.thenBy { it.name }
+        )
+    }
+    // Expiry alerts: expired or expiring within 30 days, counting
+    // variant stock as on-hand stock (expiry itself is product
+    // level). A product with no stock in any pool needs no alert.
+    // Contract: OPEN_EXPIRY must land on a list showing at least
+    // these products (expired + expiring soon, i.e.
+    // Expiry.needsAlert) — see the alert card below.
+    val expiryNow = System.currentTimeMillis()
+    val expiryAlerts = remember(products, variants, expiryNow) {
+        val variantStockByProduct = variants
+            .groupBy { it.productId }
+            .mapValues { (_, own) ->
+                own.sumOf { it.stock.coerceAtLeast(0) }
+            }
+        products.filter { product ->
+            Expiry.needsAlert(product.expiryDate, expiryNow) &&
+                product.stock.coerceAtLeast(0) +
+                (variantStockByProduct[product.id] ?: 0) > 0
+        }.sortedBy { it.expiryDate }
+    }
+    val expiredCount = expiryAlerts.count {
+        Expiry.isExpired(it.expiryDate, expiryNow)
     }
     val dateText = SimpleDateFormat(
         if (com.moaz.cashier.ui.AppLanguage.isArabic) {
@@ -461,13 +524,20 @@ fun DashboardScreen(
                             )
                         },
                         { modifier ->
+                            // Real net profit for today: profitMinor is
+                            // already sales minus COGS minus returned
+                            // profit, so only expenses remain to
+                            // deduct. (Previously sales - expenses,
+                            // ignoring COGS and returns.) Expenses use
+                            // the same report window as the profit.
                             StatCard(
-                                label = tr("صافي اليوم"),
-                                minor = todaySalesMinor - todayExpensesMinor,
+                                label = tr("صافي ربح اليوم"),
+                                minor = todayReport.profitMinor -
+                                    todayReport.expensesTotalMinor,
                                 currency = baseCurrency,
                                 icon = Icons.Filled.BarChart,
                                 color = MzColors.IconOrange,
-                                subtitle = tr("المبيعات ناقص المصروفات"),
+                                subtitle = tr("الربح بعد التكلفة والمرتجعات ناقص المصروفات"),
                                 modifier = modifier,
                                 onClick = { onAction(DashboardAction.OPEN_REPORTS) }
                             )
@@ -509,7 +579,7 @@ fun DashboardScreen(
                     )
                     SummaryCountCard(
                         label = tr("قرب النفاد"),
-                        value = cashierGrouped(lowStock.size),
+                        value = cashierGrouped(lowStockAlerts.size),
                         subtitle = tr("منتج يحتاج انتباه"),
                         icon = Icons.Filled.WarningAmber,
                         color = MzColors.Warning,
@@ -624,7 +694,7 @@ fun DashboardScreen(
         }
 
 
-        if (lowStock.isNotEmpty()) {
+        if (lowStockAlerts.isNotEmpty()) {
             item {
                 AppCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -645,7 +715,7 @@ fun DashboardScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    trf("%s منتجات وصلت حد التنبيه أو أقل", cashierGrouped(lowStock.size)),
+                                    trf("%s منتجات وصلت حد التنبيه أو أقل", cashierGrouped(lowStockAlerts.size)),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -656,17 +726,17 @@ fun DashboardScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(MzSpacing.md))
-                        lowStock.take(3).forEach { product ->
+                        lowStockAlerts.take(3).forEach { alert ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                InitialAvatar(product.name, size = 38.dp)
+                                InitialAvatar(alert.name, size = 38.dp)
                                 Spacer(modifier = Modifier.size(MzSpacing.sm))
                                 Text(
-                                    product.name,
+                                    alert.name,
                                     modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
@@ -675,15 +745,15 @@ fun DashboardScreen(
                                 StatusPill(
                                     modifier = Modifier
                                         .widthIn(max = 150.dp),
-                                    text = if (product.stock <= 0) {
+                                    text = if (alert.stock <= 0) {
                                         tr("نفد")
                                     } else {
                                         trf(
                                             "المتبقي %s",
-                                            cashierGrouped(product.stock)
+                                            cashierGrouped(alert.stock)
                                         )
                                     },
-                                    color = if (product.stock <= 0) {
+                                    color = if (alert.stock <= 0) {
                                         MzColors.Danger
                                     } else {
                                         MzColors.Warning
@@ -696,15 +766,13 @@ fun DashboardScreen(
             }
         }
 
-        // Expiry alert: expired or expiring within 30 days.
-        val expiryNow = System.currentTimeMillis()
-        val expiryAlerts = products
-            .filter { Expiry.needsAlert(it.expiryDate, expiryNow) }
-            .sortedBy { it.expiryDate }
+        // Expiry alert (computed above): expired or expiring within
+        // 30 days, variant stock included. Destination contract:
+        // OPEN_EXPIRY must show expired + expiring-soon together
+        // (Expiry.needsAlert); an EXPIRING_SOON-only destination
+        // filter shows an empty list when everything alerted here
+        // is already expired.
         if (expiryAlerts.isNotEmpty()) {
-            val expiredCount = expiryAlerts.count {
-                Expiry.isExpired(it.expiryDate, expiryNow)
-            }
             item {
                 AppCard(
                     modifier = Modifier.fillMaxWidth(),

@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.moaz.cashier.data.StocktakeItem
 import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.ui.AppLanguage
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.components.AppCard
 import com.moaz.cashier.ui.components.MoneyText
@@ -81,7 +84,10 @@ private val ACCOUNTS = listOf(
     Account("5100", "المصروفات التشغيلية", "مصروفات"),
     Account("5200", "مصروف الإهلاك", "مصروفات"),
     Account("5300", "الرواتب والأجور", "مصروفات"),
-    Account("5400", "مصروف الضرائب", "مصروفات")
+    Account("5400", "مصروف الضرائب", "مصروفات"),
+    // Stocktake shortage/surplus and damaged/lost stock. A credit
+    // balance here is a stocktake gain (surplus found on counting).
+    Account("5500", "فروقات الجرد والتلف", "مصروفات")
 )
 
 private fun accountName(code: String): String =
@@ -120,6 +126,13 @@ private fun manualToJson(entries: List<JournalEntry>): String {
 private fun moduleRoot(json: String): JSONObject =
     try { if (json.isBlank()) JSONObject() else JSONObject(json) } catch (e: Exception) { JSONObject() }
 private fun JSONObject.arr(key: String): JSONArray = optJSONArray(key) ?: JSONArray()
+/** Sum of the monthly depreciation entries actually posted: each
+ * month posts cost/life (integer division), the final month posts
+ * the remainder, so book value must use this — not cost*months/life,
+ * which drifts by rounding. */
+private fun accumulatedDepreciation(cost: Long, life: Int, months: Int): Long =
+    if (months >= life) cost else (cost / life) * months
+
 private fun monthDiff(from: Long, to: Long): Int {
     val a = java.util.Calendar.getInstance().apply { timeInMillis = from }
     val b = java.util.Calendar.getInstance().apply { timeInMillis = to }
@@ -135,6 +148,24 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     val customerPayments by viewModel.customerPayments.collectAsState()
     val supplierPayments by viewModel.supplierPaymentsAll.collectAsState()
     val products by viewModel.products.collectAsState()
+    val variants by viewModel.variants.collectAsState()
+    val stocktakes by viewModel.stocktakes.collectAsState()
+    // Items of applied stocktakes, loaded once per stocktake list so
+    // their variances can post to 5500 instead of vanishing into the
+    // opening-inventory plug below.
+    var appliedStocktakeItems by remember {
+        mutableStateOf<Map<Long, List<StocktakeItem>>>(emptyMap())
+    }
+    LaunchedEffect(stocktakes) {
+        try {
+            appliedStocktakeItems = stocktakes
+                .filter { it.isApplied }
+                .associate { it.id to viewModel.stocktakeItems(it.id) }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            // Keep the previous map; the plug below still balances.
+        }
+    }
     val saleItems by viewModel.accountingSaleItems.collectAsState()
     val returns by viewModel.returns.collectAsState()
     val returnItems by viewModel.accountingReturnItems.collectAsState()
@@ -145,25 +176,49 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
         val copy = moduleRoot(modules.toString()); mutator(copy)
         viewModel.saveAccountingModules(copy.toString())
     }
+    // Settle an accrued payroll/tax record: stamp paidAt + the
+    // cash/bank account on the same JSON record. Entry derivation
+    // then posts debit payable / credit 1000|1010 on that date
+    // instead of rewriting the original accrual.
+    fun settleModule(key: String, id: String, payAccount: String) {
+        saveModules { root ->
+            val arr = root.arr(key)
+            for (j in 0 until arr.length()) {
+                val o = arr.optJSONObject(j) ?: continue
+                if (o.optString("id") == id && !o.optBoolean("paid")) {
+                    o.put("paid", true)
+                    o.put("paidAt", System.currentTimeMillis())
+                    o.put("payAccount", payAccount)
+                    break
+                }
+            }
+            root.put(key, arr)
+        }
+    }
     val currency by viewModel.baseCurrency.collectAsState()
 
     val manual = remember(manualJson) { parseManual(manualJson) }
-    val entries = remember(sales, saleItems, returns, returnItems, expenses, purchases, customerPayments, supplierPayments, products, manual, modulesJson) {
+    val entries = remember(sales, saleItems, returns, returnItems, expenses, purchases, customerPayments, supplierPayments, products, variants, stocktakes, appliedStocktakeItems, manual, modulesJson) {
         val list = mutableListOf<JournalEntry>()
         val costBySale = saleItems.groupBy { it.saleId }
             .mapValues { (_, items) -> items.sumOf {
                 it.costMinor.coerceAtLeast(0) * it.quantity.coerceAtLeast(0) } }
-        sales.filter { !it.voided && it.totalMinor > 0 }.forEach { s ->
+        // A zero-total sale (e.g. 100% discount) still consumed stock,
+        // so it must post its COGS even though it posts no revenue.
+        sales.filter { s ->
+            !s.voided && (s.totalMinor > 0 || (costBySale[s.id] ?: 0L) > 0)
+        }.forEach { s ->
             // Tendered cash can include change; recognise only the
             // invoice total, transfer first then cash.
-            val bank = s.transferPaidMinor.coerceIn(0, s.totalMinor)
-            val cash = s.cashPaidMinor.coerceIn(0, s.totalMinor - bank)
-            val recv = s.totalMinor - cash - bank
+            val total = s.totalMinor.coerceAtLeast(0)
+            val bank = s.transferPaidMinor.coerceIn(0, total)
+            val cash = s.cashPaidMinor.coerceIn(0, total - bank)
+            val recv = total - cash - bank
             val lines = mutableListOf<JournalLine>()
             if (cash > 0) lines += JournalLine("1000", cash, 0)
             if (bank > 0) lines += JournalLine("1010", bank, 0)
             if (recv > 0) lines += JournalLine("1100", recv, 0)
-            lines += JournalLine("4000", 0, s.totalMinor)
+            if (total > 0) lines += JournalLine("4000", 0, total)
             val cost = costBySale[s.id] ?: 0L
             if (cost > 0) {
                 lines += JournalLine("5000", cost, 0)
@@ -177,31 +232,41 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             .groupBy { it.returnId }
             .mapValues { (_, items) -> items.sumOf {
                 it.costMinor.coerceAtLeast(0) * it.quantity.coerceAtLeast(0) } }
-        returns.filter { it.saleId !in voidedSaleIds && it.totalMinor > 0 }
-            .forEach { ret ->
-                val lines = mutableListOf(JournalLine("4000", ret.totalMinor, 0))
+        // A zero-total return (e.g. fully discounted sale) that put
+        // stock back still reverses COGS, even with no refund lines.
+        returns.filter { ret ->
+            ret.saleId !in voidedSaleIds &&
+                (ret.totalMinor > 0 || (restockedByReturn[ret.id] ?: 0L) > 0)
+        }.forEach { ret ->
+            val lines = mutableListOf<JournalLine>()
+            if (ret.totalMinor > 0) {
+                lines += JournalLine("4000", ret.totalMinor, 0)
                 lines += JournalLine(
                     if (ret.refundMethod == "debt") "1100" else "1000",
                     0, ret.totalMinor)
-                val cost = restockedByReturn[ret.id] ?: 0L
-                if (cost > 0) {
-                    lines += JournalLine("1200", cost, 0)
-                    lines += JournalLine("5000", 0, cost)
-                }
-                list += JournalEntry("return-${ret.id}", ret.createdAt,
-                    tr("مرتجع بيع") + " #" + ret.id, lines)
             }
+            val cost = restockedByReturn[ret.id] ?: 0L
+            if (cost > 0) {
+                lines += JournalLine("1200", cost, 0)
+                lines += JournalLine("5000", 0, cost)
+            }
+            list += JournalEntry("return-${ret.id}", ret.createdAt,
+                tr("مرتجع بيع") + " #" + ret.id, lines)
+        }
         purchases.filter { it.totalMinor > 0 }.forEach { p ->
             val paid = p.paidMinor.coerceIn(0, p.totalMinor)
             val lines = mutableListOf(JournalLine("1200", p.totalMinor, 0))
-            if (paid > 0) lines += JournalLine("1000", 0, paid)
+            if (paid > 0) lines += JournalLine(
+                if (p.paidMethod == "transfer") "1010" else "1000", 0, paid)
             if (p.totalMinor - paid > 0) lines += JournalLine("2000", 0, p.totalMinor - paid)
             list += JournalEntry("pur-${p.id}", p.createdAt, tr("فاتورة شراء") + " #" + p.id, lines)
         }
         expenses.filter { it.amountMinor > 0 }.forEach { e ->
             list += JournalEntry("exp-${e.id}", e.createdAt,
                 e.title.ifBlank { tr("مصروف") },
-                listOf(JournalLine("5100", e.amountMinor, 0), JournalLine("1000", 0, e.amountMinor)))
+                listOf(JournalLine("5100", e.amountMinor, 0),
+                    JournalLine(if (e.method == "transfer") "1010" else "1000",
+                        0, e.amountMinor)))
         }
         customerPayments.filter { it.amountMinor > 0 }.forEach { p ->
             val acc = if (p.method == "transfer") "1010" else "1000"
@@ -219,7 +284,11 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
         for (i in 0 until assets.length()) {
             val a = assets.optJSONObject(i) ?: continue
             val cost = a.optLong("cost"); if (cost <= 0) continue
-            val at = a.optLong("at"); val pay = a.optString("pay", "1000")
+            val at = a.optLong("at")
+            // Unknown/corrupt pay account would leave the entry
+            // unbalanced in the trial balance; fall back to cash.
+            val pay = a.optString("pay", "1000")
+                .takeIf { code -> ACCOUNTS.any { it.code == code } } ?: "1000"
             list += JournalEntry("asset-" + a.optString("id"), at,
                 tr("شراء أصل ثابت") + ": " + a.optString("name"),
                 listOf(JournalLine("1300", cost, 0), JournalLine(pay, 0, cost)))
@@ -239,37 +308,96 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             val r = payroll.optJSONObject(i) ?: continue
             val gross = r.optLong("gross"); if (gross <= 0) continue
             val ded = r.optLong("ded").coerceIn(0, gross); val net = gross - ded
+            // paidAt > 0 means it was accrued as payable first and
+            // settled later: keep the accrual on 2100 and post a
+            // separate settlement entry on the payment date, so cash
+            // is not back-dated. Records created already-paid have
+            // no paidAt and credit cash/bank directly, as before.
+            val paidAt = r.optLong("paidAt")
+            val payAccount = r.optString("payAccount", "1000")
+                .takeIf { it == "1000" || it == "1010" } ?: "1000"
             val lines = mutableListOf(JournalLine("5300", gross, 0))
-            if (net > 0) lines += JournalLine(if (r.optBoolean("paid", true)) "1000" else "2100", 0, net)
+            if (net > 0) lines += JournalLine(
+                when {
+                    !r.optBoolean("paid", true) || paidAt > 0 -> "2100"
+                    else -> payAccount
+                }, 0, net)
             if (ded > 0) lines += JournalLine("2200", 0, ded)
             list += JournalEntry("pay-" + r.optString("id"), r.optLong("at"),
                 tr("راتب") + ": " + r.optString("name"), lines)
+            if (paidAt > 0 && net > 0) list += JournalEntry(
+                "pay-settle-" + r.optString("id"), paidAt,
+                tr("راتب") + ": " + r.optString("name"),
+                listOf(JournalLine("2100", net, 0), JournalLine(payAccount, 0, net)))
         }
         val taxes = modules.arr("taxes")
         for (i in 0 until taxes.length()) {
             val r = taxes.optJSONObject(i) ?: continue
             val amount = r.optLong("amount"); if (amount <= 0) continue
+            val paidAt = r.optLong("paidAt")
+            val payAccount = r.optString("payAccount", "1000")
+                .takeIf { it == "1000" || it == "1010" } ?: "1000"
             list += JournalEntry("tax-" + r.optString("id"), r.optLong("at"),
                 tr("ضريبة") + ": " + r.optString("name") + " (" + r.optString("country") + ")",
                 listOf(JournalLine("5400", amount, 0),
-                    JournalLine(if (r.optBoolean("paid")) "1000" else "2200", 0, amount)))
+                    JournalLine(
+                        if (!r.optBoolean("paid") || paidAt > 0) "2200" else payAccount,
+                        0, amount)))
+            if (paidAt > 0) list += JournalEntry(
+                "tax-settle-" + r.optString("id"), paidAt,
+                tr("ضريبة") + ": " + r.optString("name") + " (" + r.optString("country") + ")",
+                listOf(JournalLine("2200", amount, 0), JournalLine(payAccount, 0, amount)))
         }
-        // Reconcile the inventory account to stock actually on hand.
-        // Stock that existed before recorded purchases (or count
-        // adjustments) is opening capital, so inventory never shows
-        // an unexplained negative balance.
+        // Applied stocktakes post their variance explicitly to
+        // 5500 (shortage = debit expense, surplus = credit gain),
+        // valued at each product's current cost — the count itself
+        // stores quantities only. Items whose product was deleted
+        // have no known cost and fall through to the plug below.
+        val costByProduct = products.associate { it.id to it.costMinor }
+        stocktakes.filter { it.isApplied }.forEach { st ->
+            val items = appliedStocktakeItems[st.id] ?: return@forEach
+            val varianceValue = items.sumOf { item ->
+                item.variance.toLong() *
+                    (costByProduct[item.productId]?.coerceAtLeast(0) ?: 0L)
+            }
+            if (varianceValue != 0L) list += JournalEntry(
+                "stocktake-" + st.id, st.appliedAt ?: st.createdAt,
+                (if (AppLanguage.isArabic) "فروقات جرد"
+                    else "Stocktake differences") + " #" + st.id,
+                if (varianceValue < 0) listOf(
+                    JournalLine("5500", -varianceValue, 0),
+                    JournalLine("1200", 0, -varianceValue))
+                else listOf(
+                    JournalLine("1200", varianceValue, 0),
+                    JournalLine("5500", 0, varianceValue)))
+        }
+        // Reconcile the inventory account to stock actually on hand,
+        // including variant stock (a separate pool from product
+        // stock: a variant sale decrements only the variant).
+        // A positive remainder is stock that existed before recorded
+        // purchases, i.e. opening capital. A negative remainder is
+        // stock the books expect but the shelf does not have
+        // (shortage/damage/unrecorded loss), so it surfaces on 5500
+        // instead of silently reducing capital. Either way the
+        // entry is balanced, so the trial balance still balances.
         val actualInventory = products.sumOf {
-            it.stock.coerceAtLeast(0).toLong() * it.costMinor.coerceAtLeast(0) }
+            it.stock.coerceAtLeast(0).toLong() * it.costMinor.coerceAtLeast(0)
+        } + variants.sumOf {
+            it.stock.coerceAtLeast(0).toLong() * it.costMinor.coerceAtLeast(0)
+        }
         val inventoryMovements = (list + manual).sumOf { e ->
             e.lines.filter { it.account == "1200" }
                 .sumOf { it.debit - it.credit } }
         val opening = actualInventory - inventoryMovements
-        if (opening != 0L) list += JournalEntry(
+        if (opening > 0) list += JournalEntry(
             "opening-inventory", 0L, tr("رصيد افتتاحي للمخزون"),
-            if (opening > 0) listOf(
-                JournalLine("1200", opening, 0), JournalLine("3000", 0, opening))
-            else listOf(
-                JournalLine("3000", -opening, 0), JournalLine("1200", 0, -opening)))
+            listOf(JournalLine("1200", opening, 0),
+                JournalLine("3000", 0, opening)))
+        else if (opening < 0) list += JournalEntry(
+            "inventory-shortage", 0L,
+            tr("عجز مخزون — فروقات جرد وتلف"),
+            listOf(JournalLine("5500", -opening, 0),
+                JournalLine("1200", 0, -opening)))
         (list + manual).sortedByDescending { it.at }
     }
 
@@ -322,7 +450,14 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             Text(tr(acc.typeAr), style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        MoneyText(balance(acc.code), currency)
+                        // Show each balance on its normal side:
+                        // liabilities/equity/revenue (and accumulated
+                        // depreciation, a contra-asset) are
+                        // credit-normal, so they must not read negative.
+                        MoneyText(
+                            if (acc.typeAr in listOf("خصوم", "حقوق ملكية", "إيرادات") ||
+                                acc.code == "1310") -balance(acc.code)
+                            else balance(acc.code), currency)
                     }
                 }
             }
@@ -336,7 +471,10 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(e.description, fontWeight = FontWeight.Bold)
-                                Text(SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date(e.at)) +
+                                Text((if (e.at > 0) SimpleDateFormat("dd-MM-yyyy", Locale.US)
+                                        .format(Date(e.at))
+                                    else if (AppLanguage.isArabic) "تسوية افتتاحية (بدون تاريخ)"
+                                    else "Opening adjustment (no date)") +
                                     if (e.manual) " • " + tr("يدوي") else " • " + tr("تلقائي"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -383,7 +521,10 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         Row(Modifier.fillMaxWidth()) {
                             Column(Modifier.weight(1f)) {
                                 Text(e.description, fontWeight = FontWeight.Bold)
-                                Text(SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date(e.at)),
+                                Text(if (e.at > 0) SimpleDateFormat("dd-MM-yyyy", Locale.US)
+                                        .format(Date(e.at))
+                                    else if (AppLanguage.isArabic) "تسوية افتتاحية (بدون تاريخ)"
+                                    else "Opening adjustment (no date)",
                                     style = MaterialTheme.typography.bodySmall)
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -431,7 +572,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 val cogs = balance("5000")
                 val opex = balance("5100")
                 val depr = balance("5200"); val salaries = balance("5300"); val taxExp = balance("5400")
-                val net = revenue - cogs - opex - depr - salaries - taxExp
+                // Debit = shortage/damage loss; credit = stocktake gain.
+                val stockDiff = balance("5500")
+                val net = revenue - cogs - opex - depr - salaries - taxExp - stockDiff
                 AppCard(Modifier.fillMaxWidth()) {
                     listOf(
                         tr("إيرادات المبيعات") to revenue,
@@ -440,6 +583,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         tr("مصروف الإهلاك") to -depr,
                         tr("الرواتب والأجور") to -salaries,
                         tr("مصروف الضرائب") to -taxExp,
+                        tr("فروقات الجرد والتلف") to -stockDiff,
                         tr("صافي الربح") to net
                     ).forEach { (label, v) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -499,7 +643,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             if (a != null) AppCard(Modifier.fillMaxWidth()) {
                                 val cost = a.optLong("cost"); val life = a.optInt("life", 60).coerceAtLeast(1)
                                 val months = minOf(monthDiff(a.optLong("at"), System.currentTimeMillis()), life)
-                                val accum = cost * months / life
+                                val accum = accumulatedDepreciation(cost, life, months)
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(a.optString("name"), fontWeight = FontWeight.Bold)
@@ -537,6 +681,17 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                         root.put("payroll", kept) } }) {
                                         Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
                                 }
+                                if (!r.optBoolean("paid", true)) Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        settleModule("payroll", r.optString("id"), "1000") }) {
+                                        Text(if (AppLanguage.isArabic) "تم الدفع نقداً"
+                                            else "Paid in cash") }
+                                    OutlinedButton(onClick = {
+                                        settleModule("payroll", r.optString("id"), "1010") }) {
+                                        Text(if (AppLanguage.isArabic) "تم الدفع بالتحويل"
+                                            else "Paid by transfer") }
+                                }
                             }
                         }
                     }
@@ -559,6 +714,17 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                         for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
                                         root.put("taxes", kept) } }) {
                                         Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
+                                }
+                                if (!r.optBoolean("paid")) Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        settleModule("taxes", r.optString("id"), "1000") }) {
+                                        Text(if (AppLanguage.isArabic) "تم الدفع نقداً"
+                                            else "Paid in cash") }
+                                    OutlinedButton(onClick = {
+                                        settleModule("taxes", r.optString("id"), "1010") }) {
+                                        Text(if (AppLanguage.isArabic) "تم الدفع بالتحويل"
+                                            else "Paid by transfer") }
                                 }
                             }
                         }
@@ -628,7 +794,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     else -> item {
                         val revenue = -balance("4000")
                         val cogs = balance("5000")
-                        val costs = balance("5100") + balance("5200") + balance("5300") + balance("5400")
+                        val costs = balance("5100") + balance("5200") + balance("5300") + balance("5400") + balance("5500")
                         val net = revenue - cogs - costs
                         val margin = if (revenue > 0) net * 100.0 / revenue else 0.0
                         val receivables = balance("1100")
@@ -662,8 +828,18 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             if (revenue == 0L) notes += tr("لا توجد إيرادات مسجلة بعد؛ ابدأ البيع لتفعيل التحليل.")
                             if (net < 0) notes += tr("صافي الربح سالب: راجع المصروفات وتكلفة البضاعة والأسعار.")
                             if (margin in 0.0..10.0 && revenue > 0) notes += tr("هامش الربح منخفض: راجع التسعير والخصومات والمصروفات.")
-                            if (receivables > revenue / 2 && revenue > 0) notes += tr("ديون العملاء مرتفعة مقارنة بالإيرادات: تابع التحصيل.")
-                            if (inventory > revenue && revenue > 0) notes += tr("قيمة المخزون أعلى من الإيرادات: راجع الأصناف بطيئة الحركة قبل الشراء.")
+                            // Debt/inventory are point-in-time balances,
+                            // so compare them with recent (90-day)
+                            // revenue, not all-time revenue, which
+                            // grows forever and hides the warning.
+                            val since90 = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
+                            val voidedIds = sales.filter { it.voided }.map { it.id }.toSet()
+                            val revenue90 = sales.filter { !it.voided && it.createdAt >= since90 }
+                                .sumOf { it.totalMinor.coerceAtLeast(0) } -
+                                returns.filter { it.saleId !in voidedIds && it.createdAt >= since90 }
+                                    .sumOf { it.totalMinor.coerceAtLeast(0) }
+                            if (revenue90 > 0 && receivables > revenue90 / 2) notes += tr("ديون العملاء مرتفعة مقارنة بالإيرادات: تابع التحصيل.")
+                            if (revenue90 > 0 && inventory > revenue90) notes += tr("قيمة المخزون أعلى من الإيرادات: راجع الأصناف بطيئة الحركة قبل الشراء.")
                             if (cashBank < 0) notes += tr("الصندوق والبنك بالسالب: راجع المدفوعات والقيود اليدوية.")
                             if (notes.isEmpty()) notes += tr("المؤشرات متوازنة حالياً؛ واصل متابعة التحصيل والمخزون والمصروفات.")
                             notes.forEach { Text("• " + it) }
@@ -703,7 +879,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         }
                     }
                     if (module == 3) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("5100", "5200", "5300", "5400", "5000").forEach { code ->
+                        listOf("5100", "5200", "5300", "5400", "5500", "5000").forEach { code ->
                             FilterChip(selected = budgetAccount == code, onClick = { budgetAccount = code },
                                 label = { Text(accountName(code)) })
                         }

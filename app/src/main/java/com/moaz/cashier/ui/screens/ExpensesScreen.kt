@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -218,6 +219,7 @@ fun ExpensesScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             if (filtered.isNotEmpty()) {
@@ -569,6 +571,15 @@ private fun ExpenseCard(
                         icon = Icons.Filled.Category
                     )
                 }
+                StatusPill(
+                    text = if (expense.method == "transfer") {
+                        tr("تحويل")
+                    } else {
+                        tr("نقداً")
+                    },
+                    color = cashierAccentTextColor(),
+                    icon = Icons.Filled.Payments
+                )
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         tr("المبلغ"),
@@ -590,7 +601,7 @@ private fun ExpenseCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AddExpenseSheet(
     currency: CurrencyInfo,
@@ -602,6 +613,7 @@ private fun AddExpenseSheet(
     var category by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var method by remember { mutableStateOf("cash") }
     var error by remember { mutableStateOf<String?>(null) }
 
     EditorSheet(onDismissRequest = onDismiss) {
@@ -660,6 +672,29 @@ private fun AddExpenseSheet(
                 ),
                 isError = error == tr("أدخل مبلغاً صحيحاً أكبر من صفر")
             )
+            Text(
+                tr("طريقة الدفع"),
+                fontWeight = FontWeight.Bold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = method != "transfer",
+                    onClick = { method = "cash" },
+                    label = { Text(tr("نقداً")) }
+                )
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = method == "transfer",
+                    onClick = { method = "transfer" },
+                    label = { Text(tr("تحويل")) }
+                )
+            }
             AppTextField(
                 value = category,
                 onValueChange = { category = it },
@@ -732,7 +767,8 @@ private fun AddExpenseSheet(
                                     title = title.trim(),
                                     category = category.trim(),
                                     amountMinor = amountMinor,
-                                    note = note.trim()
+                                    note = note.trim(),
+                                    method = method
                                 )
                             )
                         }

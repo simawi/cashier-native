@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -205,6 +206,7 @@ fun CustomersScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             if (filtered.isNotEmpty()) {
@@ -432,7 +434,8 @@ fun CustomersScreen(
                                     },
                                     onPay = { paying = entry },
                                     onEdit = { editing = entry },
-                                    onDelete = { toDelete = entry }
+                                    onDelete = { toDelete = entry },
+                                    onMessage = viewModel::showMessage
                                 )
                             }
                         }
@@ -476,11 +479,17 @@ fun CustomersScreen(
             debtMinor = debts[customer.id] ?: 0L,
             currency = baseCurrency,
             onDismiss = { paying = null },
-            onSave = { amountMinor ->
+            onSave = { amountMinor, method, onResult ->
+                // Do not close optimistically: the sheet closes via
+                // onResult(true) only after the ViewModel confirms
+                // the payment (incl. overpayment-as-credit) saved.
                 viewModel.recordPayment(
-                    Payment(customerId = customer.id, amountMinor = amountMinor)
-                )
-                paying = null
+                    Payment(
+                        customerId = customer.id,
+                        amountMinor = amountMinor,
+                        method = method
+                    )
+                ) { success -> onResult(success) }
             }
         )
     }
@@ -575,7 +584,8 @@ private fun CustomerCard(
     debtAgeDays: Long?,
     onPay: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onMessage: (String) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     // A negative balance means the customer overpaid; show it as credit
@@ -774,7 +784,7 @@ private fun CustomerCard(
                             com.moaz.cashier.ui.displayShopName(shopName).ifBlank { tr("محلنا") },
                             MoneyMath.format(debtMinor, currency)
                         )
-                        try {
+                        runCatching {
                             context.startActivity(
                                 android.content.Intent(
                                     android.content.Intent.ACTION_VIEW,
@@ -784,8 +794,16 @@ private fun CustomerCard(
                                     )
                                 )
                             )
-                        } catch (e: Exception) {
-                            // No browser/WhatsApp to open the link; nothing is sent.
+                        }.onFailure {
+                            // No browser/WhatsApp to open the link;
+                            // nothing is sent.
+                            onMessage(
+                                if (com.moaz.cashier.ui.AppLanguage.isArabic) {
+                                    "تعذّر فتح واتساب — لم يتم إرسال التذكير"
+                                } else {
+                                    "Could not open WhatsApp — the reminder was not sent"
+                                }
+                            )
                         }
                     }
                 },
@@ -943,14 +961,22 @@ private fun RecordPaymentSheet(
     debtMinor: Long,
     currency: CurrencyInfo,
     onDismiss: () -> Unit,
-    onSave: (Long) -> Unit
+    onSave: (
+        amountMinor: Long,
+        method: String,
+        onResult: (Boolean) -> Unit
+    ) -> Unit
 ) {
     var amount by remember(customer.id) { mutableStateOf("") }
+    var method by remember(customer.id) { mutableStateOf("cash") }
+    var saving by remember(customer.id) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val amountMinor = MoneyMath.parse(amount, currency.digits) ?: 0L
     val remainingMinor = (debtMinor - amountMinor).coerceAtLeast(0L)
 
-    EditorSheet(onDismissRequest = onDismiss) {
+    EditorSheet(
+        onDismissRequest = { if (!saving) onDismiss() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1000,6 +1026,29 @@ private fun RecordPaymentSheet(
                 ),
                 isError = error != null
             )
+            Text(
+                tr("طريقة الدفع"),
+                fontWeight = FontWeight.Bold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = method != "transfer",
+                    onClick = { method = "cash" },
+                    label = { Text(tr("نقداً")) }
+                )
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = method == "transfer",
+                    onClick = { method = "transfer" },
+                    label = { Text(tr("تحويل")) }
+                )
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1086,6 +1135,7 @@ private fun RecordPaymentSheet(
                 SecondaryButton(
                     text = tr("إلغاء"),
                     onClick = onDismiss,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
@@ -1094,10 +1144,20 @@ private fun RecordPaymentSheet(
                         val valueMinor = MoneyMath.parse(amount, currency.digits)
                         if (valueMinor == null || valueMinor <= 0) {
                             error = tr("أدخل مبلغاً صحيحاً أكبر من صفر")
-                        } else {
-                            onSave(valueMinor)
+                        } else if (!saving) {
+                            // Overpayment is allowed: the excess stays
+                            // as credit for the customer (see warning
+                            // above). Close only on confirmed success.
+                            saving = true
+                            error = null
+                            onSave(valueMinor, method) { success ->
+                                saving = false
+                                if (success) onDismiss()
+                            }
                         }
                     },
+                    enabled = !saving,
+                    loading = saving,
                     modifier = Modifier.weight(1.4f),
                     icon = Icons.Filled.CheckCircle
                 )
