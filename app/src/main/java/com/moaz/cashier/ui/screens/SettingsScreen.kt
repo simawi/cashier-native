@@ -1228,6 +1228,25 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(tr("استعادة نسخة احتياطية"), maxLines = 1)
                 }
+                // Automatic daily backup status (v1.15.2): written
+                // to app-private storage when the manager opens the
+                // dashboard, newest 3 kept on the phone.
+                val lastAutoBackupAt by viewModel.lastAutoBackupAt
+                    .collectAsState()
+                Text(
+                    if (lastAutoBackupAt > 0L) {
+                        trf(
+                            "النسخ الاحتياطي التلقائي يعمل يومياً — آخر نسخة: %s",
+                            SimpleDateFormat(
+                                "yyyy-MM-dd HH:mm", Locale.US
+                            ).format(Date(lastAutoBackupAt))
+                        )
+                    } else {
+                        tr("النسخ الاحتياطي التلقائي يعمل يومياً عند فتح الرئيسية — لم تُنشأ نسخة بعد")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text(
                     tr("الاستعادة تستبدل بيانات المحل الحالية ببيانات النسخة المختارة."),
                     style = MaterialTheme.typography.bodySmall,

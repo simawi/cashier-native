@@ -4347,6 +4347,87 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         return com.moaz.cashier.util.BackupManager.export(data, shopName.value)
     }
 
+    // ---- Automatic daily backup (v1.15.2, manager only) ----
+    // Inspired by competitor POS auto-backup: once a day, when the
+    // manager opens the dashboard, a full backup JSON is written to
+    // app-private storage (auto-backups/, newest 3 kept). It never
+    // leaves the phone by itself; the manual export in Settings is
+    // still how a copy gets off the device.
+    private val _lastAutoBackupAt =
+        kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val lastAutoBackupAt: kotlinx.coroutines.flow.StateFlow<Long> =
+        _lastAutoBackupAt
+
+    fun maybeAutoBackup() {
+        if (!isManager()) return
+        viewModelScope.launch {
+            try {
+                val last = repo.getSetting("auto_backup_at", "0")
+                    .toLongOrNull() ?: 0L
+                _lastAutoBackupAt.value = last
+                val now = System.currentTimeMillis()
+                if (now - last < 24L * 60 * 60 * 1000) return@launch
+                val json = buildBackupJson() ?: return@launch
+                val dir = java.io.File(
+                    getApplication<Application>().filesDir,
+                    "auto-backups"
+                )
+                if (!dir.exists()) dir.mkdirs()
+                val stamp = java.text.SimpleDateFormat(
+                    "yyyy-MM-dd", java.util.Locale.US
+                ).format(java.util.Date(now))
+                java.io.File(dir, "cashier-auto-$stamp.json")
+                    .writeText(json)
+                dir.listFiles()
+                    ?.filter { it.name.startsWith("cashier-auto-") }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.drop(3)
+                    ?.forEach { it.delete() }
+                repo.saveSetting("auto_backup_at", now.toString())
+                _lastAutoBackupAt.value = now
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Automatic backup must never disturb selling; the
+                // manual export remains available in Settings.
+            }
+        }
+    }
+
+    /** One customer who owes the shop, for the debt reminder. */
+    data class DebtReminder(
+        val customerName: String,
+        val debtMinor: Long,
+        val oldestDebtDays: Long
+    )
+
+    /**
+     * Customers with an outstanding balance, largest first, with
+     * the age of their oldest unpaid credit sale (v1.15.2 debt
+     * reminder, manager only).
+     */
+    suspend fun debtReminders(): List<DebtReminder> {
+        if (!isManager()) return emptyList()
+        val now = System.currentTimeMillis()
+        val creditSales = repo.salesBetween(0L, now).filter {
+            !it.voided && it.creditMinor > 0 && it.customerId != null
+        }
+        return repo.allCustomersOnce().mapNotNull { customer ->
+            val debt = repo.customerDebt(customer.id)
+            if (debt <= 0) return@mapNotNull null
+            val oldest = creditSales
+                .filter { it.customerId == customer.id }
+                .minOfOrNull { it.createdAt }
+            DebtReminder(
+                customerName = customer.name,
+                debtMinor = debt,
+                oldestDebtDays = if (oldest == null) 0L else
+                    ((now - oldest) / (24L * 60 * 60 * 1000))
+                        .coerceAtLeast(0L)
+            )
+        }.sortedByDescending { it.debtMinor }
+    }
+
     fun restoreBackupJson(text: String, onDone: (Boolean) -> Unit) {
         if (!isManager()) {
             onDone(false)

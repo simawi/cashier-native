@@ -9,6 +9,17 @@ package com.moaz.cashier.ui
 object Translations {
     val en: Map<String, String> = mapOf(
         "المحاسبة" to "Accounting",
+        "تذكير ديون العملاء" to "Customer debt reminders",
+        "%s عميل عليهم ديون — اضغط للمتابعة والتذكير" to "%s customers owe the shop — tap to follow up and remind",
+        "أقدم دين منذ %s يوم" to "Oldest debt is %s days old",
+        "دين جديد اليوم" to "New debt today",
+        "كمية مقترحة للطلب: %s" to "Suggested order quantity: %s",
+        "تقرير اليوم السريع" to "Quick daily report",
+        "مبيعات وربح وديون وتنبيهات اليوم في رسالة واحدة" to "Today's sales, profit, debts and alerts in one message",
+        "مشاركة" to "Share",
+        "تعذّرت مشاركة التقرير — حاول مجدداً" to "Could not share the report — try again",
+        "النسخ الاحتياطي التلقائي يعمل يومياً — آخر نسخة: %s" to "Automatic backup runs daily — last backup: %s",
+        "النسخ الاحتياطي التلقائي يعمل يومياً عند فتح الرئيسية — لم تُنشأ نسخة بعد" to "Automatic backup runs daily when Home opens — no backup created yet",
         "التحكم الصوتي" to "Voice control",
         "قل أمراً" to "Say a command",
         "مثال: «مصروف جديد إيجار 5000» أو «المحاسبة» أو «بيع جديد» أو «الحاسبة»" to "Example: “new expense rent 5000”, “accounting”, “new sale” or “calculator”",

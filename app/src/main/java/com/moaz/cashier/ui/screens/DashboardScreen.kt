@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moaz.cashier.data.Expiry
+import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.data.Sale
 import com.moaz.cashier.ui.AdaptiveMaxWidth
 import com.moaz.cashier.ui.CashierViewModel
@@ -105,7 +107,8 @@ import java.util.Locale
 private data class LowStockAlert(
     val key: String,
     val name: String,
-    val stock: Int
+    val stock: Int,
+    val threshold: Int = 5
 )
 
 enum class DashboardAction {
@@ -170,9 +173,15 @@ fun DashboardScreen(
     }
     val isManager = user.isManager
 
+    var debtReminders by remember {
+        mutableStateOf<List<CashierViewModel.DebtReminder>>(emptyList())
+    }
     LaunchedEffect(user.uid, isManager) {
         if (isManager) {
             viewModel.loadReport(CashierViewModel.ReportPeriod.TODAY)
+            // v1.15.2: daily automatic backup + debt reminders.
+            viewModel.maybeAutoBackup()
+            debtReminders = viewModel.debtReminders()
         }
     }
 
@@ -216,7 +225,8 @@ fun DashboardScreen(
                 alerts += LowStockAlert(
                     key = "p-${product.id}",
                     name = product.name,
-                    stock = product.stock
+                    stock = product.stock,
+                    threshold = product.lowStockThreshold
                 )
             }
             ownVariants.forEach { variant ->
@@ -224,7 +234,8 @@ fun DashboardScreen(
                     alerts += LowStockAlert(
                         key = "v-${variant.id}",
                         name = product.name + " — " + variant.name,
-                        stock = variant.stock
+                        stock = variant.stock,
+                        threshold = product.lowStockThreshold
                     )
                 }
             }
@@ -735,13 +746,35 @@ fun DashboardScreen(
                             ) {
                                 InitialAvatar(alert.name, size = 38.dp)
                                 Spacer(modifier = Modifier.size(MzSpacing.sm))
-                                Text(
-                                    alert.name,
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        alert.name,
+                                        style = MaterialTheme.typography
+                                            .titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    // Reorder suggestion (competitor
+                                    // reorder-point idea, adapted):
+                                    // bring stock back to twice the
+                                    // alert threshold.
+                                    Text(
+                                        trf(
+                                            "كمية مقترحة للطلب: %s",
+                                            cashierGrouped(
+                                                (alert.threshold * 2 -
+                                                    alert.stock)
+                                                    .coerceAtLeast(
+                                                        alert.threshold
+                                                    )
+                                            )
+                                        ),
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                    )
+                                }
                                 StatusPill(
                                     modifier = Modifier
                                         .widthIn(max = 150.dp),
@@ -761,6 +794,198 @@ fun DashboardScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Debt reminder (v1.15.2, manager only): who owes the
+        // shop and how old the oldest unpaid credit sale is; tap
+        // opens Customers where the WhatsApp reminder lives.
+        if (isManager && debtReminders.isNotEmpty()) {
+            item {
+                AppCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme
+                        .errorContainer.copy(alpha = 0.55f),
+                    onClick = { onAction(DashboardAction.OPEN_CUSTOMERS) }
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(
+                                icon = Icons.Filled.People,
+                                color = MzColors.Danger,
+                                size = 44.dp
+                            )
+                            Spacer(modifier = Modifier.size(MzSpacing.md))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    tr("تذكير ديون العملاء"),
+                                    style = MaterialTheme.typography
+                                        .titleMedium
+                                )
+                                Text(
+                                    trf(
+                                        "%s عميل عليهم ديون — اضغط للمتابعة والتذكير",
+                                        cashierGrouped(debtReminders.size)
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
+                            }
+                            StatusPill(
+                                text = tr("مراجعة"),
+                                color = MzColors.Danger
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(MzSpacing.md))
+                        debtReminders.take(3).forEach { reminder ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                InitialAvatar(
+                                    reminder.customerName, size = 38.dp
+                                )
+                                Spacer(modifier = Modifier.size(MzSpacing.sm))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        reminder.customerName,
+                                        style = MaterialTheme.typography
+                                            .titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        if (reminder.oldestDebtDays > 0) {
+                                            trf(
+                                                "أقدم دين منذ %s يوم",
+                                                cashierGrouped(
+                                                    reminder.oldestDebtDays
+                                                )
+                                            )
+                                        } else {
+                                            tr("دين جديد اليوم")
+                                        },
+                                        style = MaterialTheme.typography
+                                            .bodySmall,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                    )
+                                }
+                                MoneyText(
+                                    minor = reminder.debtMinor,
+                                    currency = baseCurrency,
+                                    color = MzColors.Danger
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick daily report (v1.15.2, manager only): one tap
+        // shares today's position as plain text (competitor
+        // end-of-day summary idea, adapted to WhatsApp sharing).
+        if (isManager) {
+            item {
+                AppCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val reportText = buildString {
+                            appendLine(
+                                tr("تقرير اليوم السريع") + " — " + shopName
+                            )
+                            appendLine(dateText)
+                            appendLine(
+                                tr("مبيعات اليوم") + ": " +
+                                    MoneyMath.format(
+                                        todaySalesMinor, baseCurrency
+                                    ) + " (" +
+                                    cashierGrouped(todaySales.size) +
+                                    " " + tr("عملية بيع") + ")"
+                            )
+                            appendLine(
+                                tr("مصروفات اليوم") + ": " +
+                                    MoneyMath.format(
+                                        todayExpensesMinor, baseCurrency
+                                    )
+                            )
+                            todayReport?.let { r ->
+                                appendLine(
+                                    tr("صافي ربح اليوم") + ": " +
+                                        MoneyMath.format(
+                                            r.profitMinor -
+                                                r.expensesTotalMinor,
+                                            baseCurrency
+                                        )
+                                )
+                                appendLine(
+                                    tr("ديون العملاء") + ": " +
+                                        MoneyMath.format(
+                                            r.outstandingDebtMinor,
+                                            baseCurrency
+                                        )
+                                )
+                            }
+                            appendLine(
+                                tr("قرب النفاد") + ": " +
+                                    cashierGrouped(lowStockAlerts.size) +
+                                    " " + tr("منتج يحتاج انتباه")
+                            )
+                        }
+                        val sendIntent =
+                            android.content.Intent(
+                                android.content.Intent.ACTION_SEND
+                            ).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    android.content.Intent.EXTRA_TEXT,
+                                    reportText
+                                )
+                            }
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent.createChooser(
+                                    sendIntent,
+                                    tr("تقرير اليوم السريع")
+                                )
+                            )
+                        }.onFailure {
+                            viewModel.showMessage(
+                                tr("تعذّرت مشاركة التقرير — حاول مجدداً")
+                            )
+                        }
+                    }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(
+                            icon = Icons.Filled.Share,
+                            color = MzColors.IconTeal,
+                            size = 44.dp
+                        )
+                        Spacer(modifier = Modifier.size(MzSpacing.md))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr("تقرير اليوم السريع"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                tr("مبيعات وربح وديون وتنبيهات اليوم في رسالة واحدة"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
+                        StatusPill(
+                            text = tr("مشاركة"),
+                            color = MzColors.IconTeal
+                        )
                     }
                 }
             }
