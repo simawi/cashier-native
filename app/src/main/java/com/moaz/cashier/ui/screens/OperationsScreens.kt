@@ -3365,8 +3365,7 @@ private fun ReceivePurchaseSheet(
                             lines.isEmpty() ->
                                 error = tr("أضف صنفاً واحداً على الأقل")
                             lines.any {
-                                (it.quantityText.toIntOrNull() ?: 0)
-                                    !in 1..1_000_000
+                                (it.quantityText.toIntOrNull() ?: 0) !in 1..1_000_000
                             } -> error = tr("راجع كمية كل صنف")
                             lineCosts.any { it == null || it < 0L } ->
                                 error = tr("راجع تكلفة كل صنف")
