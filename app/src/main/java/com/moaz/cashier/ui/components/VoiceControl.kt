@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,72 +49,23 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.moaz.cashier.ui.AppLanguage
-import com.moaz.cashier.ui.ParsedVoiceCommand
-import com.moaz.cashier.ui.parseVoiceCommand
 import com.moaz.cashier.ui.tr
 import java.util.Locale
 
 /**
- * Voice control (v1.14.7): a clear microphone button that opens
- * screens by speech («مصروف جديد», «المحاسبة», «الحاسبة»…) and can
- * prefill the new-expense form. Recognition uses the device speech
- * service in the app language (Arabic/English); nothing is recorded
- * or saved by the app, the microphone permission is asked only when
- * the button is first tapped (after an explanation), and no
- * financial record is ever saved from speech without the user
- * reviewing the form and pressing save himself.
+ * Voice fill (v1.14.7): the fill-by-voice button inside the
+ * expense form prefills it from speech for review. Recognition
+ * uses the device speech service in the app language
+ * (Arabic/English); nothing is recorded or saved by the app, the
+ * microphone permission is asked only when the button is first
+ * tapped (after an explanation), and no financial record is ever
+ * saved from speech without the user reviewing the form and
+ * pressing save himself. The floating voice-control button was
+ * removed in v1.15.1 at the owner's request.
  */
-@Composable
-fun VoiceMicButton(
-    onCommand: (ParsedVoiceCommand) -> Unit,
-    onMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var listening by remember { mutableStateOf(false) }
-
-    FloatingActionButton(
-        onClick = { listening = true },
-        // 48dp: still a clear touch target, covering less of
-        // the screen content/action area underneath.
-        modifier = modifier.size(48.dp),
-        containerColor = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        shape = CircleShape
-    ) {
-        Icon(
-            Icons.Filled.Mic,
-            contentDescription = tr("التحكم الصوتي"),
-            modifier = Modifier.size(24.dp)
-        )
-    }
-
-    if (listening) {
-        VoiceListenDialog(
-            title = tr("قل أمراً"),
-            examples = tr(
-                "مثال: «مصروف جديد إيجار 5000» أو «المحاسبة» أو «بيع جديد» أو «الحاسبة»"
-            ),
-            onResult = { heard ->
-                listening = false
-                val command = parseVoiceCommand(heard)
-                if (command != null) {
-                    onCommand(command)
-                } else {
-                    onMessage(
-                        tr("لم أفهم الأمر") + ": «" + heard + "». " +
-                            tr("جرّب: مصروف جديد، بيع جديد، المحاسبة، الحاسبة")
-                    )
-                }
-            },
-            onDismiss = { listening = false },
-            onMessage = onMessage
-        )
-    }
-}
-
 /**
- * Listening dialog shared by the global mic button and the
- * fill-by-voice button inside the expense form. Handles the
+ * Listening dialog for the fill-by-voice button inside the
+ * expense form. Handles the
  * microphone permission (explanation first, only when needed) and
  * reports the recognised text through [onResult].
  */

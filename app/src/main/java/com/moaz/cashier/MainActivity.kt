@@ -156,11 +156,6 @@ import com.moaz.cashier.ui.theme.LocalTopBarColor
 import com.moaz.cashier.ui.theme.ThemeMode
 import com.moaz.cashier.ui.components.readableSemanticColor
 import com.moaz.cashier.ui.components.OfficialCashierLogo
-import com.moaz.cashier.ui.components.CalculatorDialog
-import com.moaz.cashier.ui.components.VoiceMicButton
-import com.moaz.cashier.ui.ExpenseVoiceDraft
-import com.moaz.cashier.ui.ParsedVoiceCommand
-import com.moaz.cashier.ui.VoiceAction
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzElevation
 import com.moaz.cashier.ui.theme.MzMotion
@@ -430,21 +425,11 @@ class MainActivity : ComponentActivity() {
                             var settingsSyncSignal by rememberSaveable {
                                 mutableIntStateOf(0)
                             }
-                            // Voice control (v1.14.7): expense
-                            // prefill from speech, accounting
-                            // module/manual-entry targets, and the
-                            // voice-opened calculator.
-                            var expenseVoiceDraft by remember {
-                                mutableStateOf<ExpenseVoiceDraft?>(null)
-                            }
                             var accountingModule by rememberSaveable {
                                 mutableIntStateOf(0)
                             }
                             var accountingManualSignal by rememberSaveable {
                                 mutableIntStateOf(0)
-                            }
-                            var showVoiceCalculator by rememberSaveable {
-                                mutableStateOf(false)
                             }
 
                             // Employee route guard remains in place even
@@ -552,66 +537,6 @@ class MainActivity : ComponentActivity() {
                                     popUpTo("home") { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
-                                }
-                            }
-
-                            // Voice commands only open screens or
-                            // prefill a form for review; manager-only
-                            // destinations stay manager-only.
-                            fun handleVoiceCommand(command: ParsedVoiceCommand) {
-                                fun managerOnly(block: () -> Unit) {
-                                    if (isManager) block()
-                                    else viewModel.showMessage(
-                                        tr("هذا القسم للمدير فقط")
-                                    )
-                                }
-                                when (command.action) {
-                                    VoiceAction.NEW_SALE -> navigateTo("cashier")
-                                    VoiceAction.ADD_PRODUCT -> {
-                                        navigateTo("products")
-                                        productEditorSignal++
-                                    }
-                                    VoiceAction.ADD_CUSTOMER -> {
-                                        navigateTo("customers")
-                                        customerAddSignal++
-                                    }
-                                    VoiceAction.NEW_EXPENSE -> managerOnly {
-                                        expenseVoiceDraft = command.expenseDraft
-                                        navigateTo("expenses")
-                                        expenseAddSignal++
-                                    }
-                                    VoiceAction.EXPENSES -> managerOnly {
-                                        navigateTo("expenses")
-                                    }
-                                    VoiceAction.CALCULATOR ->
-                                        showVoiceCalculator = true
-                                    VoiceAction.SALES_HISTORY ->
-                                        navigateTo("sales")
-                                    VoiceAction.STOCKTAKE ->
-                                        navigateTo("stocktake")
-                                    VoiceAction.SHIFT -> navigateTo("shift")
-                                    VoiceAction.PRODUCTS -> navigateTo("products")
-                                    VoiceAction.CUSTOMERS -> navigateTo("customers")
-                                    VoiceAction.REPORTS -> managerOnly {
-                                        navigateTo("reports")
-                                    }
-                                    VoiceAction.SETTINGS -> managerOnly {
-                                        navigateTo("settings")
-                                    }
-                                    VoiceAction.HOME -> navigateTo("home")
-                                    VoiceAction.ACCOUNTING -> managerOnly {
-                                        if (command.accountingTab >= 0) {
-                                            accountingTab = command.accountingTab
-                                        }
-                                        if (command.accountingModule >= 0) {
-                                            accountingModule =
-                                                command.accountingModule
-                                        }
-                                        navigateTo("accounting")
-                                        if (command.openManualEntry) {
-                                            accountingManualSignal++
-                                        }
-                                    }
                                 }
                             }
 
@@ -1203,10 +1128,6 @@ class MainActivity : ComponentActivity() {
                                                 openAddSignal = expenseAddSignal,
                                                 onOpenAddConsumed = {
                                                     expenseAddSignal = 0
-                                                },
-                                                voiceDraft = expenseVoiceDraft,
-                                                onVoiceDraftConsumed = {
-                                                    expenseVoiceDraft = null
                                                 }
                                             )
                                         }
@@ -1227,27 +1148,6 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                    // Voice control (v1.14.7): clear mic
-                                    // button above the bottom bar and
-                                    // clear of each screen's own action
-                                    // button (start side, raised).
-                                    VoiceMicButton(
-                                        onCommand = { handleVoiceCommand(it) },
-                                        onMessage = { viewModel.showMessage(it) },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(start = 12.dp, bottom = 76.dp)
-                                    )
-                                    if (showVoiceCalculator) {
-                                        CalculatorDialog(
-                                            onDismiss = {
-                                                showVoiceCalculator = false
-                                            },
-                                            onMessage = {
-                                                viewModel.showMessage(it)
-                                            }
-                                        )
-                                    }
                                 }
                                 }
                             }
