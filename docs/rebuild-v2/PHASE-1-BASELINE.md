@@ -65,3 +65,12 @@ Do not begin destructive data changes or broad refactors until these are complet
 - No destructive Room migration, bulk rewrite, or live Firebase schema change without a tested backup and restore path.
 - Keep legacy data readable until reconciliation and acceptance checks pass.
 - Treat this audit as a source-code review, not as proof that the app has been built, installed, or tested on a device.
+
+
+## 8. Execution update — 2026-12-15
+
+- Added `.github/workflows/cashier-v2-validation.yml` on `rebuild/v2`. It runs unit tests and assembles a debug APK on branch pushes, pull requests, and manual dispatch; it uploads the debug APK as a 14-day artifact after a successful build.
+- The repository root does not contain Gradle wrapper scripts (`gradlew` / `gradlew.bat`). The workflow was corrected to install/use Gradle 8.7 directly rather than invoking a missing wrapper script.
+- The first workflow run was cancelled after that correction. A second run was queued for the corrected workflow at the time of this update; no test or build result is claimed yet.
+- Located the backup implementation at `app/src/main/java/com/moaz/cashier/util/BackupManager.kt`. It exports backup format v3 and documents legacy v1/v2 parsing compatibility. This is source-level evidence only; export/import round-trip and database restore have not yet been executed.
+- The v7→v8 migration remains an explicit release blocker until both fresh-created v7 and migrated v7 database fixtures pass Room validation. No database schema or production data files were modified in this update.
