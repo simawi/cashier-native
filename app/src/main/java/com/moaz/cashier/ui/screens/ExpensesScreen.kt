@@ -90,6 +90,11 @@ import com.moaz.cashier.ui.components.SecondaryButton
 import com.moaz.cashier.ui.components.StatCard
 import com.moaz.cashier.ui.components.StatusPill
 import com.moaz.cashier.ui.rememberIsCompact
+import com.moaz.cashier.ui.ExpenseVoiceDraft
+import com.moaz.cashier.ui.components.VoiceListenDialog
+import com.moaz.cashier.ui.parseExpenseVoiceDraft
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.OutlinedButton
 import com.moaz.cashier.ui.rememberIsExpanded
 import com.moaz.cashier.ui.theme.MzColors
 import com.moaz.cashier.ui.theme.MzRadius
@@ -104,7 +109,9 @@ import kotlinx.coroutines.delay
 fun ExpensesScreen(
     viewModel: CashierViewModel,
     openAddSignal: Int = 0,
-    onOpenAddConsumed: () -> Unit = {}
+    onOpenAddConsumed: () -> Unit = {},
+    voiceDraft: ExpenseVoiceDraft? = null,
+    onVoiceDraftConsumed: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     if (currentUser == null) {
@@ -144,12 +151,15 @@ fun ExpensesScreen(
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var showAdd by remember { mutableStateOf(false) }
+    var pendingVoiceDraft by remember { mutableStateOf<ExpenseVoiceDraft?>(null) }
     var toDelete by remember { mutableStateOf<Expense?>(null) }
 
     LaunchedEffect(openAddSignal) {
         if (openAddSignal > 0) {
+            pendingVoiceDraft = voiceDraft
             showAdd = true
             onOpenAddConsumed()
+            onVoiceDraftConsumed()
         }
     }
 
@@ -400,7 +410,9 @@ fun ExpensesScreen(
         AddExpenseSheet(
             currency = baseCurrency,
             categories = categories,
-            onDismiss = { showAdd = false },
+            voiceDraft = pendingVoiceDraft,
+            onMessage = { viewModel.showMessage(it) },
+            onDismiss = { showAdd = false; pendingVoiceDraft = null },
             onSave = { expense ->
                 viewModel.addExpense(expense)
                 showAdd = false
@@ -606,15 +618,24 @@ private fun ExpenseCard(
 private fun AddExpenseSheet(
     currency: CurrencyInfo,
     categories: List<String>,
+    voiceDraft: ExpenseVoiceDraft? = null,
+    onMessage: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (Expense) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf(voiceDraft?.title ?: "") }
+    var category by remember { mutableStateOf(voiceDraft?.category ?: "") }
+    var amount by remember { mutableStateOf(voiceDraft?.amountText ?: "") }
     var note by remember { mutableStateOf("") }
-    var method by remember { mutableStateOf("cash") }
+    var method by remember { mutableStateOf(voiceDraft?.method ?: "cash") }
     var error by remember { mutableStateOf<String?>(null) }
+    var voiceFilled by remember {
+        mutableStateOf(
+            voiceDraft != null &&
+                (voiceDraft.title.isNotBlank() || voiceDraft.amountText.isNotBlank())
+        )
+    }
+    var showVoiceFill by remember { mutableStateOf(false) }
 
     EditorSheet(onDismissRequest = onDismiss) {
         Column(
@@ -646,6 +667,23 @@ private fun AddExpenseSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = { showVoiceFill = true },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Filled.Mic, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(tr("تعبئة بالصوت"))
+            }
+            if (voiceFilled) {
+                Text(
+                    tr("راجع الحقول المعبأة بالصوت وعدّلها إن لزم، ثم اضغط حفظ المصروف."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             AppTextField(
@@ -746,6 +784,31 @@ private fun AddExpenseSheet(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            if (showVoiceFill) {
+                VoiceListenDialog(
+                    title = tr("قل المصروف"),
+                    examples = tr(
+                        "مثال: «إيجار المحل 5000 تحويل» — راجع الحقول ثم اضغط حفظ"
+                    ),
+                    onResult = { heard ->
+                        showVoiceFill = false
+                        val draft = parseExpenseVoiceDraft(heard)
+                        if (draft.title.isNotBlank()) title = draft.title
+                        if (draft.amountText.isNotBlank()) {
+                            amount = cashierMoneyInput(draft.amountText)
+                        }
+                        if (draft.category.isNotBlank()) {
+                            category = draft.category
+                        }
+                        method = draft.method
+                        voiceFilled = true
+                        error = null
+                    },
+                    onDismiss = { showVoiceFill = false },
+                    onMessage = onMessage
+                )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

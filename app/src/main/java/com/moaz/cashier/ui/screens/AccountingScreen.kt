@@ -1,7 +1,10 @@
 package com.moaz.cashier.ui.screens
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,13 +12,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Percent
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Scale
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -36,7 +55,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.moaz.cashier.data.StocktakeItem
@@ -93,6 +117,114 @@ private val ACCOUNTS = listOf(
 private fun accountName(code: String): String =
     ACCOUNTS.firstOrNull { it.code == code }?.let { tr(it.nameAr) } ?: code
 
+/** One organised navigation tile: icon on top, full name below,
+ * never clipped by a scrolling chip row. */
+@Composable
+private fun NavTile(
+    label: String,
+    icon: ImageVector?,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 76.dp,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .heightIn(min = minHeight)
+            .clip(shape)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                shape)
+            .clickable { onClick() }
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (icon != null) Icon(
+                icon, contentDescription = label,
+                modifier = Modifier.size(22.dp),
+                tint = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 3)
+        }
+    }
+}
+
+/** Full-width account selector: shows the whole account name and
+ * opens a complete list, instead of clipped scrolling chips. */
+@Composable
+private fun AccountSelector(
+    selectedCode: String,
+    codes: List<String>,
+    onSelect: (String) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            selectedCode + " \u2022 " + accountName(selectedCode),
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Start,
+            maxLines = 2)
+        Icon(Icons.Filled.ExpandMore, contentDescription = tr("اختر الحساب"))
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(tr("اختر الحساب")) },
+        text = {
+            LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                items(codes) { code ->
+                    val acc = ACCOUNTS.firstOrNull { it.code == code }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { onSelect(code); open = false }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                code + " \u2022 " + accountName(code),
+                                fontWeight = if (code == selectedCode)
+                                    FontWeight.Bold else FontWeight.Normal)
+                            if (acc != null) Text(
+                                tr(acc.typeAr),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (code == selectedCode) Icon(
+                            Icons.Filled.Check, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = { open = false }) { Text(tr("إلغاء")) }
+        }
+    )
+}
+
+private data class AiRecommendation(
+    val priority: Int, // 0 high, 1 medium, 2 low
+    val text: String,
+    val actionLabel: String,
+    val action: () -> Unit
+)
+
 private fun parseManual(json: String): List<JournalEntry> = try {
     val arr = JSONArray(json)
     (0 until arr.length()).mapNotNull { i ->
@@ -141,13 +273,14 @@ private fun monthDiff(from: Long, to: Long): Int {
 }
 
 @Composable
-fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -> Unit, onBack: () -> Unit) {
+fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -> Unit, onBack: () -> Unit, module: Int = 0, onModuleChange: (Int) -> Unit = {}, openManualSignal: Int = 0, onOpenManualConsumed: () -> Unit = {}) {
     val sales by viewModel.sales.collectAsState()
     val expenses by viewModel.expenses.collectAsState()
     val purchases by viewModel.purchases.collectAsState()
     val customerPayments by viewModel.customerPayments.collectAsState()
     val supplierPayments by viewModel.supplierPaymentsAll.collectAsState()
     val products by viewModel.products.collectAsState()
+    val customers by viewModel.customers.collectAsState()
     val variants by viewModel.variants.collectAsState()
     val stocktakes by viewModel.stocktakes.collectAsState()
     // Items of applied stocktakes, loaded once per stocktake list so
@@ -410,9 +543,24 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
 
     var ledgerAccount by remember { mutableStateOf("1000") }
     var showAdd by remember { mutableStateOf(false) }
-    var module by remember { mutableStateOf(0) }
+    LaunchedEffect(openManualSignal) {
+        if (openManualSignal > 0) {
+            showAdd = true
+            onOpenManualConsumed()
+        }
+    }
+    var aiDays by remember { mutableStateOf(30) }
     var showModuleAdd by remember { mutableStateOf(false) }
-    val tabs = listOf("شجرة الحسابات", "القيود اليومية", "الأستاذ", "ميزان المراجعة", "قائمة الدخل", "الميزانية", "الوحدات")
+    val sectionTiles = listOf(
+        "شجرة الحسابات" to Icons.Filled.AccountBalance,
+        "القيود اليومية" to Icons.Filled.ReceiptLong,
+        "الأستاذ" to Icons.Filled.MenuBook,
+        "ميزان المراجعة" to Icons.Filled.Scale,
+        "قائمة الدخل" to Icons.Filled.TrendingUp,
+        "الميزانية" to Icons.Filled.PieChart,
+        "الوحدات" to Icons.Filled.Widgets,
+        "قيد يدوي" to Icons.Filled.EditNote
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -428,16 +576,28 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 Column(Modifier.weight(1f)) {
                     ScreenHeader(title = tr("المحاسبة"), subtitle = tr("قيود تلقائية من عمليات المحل وقيود يدوية"))
                 }
-                Button(onClick = { showAdd = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Text(tr("قيد يدوي"))
-                }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                tabs.forEachIndexed { i, t ->
-                    FilterChip(selected = tab == i, onClick = { onTabChange(i) }, label = { Text(tr(t)) })
+            Spacer(Modifier.height(10.dp))
+            // Organised section grid (4 x 2): every name shown in
+            // full, no scrolling chips to clip in RTL/LTR. The
+            // eighth tile opens the manual-entry dialog.
+            sectionTiles.withIndex().chunked(4).forEach { rowTiles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowTiles.forEach { (i, tile) ->
+                        NavTile(
+                            label = tr(tile.first),
+                            icon = tile.second,
+                            selected = i < 7 && tab == i,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (i == 7) showAdd = true else onTabChange(i)
+                        }
+                    }
                 }
+                Spacer(Modifier.height(8.dp))
             }
         }
 
@@ -499,12 +659,8 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             }
             2 -> {
                 item {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ACCOUNTS.forEach { acc ->
-                            FilterChip(selected = ledgerAccount == acc.code,
-                                onClick = { ledgerAccount = acc.code },
-                                label = { Text(acc.code + " " + tr(acc.nameAr)) })
-                        }
+                    AccountSelector(ledgerAccount, ACCOUNTS.map { it.code }) {
+                        ledgerAccount = it
                     }
                 }
                 val lines = entries.sortedBy { it.at }.flatMap { e ->
@@ -624,13 +780,31 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
 
             else -> {
                 item {
-                    val names = listOf("الأصول والإهلاك", "الرواتب", "الضرائب", "الموازنات ومراكز التكلفة", "الفترات المالية", "الذكاء المالي")
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        names.forEachIndexed { i, n ->
-                            FilterChip(selected = module == i, onClick = { module = i }, label = { Text(tr(n)) })
+                    val moduleTiles = listOf(
+                        "الأصول والإهلاك" to Icons.Filled.Business,
+                        "الرواتب" to Icons.Filled.Payments,
+                        "الضرائب" to Icons.Filled.Percent,
+                        "الموازنات ومراكز التكلفة" to Icons.Filled.Savings,
+                        "الفترات المالية" to Icons.Filled.CalendarMonth,
+                        "الذكاء المالي" to Icons.Filled.AutoAwesome
+                    )
+                    moduleTiles.withIndex().chunked(3).forEach { rowTiles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowTiles.forEach { (i, tile) ->
+                                NavTile(
+                                    label = tr(tile.first),
+                                    icon = tile.second,
+                                    selected = module == i,
+                                    modifier = Modifier.weight(1f),
+                                    minHeight = 88.dp
+                                ) { onModuleChange(i) }
+                            }
                         }
+                        Spacer(Modifier.height(8.dp))
                     }
-                    Spacer(Modifier.height(8.dp))
                     if (module < 4) Button(onClick = { showModuleAdd = true }) {
                         Icon(Icons.Filled.Add, contentDescription = null); Text(tr("إضافة"))
                     }
@@ -769,12 +943,22 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         AppCard(Modifier.fillMaxWidth()) {
                             Text(tr("السنة المالية والفترات"), fontWeight = FontWeight.Bold)
                             Text(tr("شهر بداية السنة المالية") + ": " + startMonth)
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                (1..12).forEach { m ->
-                                    FilterChip(selected = startMonth == m,
-                                        onClick = { saveModules { it.put("fiscalStartMonth", m) } },
-                                        label = { Text(m.toString()) })
+                            (1..12).chunked(6).forEach { rowMonths ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    rowMonths.forEach { m ->
+                                        NavTile(
+                                            label = m.toString(),
+                                            icon = null,
+                                            selected = startMonth == m,
+                                            modifier = Modifier.weight(1f),
+                                            minHeight = 44.dp
+                                        ) { saveModules { it.put("fiscalStartMonth", m) } }
+                                    }
                                 }
+                                Spacer(Modifier.height(6.dp))
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(if (closedUntil > 0) tr("مقفلة حتى") + " " +
@@ -791,60 +975,401 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         }
                     }
 
-                    else -> item {
-                        val revenue = -balance("4000")
-                        val cogs = balance("5000")
-                        val costs = balance("5100") + balance("5200") + balance("5300") + balance("5400") + balance("5500")
+                    else -> {
+                        // FINANCE AI (v1.14.7): local analysis of the
+                        // shop's real data only — period comparison,
+                        // trend, debt / stagnant-stock / cash outlook
+                        // and prioritised actions. No external model.
+                        val now = System.currentTimeMillis()
+                        val dayMs = 86_400_000L
+                        fun L(ar: String, en: String) =
+                            if (AppLanguage.isArabic) ar else en
+                        fun money(v: Long) = MoneyMath.format(v, currency)
+                        fun pct(v: Double) =
+                            String.format(Locale.US, "%+.1f%%", v)
+                        val from = now - aiDays * dayMs
+                        val prevFrom = now - 2L * aiDays * dayMs
+                        fun accIn(code: String, f: Long, t: Long): Long =
+                            entries.filter { it.at in f until t }.sumOf { e ->
+                                e.lines.filter { it.account == code }
+                                    .sumOf { it.debit - it.credit } }
+                        val costCodes = listOf("5100", "5200", "5300", "5400", "5500")
+                        val revenue = -accIn("4000", from, now + 1)
+                        val prevRevenue = -accIn("4000", prevFrom, from)
+                        val cogs = accIn("5000", from, now + 1)
+                        val costs = costCodes.sumOf { accIn(it, from, now + 1) }
+                        val prevCosts = costCodes.sumOf { accIn(it, prevFrom, from) }
                         val net = revenue - cogs - costs
+                        val prevNet = prevRevenue -
+                            accIn("5000", prevFrom, from) - prevCosts
                         val margin = if (revenue > 0) net * 100.0 / revenue else 0.0
+                        val revenueChange = if (prevRevenue > 0)
+                            (revenue - prevRevenue) * 100.0 / prevRevenue else null
+                        val netChange = if (prevNet != 0L)
+                            (net - prevNet) * 100.0 /
+                                kotlin.math.abs(prevNet).toDouble() else null
                         val receivables = balance("1100")
                         val inventory = balance("1200")
                         val cashBank = balance("1000") + balance("1010")
-                        AppCard(Modifier.fillMaxWidth()) {
-                            Text(tr("الذكاء المالي"), fontWeight = FontWeight.Bold)
-                            Text(tr("تحليل محلي ذكي من بيانات المحل الحقيقية، بدون نموذج خارجي."),
-                                style = MaterialTheme.typography.bodySmall)
-                            Text(tr("الفترة") + ": " + tr("كل البيانات المسجلة") + " • " + tr("المصدر") + ": " + tr("قيود المحاسبة والمبيعات والمخزون"),
-                                style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.height(8.dp))
-                            listOf(
-                                tr("إيرادات المبيعات") to revenue,
-                                tr("تكلفة البضاعة المباعة") to cogs,
-                                tr("المصروفات والرواتب والإهلاك والضرائب") to costs,
-                                tr("صافي الربح") to net,
-                                tr("ديون العملاء") to receivables,
-                                tr("المخزون بسعر التكلفة") to inventory,
-                                tr("الصندوق والبنك") to cashBank
-                            ).forEach { (label, v) ->
-                                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                                    Text(label, Modifier.weight(1f)); MoneyText(v, currency)
+                        val payables = (-balance("2000")).coerceAtLeast(0) +
+                            (-balance("2100")).coerceAtLeast(0) +
+                            (-balance("2200")).coerceAtLeast(0)
+
+                        // Per-customer debt: credit sales minus
+                        // collections and debt-refund returns.
+                        val debtByCustomer = mutableMapOf<Long, Long>()
+                        sales.filter { !it.voided && it.customerId != null &&
+                            it.creditMinor > 0 }.forEach {
+                            debtByCustomer[it.customerId!!] =
+                                (debtByCustomer[it.customerId!!] ?: 0L) + it.creditMinor }
+                        customerPayments.forEach {
+                            debtByCustomer[it.customerId] =
+                                (debtByCustomer[it.customerId] ?: 0L) - it.amountMinor }
+                        val voidedIds = sales.filter { it.voided }.map { it.id }.toSet()
+                        returns.filter { it.saleId !in voidedIds &&
+                            it.refundMethod == "debt" && it.customerId != null }
+                            .forEach {
+                                debtByCustomer[it.customerId!!] =
+                                    (debtByCustomer[it.customerId!!] ?: 0L) - it.totalMinor }
+                        val debtors = debtByCustomer.filter { it.value > 0 }
+                        val topDebtor = debtors.maxByOrNull { it.value }
+                        val topDebtorName = topDebtor?.let { d ->
+                            customers.firstOrNull { it.id == d.key }?.name
+                        } ?: ""
+                        val oldCreditSales = sales.filter { !it.voided &&
+                            it.creditMinor > 0 && it.createdAt < now - 30 * dayMs }
+                            .sumOf { it.creditMinor }
+
+                        // Stagnant stock: on hand but not sold in
+                        // the last 60 days (or never sold).
+                        val saleDateById = sales.associate { it.id to it.createdAt }
+                        val lastSoldByProduct = mutableMapOf<Long, Long>()
+                        saleItems.forEach { item ->
+                            val at = saleDateById[item.saleId] ?: return@forEach
+                            val prev = lastSoldByProduct[item.productId] ?: 0L
+                            if (at > prev) lastSoldByProduct[item.productId] = at
+                        }
+                        val stagnant = products.filter { it.stock > 0 &&
+                            (lastSoldByProduct[it.id] ?: 0L) < now - 60 * dayMs }
+                            .sortedByDescending {
+                                it.stock.toLong() * it.costMinor.coerceAtLeast(0) }
+                        val stagnantValue = stagnant.sumOf {
+                            it.stock.toLong() * it.costMinor.coerceAtLeast(0) }
+                        val lowStockCount = products.count {
+                            it.stock in 1..it.lowStockThreshold }
+                        val outStockCount = products.count { it.stock == 0 }
+
+                        // Cash outlook: last 30 days' real cash
+                        // movement projected over the next 30 days.
+                        val from30 = now - 30 * dayMs
+                        val inflow30 = sales.filter { !it.voided &&
+                            it.createdAt >= from30 }.sumOf {
+                            minOf(it.totalMinor.coerceAtLeast(0),
+                                it.cashPaidMinor.coerceAtLeast(0) +
+                                    it.transferPaidMinor.coerceAtLeast(0)) } +
+                            customerPayments.filter { it.createdAt >= from30 }
+                                .sumOf { it.amountMinor.coerceAtLeast(0) }
+                        val outflow30 = expenses.filter { it.createdAt >= from30 }
+                            .sumOf { it.amountMinor.coerceAtLeast(0) } +
+                            supplierPayments.filter { it.createdAt >= from30 }
+                                .sumOf { it.amountMinor.coerceAtLeast(0) } +
+                            purchases.filter { it.createdAt >= from30 }
+                                .sumOf { it.paidMinor.coerceAtLeast(0) } +
+                            returns.filter { it.saleId !in voidedIds &&
+                                it.refundMethod != "debt" && it.createdAt >= from30 }
+                                .sumOf { it.totalMinor.coerceAtLeast(0) }
+                        val netFlow30 = inflow30 - outflow30
+                        val projectedCash = cashBank + netFlow30
+
+                        item {
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Text(tr("الذكاء المالي"), fontWeight = FontWeight.Bold)
+                                Text(tr("تحليل محلي ذكي من بيانات المحل الحقيقية، بدون نموذج خارجي."),
+                                    style = MaterialTheme.typography.bodySmall)
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(7, 30, 90).forEach { d ->
+                                        NavTile(
+                                            label = L("آخر $d يوماً", "Last $d days"),
+                                            icon = null,
+                                            selected = aiDays == d,
+                                            modifier = Modifier.weight(1f),
+                                            minHeight = 44.dp
+                                        ) { aiDays = d }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    L("الفترة: آخر $aiDays يوماً مقارنة بالفترة السابقة لها",
+                                        "Period: last $aiDays days vs the previous period") +
+                                        " • " + tr("المصدر") + ": " +
+                                        tr("قيود المحاسبة والمبيعات والمخزون"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(8.dp))
+                                listOf(
+                                    tr("إيرادات المبيعات") to revenue,
+                                    tr("تكلفة البضاعة المباعة") to cogs,
+                                    tr("المصروفات والرواتب والإهلاك والضرائب") to costs,
+                                    tr("صافي الربح") to net
+                                ).forEach { (label, v) ->
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        Text(label, Modifier.weight(1f),
+                                            fontWeight = if (label == tr("صافي الربح"))
+                                                FontWeight.Bold else FontWeight.Normal)
+                                        MoneyText(v, currency)
+                                    }
+                                }
+                                Text(
+                                    tr("هامش الربح") + ": " +
+                                        String.format(Locale.US, "%.1f%%", margin),
+                                    fontWeight = FontWeight.Bold)
+                                if (revenueChange != null) Text(
+                                    L("تغيّر الإيرادات عن الفترة السابقة: ",
+                                        "Revenue change vs previous period: ") +
+                                        pct(revenueChange) + " (" +
+                                        money(prevRevenue) + " ← " +
+                                        money(revenue) + ")",
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (netChange != null) Text(
+                                    L("تغيّر صافي الربح عن الفترة السابقة: ",
+                                        "Net profit change vs previous period: ") +
+                                        pct(netChange) + " (" +
+                                        money(prevNet) + " ← " +
+                                        money(net) + ")",
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (revenue == 0L) Text(
+                                    tr("لا توجد إيرادات مسجلة بعد؛ ابدأ البيع لتفعيل التحليل."),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        item {
+                            // Daily revenue trend, last 14 days.
+                            val daily = (13 downTo 0).map { d ->
+                                val start = now - (d + 1) * dayMs
+                                -accIn("4000", start, start + dayMs)
+                            }
+                            val maxDaily = daily.maxOrNull() ?: 0L
+                            val avgDaily = daily.sum() / 14
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Text(
+                                    L("اتجاه المبيعات — آخر 14 يوماً",
+                                        "Sales trend — last 14 days"),
+                                    fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().height(72.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    daily.forEach { v ->
+                                        val frac = if (maxDaily > 0)
+                                            (v.coerceAtLeast(0).toDouble() /
+                                                maxDaily).coerceIn(0.0, 1.0)
+                                            else 0.0
+                                        Box(
+                                            Modifier.weight(1f)
+                                                .height((8 + 56 * frac).dp)
+                                                .clip(RoundedCornerShape(
+                                                    topStart = 4.dp, topEnd = 4.dp))
+                                                .background(
+                                                    if (v == maxDaily && maxDaily > 0)
+                                                        MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme
+                                                        .primary.copy(alpha = 0.35f)))
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    L("أعلى يوم: ", "Best day: ") + money(maxDaily) +
+                                        " • " + L("المتوسط اليومي: ", "Daily average: ") +
+                                        money(avgDaily),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        item {
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Text(
+                                    L("الديون والمخزون والنقد المتوقع",
+                                        "Debt, stock & expected cash"),
+                                    fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                listOf(
+                                    tr("ديون العملاء") to receivables,
+                                    tr("المخزون بسعر التكلفة") to inventory,
+                                    tr("الصندوق والبنك") to cashBank,
+                                    L("التزامات مستحقة (موردون ورواتب وضرائب)",
+                                        "Payables due (suppliers, payroll, taxes)")
+                                        to payables,
+                                    L("نقد متوقع بعد 30 يوماً بنفس وتيرة آخر 30 يوماً",
+                                        "Expected cash in 30 days at the last-30-days pace")
+                                        to projectedCash,
+                                    L("النقد المتوقع بعد سداد الالتزامات المستحقة",
+                                        "Expected cash after paying payables due")
+                                        to (projectedCash - payables)
+                                ).forEach { (label, v) ->
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        Text(label, Modifier.weight(1f))
+                                        MoneyText(v, currency)
+                                    }
+                                }
+                                Text(
+                                    L("حركة نقد آخر 30 يوماً: داخل ",
+                                        "Cash movement, last 30 days: in ") +
+                                        money(inflow30) +
+                                        L("، خارج ", ", out ") + money(outflow30) +
+                                        L("، صافي ", ", net ") + money(netFlow30),
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (topDebtor != null) Text(
+                                    L("أكبر مدين: ", "Largest debtor: ") +
+                                        topDebtorName + " — " + money(topDebtor.value) +
+                                        L(" (من ${debtors.size} عميلاً مديناً)",
+                                            " (of ${debtors.size} debtors)"),
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (oldCreditSales > 0) Text(
+                                    L("مبيعات آجلة أقدم من 30 يوماً قبل التحصيلات: ",
+                                        "Credit sales older than 30 days, before collections: ") +
+                                        money(oldCreditSales),
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (stagnant.isNotEmpty()) Text(
+                                    L("مخزون راكد لم يُبع منذ 60 يوماً: ${stagnant.size} صنفاً بقيمة ",
+                                        "Stagnant stock unsold for 60 days: ${stagnant.size} items worth ") +
+                                        money(stagnantValue) + " — " +
+                                        stagnant.take(3).joinToString("، ") { it.name },
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (lowStockCount > 0 || outStockCount > 0) Text(
+                                    L("تنبيه مخزون: $outStockCount صنفاً نفد، و$lowStockCount صنفاً قارب النفاد.",
+                                        "Stock alert: $outStockCount items out of stock, $lowStockCount running low."),
+                                    style = MaterialTheme.typography.bodySmall)
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        ledgerAccount = "1100"; onTabChange(2) }) {
+                                        Text(L("أستاذ العملاء", "Receivables ledger")) }
+                                    OutlinedButton(onClick = {
+                                        ledgerAccount = "1200"; onTabChange(2) }) {
+                                        Text(L("أستاذ المخزون", "Inventory ledger")) }
+                                    OutlinedButton(onClick = {
+                                        ledgerAccount = "1000"; onTabChange(2) }) {
+                                        Text(L("أستاذ الصندوق", "Cash ledger")) }
                                 }
                             }
-                            Text(tr("هامش الربح") + ": " + String.format(Locale.US, "%.1f%%", margin),
-                                fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Text(tr("تنبيهات وتوصيات"), fontWeight = FontWeight.Bold)
-                            val notes = mutableListOf<String>()
-                            if (revenue == 0L) notes += tr("لا توجد إيرادات مسجلة بعد؛ ابدأ البيع لتفعيل التحليل.")
-                            if (net < 0) notes += tr("صافي الربح سالب: راجع المصروفات وتكلفة البضاعة والأسعار.")
-                            if (margin in 0.0..10.0 && revenue > 0) notes += tr("هامش الربح منخفض: راجع التسعير والخصومات والمصروفات.")
-                            // Debt/inventory are point-in-time balances,
-                            // so compare them with recent (90-day)
-                            // revenue, not all-time revenue, which
-                            // grows forever and hides the warning.
-                            val since90 = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
-                            val voidedIds = sales.filter { it.voided }.map { it.id }.toSet()
-                            val revenue90 = sales.filter { !it.voided && it.createdAt >= since90 }
-                                .sumOf { it.totalMinor.coerceAtLeast(0) } -
-                                returns.filter { it.saleId !in voidedIds && it.createdAt >= since90 }
-                                    .sumOf { it.totalMinor.coerceAtLeast(0) }
-                            if (revenue90 > 0 && receivables > revenue90 / 2) notes += tr("ديون العملاء مرتفعة مقارنة بالإيرادات: تابع التحصيل.")
-                            if (revenue90 > 0 && inventory > revenue90) notes += tr("قيمة المخزون أعلى من الإيرادات: راجع الأصناف بطيئة الحركة قبل الشراء.")
-                            if (cashBank < 0) notes += tr("الصندوق والبنك بالسالب: راجع المدفوعات والقيود اليدوية.")
-                            if (notes.isEmpty()) notes += tr("المؤشرات متوازنة حالياً؛ واصل متابعة التحصيل والمخزون والمصروفات.")
-                            notes.forEach { Text("• " + it) }
+                        }
+
+                        item {
+                            val recs = mutableListOf<AiRecommendation>()
+                            if (cashBank < 0) recs += AiRecommendation(0,
+                                L("الصندوق والبنك بالسالب (${money(cashBank)}): راجع المدفوعات والقيود اليدوية فوراً.",
+                                    "Cash and bank are negative (${money(cashBank)}): review payments and manual entries now."),
+                                L("أستاذ الصندوق", "Cash ledger")) {
+                                ledgerAccount = "1000"; onTabChange(2) }
+                            if (payables > cashBank && payables > 0) recs += AiRecommendation(0,
+                                L("الالتزامات المستحقة (${money(payables)}) أكبر من النقد المتاح (${money(cashBank)}): رتّب السداد بالأولوية وسرّع التحصيل.",
+                                    "Payables due (${money(payables)}) exceed available cash (${money(cashBank)}): prioritise payments and speed up collection."),
+                                L("أستاذ الموردين", "Suppliers ledger")) {
+                                ledgerAccount = "2000"; onTabChange(2) }
+                            if (receivables > 0 && revenue > 0 &&
+                                receivables > revenue / 2) recs += AiRecommendation(0,
+                                L("ديون العملاء (${money(receivables)}) أكثر من نصف إيرادات آخر $aiDays يوماً (${money(revenue)})" +
+                                    (if (topDebtor != null)
+                                        "، وأكبرها $topDebtorName (${money(topDebtor.value)})" else "") +
+                                    ": تابع التحصيل قبل البيع الآجل الجديد.",
+                                    "Customer debt (${money(receivables)}) is over half of the last $aiDays days' revenue (${money(revenue)})" +
+                                    (if (topDebtor != null)
+                                        ", largest $topDebtorName (${money(topDebtor.value)})" else "") +
+                                    ": chase collection before new credit sales."),
+                                L("أستاذ العملاء", "Receivables ledger")) {
+                                ledgerAccount = "1100"; onTabChange(2) }
+                            if (net < 0) recs += AiRecommendation(0,
+                                L("صافي ربح آخر $aiDays يوماً سالب (${money(net)}): راجع المصروفات (${money(costs)}) وتكلفة البضاعة (${money(cogs)}) والأسعار.",
+                                    "Net profit for the last $aiDays days is negative (${money(net)}): review expenses (${money(costs)}), cost of goods (${money(cogs)}) and prices."),
+                                tr("قائمة الدخل")) { onTabChange(4) }
+                            if (revenueChange != null && revenueChange < -15)
+                                recs += AiRecommendation(1,
+                                    L("الإيرادات انخفضت ${pct(revenueChange)} عن الفترة السابقة: راجع الأصناف الأكثر مبيعاً والأسعار والعروض.",
+                                        "Revenue fell ${pct(revenueChange)} vs the previous period: review best sellers, prices and offers."),
+                                    tr("قائمة الدخل")) { onTabChange(4) }
+                            if (prevCosts > 0 && costs > prevCosts * 6 / 5)
+                                recs += AiRecommendation(1,
+                                    L("المصروفات ارتفعت من ${money(prevCosts)} إلى ${money(costs)} عن الفترة السابقة: حدّد البند الأكبر وخفّضه.",
+                                        "Expenses rose from ${money(prevCosts)} to ${money(costs)} vs the previous period: find the largest item and cut it."),
+                                    tr("قائمة الدخل")) { onTabChange(4) }
+                            if (revenue > 0 && margin in 0.0..10.0)
+                                recs += AiRecommendation(1,
+                                    L("هامش الربح منخفض (${String.format(Locale.US, "%.1f%%", margin)}): راجع التسعير والخصومات والمصروفات.",
+                                        "Profit margin is low (${String.format(Locale.US, "%.1f%%", margin)}): review pricing, discounts and expenses."),
+                                    tr("قائمة الدخل")) { onTabChange(4) }
+                            if (stagnantValue > 0 && inventory > 0 &&
+                                stagnantValue > inventory * 3 / 10)
+                                recs += AiRecommendation(1,
+                                    L("المخزون الراكد (${money(stagnantValue)}) أكثر من 30% من قيمة المخزون: اعرضه بتخفيض أو أوقف شراء مثله حتى يتحرك.",
+                                        "Stagnant stock (${money(stagnantValue)}) is over 30% of inventory value: discount it or stop buying similar items until it moves."),
+                                    tr("الميزانية")) { onTabChange(5) }
+                            if (outStockCount > 0 || lowStockCount > 0)
+                                recs += AiRecommendation(1,
+                                    L("$outStockCount صنفاً نفد و$lowStockCount قارب النفاد: راجع طلب الشراء قبل فقدان مبيعات.",
+                                        "$outStockCount items are out of stock and $lowStockCount are running low: review purchasing before losing sales."),
+                                    L("أستاذ المخزون", "Inventory ledger")) {
+                                    ledgerAccount = "1200"; onTabChange(2) }
+                            if (projectedCash - payables < 0)
+                                recs += AiRecommendation(0,
+                                    L("النقد المتوقع بعد 30 يوماً وسداد الالتزامات سالب (${money(projectedCash - payables)}): عجّل التحصيل وأجّل المشتريات غير الضرورية.",
+                                        "Expected cash in 30 days after payables is negative (${money(projectedCash - payables)}): accelerate collection and defer non-essential purchases."),
+                                    L("أستاذ الصندوق", "Cash ledger")) {
+                                    ledgerAccount = "1000"; onTabChange(2) }
+                            if (recs.isEmpty()) recs += AiRecommendation(2,
+                                L("المؤشرات متوازنة في آخر $aiDays يوماً (هامش ${String.format(Locale.US, "%.1f%%", margin)}): ضع موازنة شهرية للمصروفات لمتابعة الانحراف مبكراً.",
+                                    "Indicators are balanced over the last $aiDays days (margin ${String.format(Locale.US, "%.1f%%", margin)}): set a monthly expense budget to catch drift early."),
+                                tr("الموازنات ومراكز التكلفة")) { onModuleChange(3) }
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Text(tr("تنبيهات وتوصيات") + " — " +
+                                    L("مرتبة بالأولوية", "by priority"),
+                                    fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                recs.sortedBy { it.priority }.take(6)
+                                    .forEach { rec ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(when (rec.priority) {
+                                                        0 -> MaterialTheme.colorScheme.errorContainer
+                                                        1 -> MaterialTheme.colorScheme.tertiaryContainer
+                                                        else -> MaterialTheme.colorScheme.secondaryContainer
+                                                    })
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            ) {
+                                                Text(
+                                                    when (rec.priority) {
+                                                        0 -> L("عالية", "High")
+                                                        1 -> L("متوسطة", "Medium")
+                                                        else -> L("منخفضة", "Low")
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold)
+                                            }
+                                            Spacer(Modifier.padding(horizontal = 4.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(rec.text,
+                                                    style = MaterialTheme.typography.bodySmall)
+                                                TextButton(onClick = rec.action) {
+                                                    Text(rec.actionLabel) }
+                                            }
+                                        }
+                                    }
+                            }
                         }
                     }
+
                 }
             }
         }
@@ -872,18 +1397,12 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             0 -> "العمر بالشهور"; 1 -> "الاستقطاعات"
                             2 -> "الدولة والنسبة (مثال: السودان 15)"; else -> "مركز التكلفة" })) },
                         singleLine = true)
-                    if (module == 0) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("1000", "1010", "3000").forEach { code ->
-                            FilterChip(selected = payAccount == code, onClick = { payAccount = code },
-                                label = { Text(accountName(code)) })
-                        }
-                    }
-                    if (module == 3) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("5100", "5200", "5300", "5400", "5500", "5000").forEach { code ->
-                            FilterChip(selected = budgetAccount == code, onClick = { budgetAccount = code },
-                                label = { Text(accountName(code)) })
-                        }
-                    }
+                    if (module == 0) AccountSelector(
+                        payAccount, listOf("1000", "1010", "3000")) { payAccount = it }
+                    if (module == 3) AccountSelector(
+                        budgetAccount,
+                        listOf("5100", "5200", "5300", "5400", "5500", "5000")
+                    ) { budgetAccount = it }
                     if (module == 1 || module == 2) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = paid, onClick = { paid = true }, label = { Text(tr("مدفوع")) })
                         FilterChip(selected = !paid, onClick = { paid = false }, label = { Text(tr("مستحق")) })
@@ -941,13 +1460,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("الحساب المدين"), fontWeight = FontWeight.Bold)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ACCOUNTS.forEach { a -> FilterChip(debit == a.code, { debit = a.code }, label = { Text(tr(a.nameAr)) }) }
-                    }
+                    AccountSelector(debit, ACCOUNTS.map { it.code }) { debit = it }
                     Text(tr("الحساب الدائن"), fontWeight = FontWeight.Bold)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ACCOUNTS.forEach { a -> FilterChip(credit == a.code, { credit = a.code }, label = { Text(tr(a.nameAr)) }) }
-                    }
+                    AccountSelector(credit, ACCOUNTS.map { it.code }) { credit = it }
                     OutlinedTextField(amount, { amount = it }, label = { Text(tr("المبلغ")) }, singleLine = true)
                     OutlinedTextField(desc, { desc = it }, label = { Text(tr("البيان")) }, singleLine = true)
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
