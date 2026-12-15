@@ -13,8 +13,8 @@ android {
         applicationId = "com.moaz.cashier"
         minSdk = 24
         targetSdk = 34
-        versionCode = 68
-        versionName = "1.14.9"
+        versionCode = 69
+        versionName = "1.15.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

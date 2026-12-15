@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.Scale
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -90,12 +92,14 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,7 +109,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -117,7 +123,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.moaz.cashier.auth.AccountState
+import com.moaz.cashier.sync.MembershipLookup
+import com.moaz.cashier.sync.ShopMembershipManager
 import com.moaz.cashier.data.Roles
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.LocalWindowWidthClass
@@ -156,6 +166,7 @@ import com.moaz.cashier.ui.theme.MzElevation
 import com.moaz.cashier.ui.theme.MzMotion
 import com.moaz.cashier.ui.theme.MzRadius
 import com.moaz.cashier.ui.theme.MzSpacing
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private data class MainTab(
@@ -295,6 +306,98 @@ class MainActivity : ComponentActivity() {
                         is AccountState.Ready -> {
                             val user = state.user
                             val isManager = user.isManager
+                            // Live employee-disable check: an
+                            // employee already inside the app
+                            // re-verifies their cloud membership
+                            // on resume (throttled) and every
+                            // 5 minutes. A confirmed inactive
+                            // membership deactivates the local
+                            // mapping, which re-resolves the gate
+                            // to Blocked. Offline/failed checks
+                            // change nothing (entry was already
+                            // granted locally).
+                            if (!isManager &&
+                                user.ownerUid.isNotBlank()
+                            ) {
+                                val membershipScope =
+                                    rememberCoroutineScope()
+                                val membershipContext =
+                                    LocalContext.current
+                                val lastMembershipCheck =
+                                    remember(user.uid) {
+                                        longArrayOf(0L)
+                                    }
+                                fun recheckMembership() {
+                                    val now =
+                                        System.currentTimeMillis()
+                                    if (now -
+                                        lastMembershipCheck[0] <
+                                        60_000L
+                                    ) {
+                                        return
+                                    }
+                                    lastMembershipCheck[0] = now
+                                    membershipScope.launch {
+                                        try {
+                                            val found =
+                                                ShopMembershipManager()
+                                                    .fetchMembership(
+                                                        user.uid
+                                                    )
+                                            if (found is
+                                                MembershipLookup.Found &&
+                                                !found.value.active &&
+                                                found.value.ownerUid ==
+                                                user.ownerUid
+                                            ) {
+                                                val repo = (
+                                                    membershipContext
+                                                        .applicationContext
+                                                        as CashierApp
+                                                    ).repository
+                                                repo.updateUser(
+                                                    user.copy(
+                                                        active = false
+                                                    )
+                                                )
+                                            }
+                                        } catch (
+                                            e: Exception
+                                        ) {
+                                            // Opportunistic only;
+                                            // never block selling.
+                                        }
+                                    }
+                                }
+                                val lifecycleOwner =
+                                    LocalLifecycleOwner.current
+                                DisposableEffect(
+                                    lifecycleOwner, user.uid
+                                ) {
+                                    val observer =
+                                        LifecycleEventObserver {
+                                                _, event ->
+                                            if (event ==
+                                                Lifecycle.Event
+                                                    .ON_RESUME
+                                            ) {
+                                                recheckMembership()
+                                            }
+                                        }
+                                    lifecycleOwner.lifecycle
+                                        .addObserver(observer)
+                                    onDispose {
+                                        lifecycleOwner.lifecycle
+                                            .removeObserver(observer)
+                                    }
+                                }
+                                LaunchedEffect(user.uid) {
+                                    while (true) {
+                                        delay(5 * 60_000L)
+                                        recheckMembership()
+                                    }
+                                }
+                            }
                             val navController = rememberNavController()
                             val shopName by viewModel.shopName.collectAsState()
                             val pendingSync by
@@ -362,12 +465,24 @@ class MainActivity : ComponentActivity() {
                             }
                             val inAccounting = currentRoute == "accounting"
                             val tabs = if (inAccounting) {
+                                // Balance sheet (tab 5) and modules
+                                // (tab 6, incl. zakat) have no fixed
+                                // bottom slot; when one of them is
+                                // open it takes the last accounting
+                                // slot so the bottom bar always
+                                // shows a selected indicator,
+                                // without crowding in 8 tabs.
+                                val lastAccTab = when (accountingTab) {
+                                    5 -> MainTab("acc5", tr("الميزانية"), Icons.Filled.PieChart, Icons.Filled.PieChart)
+                                    6 -> MainTab("acc6", tr("الوحدات"), Icons.Filled.Widgets, Icons.Filled.Widgets)
+                                    else -> MainTab("acc4", tr("الدخل"), Icons.Filled.TrendingUp, Icons.Filled.TrendingUp)
+                                }
                                 listOf(
                                     MainTab("acc0", tr("الحسابات"), Icons.Filled.AccountBalance, Icons.Filled.AccountBalance),
                                     MainTab("acc1", tr("القيود"), Icons.Filled.ReceiptLong, Icons.Filled.ReceiptLong),
                                     MainTab("acc2", tr("الأستاذ"), Icons.Filled.Description, Icons.Filled.Description),
                                     MainTab("acc3", tr("الميزان"), Icons.Filled.Scale, Icons.Filled.Scale),
-                                    MainTab("acc4", tr("الدخل"), Icons.Filled.TrendingUp, Icons.Filled.TrendingUp),
+                                    lastAccTab,
                                     MainTab("cashier", tr("البيع"), Icons.Filled.ShoppingCart, Icons.Outlined.ShoppingCart)
                                 )
                             } else if (isManager) {
@@ -553,7 +668,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 topBar = {
                                   Column {
-                                    // Custom compact top bar (56dp, equal to bottom bar):
+                                    // Custom compact top bar (60dp content,
+                                    // equal to the bottom bar content):
                                     // Material TopAppBar is fixed at
                                     // 64dp in this version.
                                     Surface(color = LocalTopBarColor.current, contentColor = Color.White, tonalElevation = 0.dp, shadowElevation = 0.dp) {
@@ -561,7 +677,7 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .statusBarsPadding()
-                                            .height(56.dp)
+                                            .height(60.dp)
                                             .padding(horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -716,13 +832,14 @@ class MainActivity : ComponentActivity() {
                                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp, shadowElevation = 0.dp) {
                                       // v1.12.1 root-cause fix: the old
                                       // NavigationBar had a fixed total
-                                      // height of 56dp INCLUDING the
-                                      // system navigation-bar inset it
-                                      // pads internally, so on 3-button
-                                      // navigation (~48dp inset) only
-                                      // ~8dp remained and icons/labels
+                                      // height INCLUDING the system
+                                      // navigation-bar inset it pads
+                                      // internally, so on 3-button
+                                      // navigation (~48dp inset) only a
+                                      // few dp remained and icons/labels
                                       // were clipped/hidden. Now the
-                                      // 64dp content row sits ABOVE the
+                                      // 60dp content row (equal to the
+                                      // top bar content) sits ABOVE the
                                       // inset (navigationBarsPadding
                                       // once, inside the coloured
                                       // Surface so its colour extends
@@ -732,7 +849,7 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .navigationBarsPadding()
-                                                .height(64.dp),
+                                                .height(60.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             tabs.forEach { tab ->
@@ -1119,7 +1236,7 @@ class MainActivity : ComponentActivity() {
                                         onMessage = { viewModel.showMessage(it) },
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
-                                            .padding(start = 16.dp, bottom = 88.dp)
+                                            .padding(start = 12.dp, bottom = 76.dp)
                                     )
                                     if (showVoiceCalculator) {
                                         CalculatorDialog(

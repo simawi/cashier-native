@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.People
@@ -128,6 +129,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.moaz.cashier.data.CartLine
 import com.moaz.cashier.data.Customer
+import com.moaz.cashier.data.Expiry
 import com.moaz.cashier.data.HeldCart
 import com.moaz.cashier.data.LoyaltyMath
 import com.moaz.cashier.data.Product
@@ -138,6 +140,7 @@ import com.moaz.cashier.data.SaleItem
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
 import com.moaz.cashier.money.SaleCalculator
+import com.moaz.cashier.ui.CartAddResult
 import com.moaz.cashier.ui.CashierViewModel
 import com.moaz.cashier.ui.LocalWindowWidthClass
 import com.moaz.cashier.ui.rememberIsExpanded
@@ -202,6 +205,10 @@ fun CashierScreen(
     val pendingWeightProduct by viewModel.pendingWeightProduct.collectAsState()
     val pendingOutOfStockProduct by
         viewModel.pendingOutOfStockProduct.collectAsState()
+    val pendingExpiredProduct by
+        viewModel.pendingExpiredProduct.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsState()
+    val isManagerUser = currentUser?.isManager == true
     val appliedPromo by viewModel.appliedPromo.collectAsState()
     val loyaltySettings by viewModel.loyaltySettings.collectAsState()
     val promoError by viewModel.promoError.collectAsState()
@@ -209,6 +216,8 @@ fun CashierScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     var method by rememberSaveable { mutableStateOf("cash") }
+    // How the first payment of a credit sale is taken.
+    var creditFirstMethod by rememberSaveable { mutableStateOf("cash") }
     var paidText by rememberSaveable { mutableStateOf("") }
     var discountText by rememberSaveable { mutableStateOf("") }
     var selectedCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -364,6 +373,14 @@ fun CashierScreen(
     } else {
         0L
     }
+    var selectedCustomerBalance by remember { mutableStateOf(0L) }
+    LaunchedEffect(selectedCustomerId, cart.isEmpty()) {
+        selectedCustomerBalance = selectedCustomerId?.let {
+            runCatching { viewModel.customerDebt(it) }.getOrDefault(0L)
+        } ?: 0L
+    }
+    val customerCreditMinor =
+        (-selectedCustomerBalance).coerceAtLeast(0L)
     val paidMinor = MoneyMath.parse(paidText, baseCurrency.digits) ?: 0L
     val changeMinor = SaleCalculator.change(paidMinor, totalMinor)
     val remainingMinor = (totalMinor - paidMinor).coerceAtLeast(0L)
@@ -416,6 +433,12 @@ fun CashierScreen(
             }
             if (method == "credit" && parsedPaid > totalMinor) {
                 message = tr("الدفعة الأولى أكبر من الإجمالي — راجع المبلغ")
+                return@completeSale
+            }
+            if (method == "transfer" && parsedPaid > totalMinor) {
+                // Transfer excess is not change and must not
+                // silently vanish.
+                message = tr("مبلغ التحويل أكبر من الإجمالي — راجع المبلغ، الزيادة لا تُحفظ")
                 return@completeSale
             }
         }
@@ -473,11 +496,20 @@ fun CashierScreen(
         val cashPaidAmount = when (method) {
             "cash" -> minOf(paidAmount, totalMinor)
             "transfer" -> 0L
-            "credit" -> paidAmount
+            "credit" -> if (creditFirstMethod == "transfer") {
+                0L
+            } else {
+                paidAmount
+            }
             else -> splitCashMinor
         }
         val transferPaidAmount = when (method) {
             "transfer" -> minOf(paidAmount, totalMinor)
+            "credit" -> if (creditFirstMethod == "transfer") {
+                paidAmount
+            } else {
+                0L
+            }
             "split" -> splitTransferMinor
             else -> 0L
         }
@@ -697,6 +729,11 @@ fun CashierScreen(
                             )
                         },
                         onMethodChange = { method = it },
+                        creditFirstMethod = creditFirstMethod,
+                        onCreditFirstMethodChange = {
+                            creditFirstMethod = it
+                        },
+                        customerCreditMinor = customerCreditMinor,
                         onPaidChange = { paidText = sanitizeMoneyInput(it) },
                         onSplitCashChange = { splitCashText = sanitizeMoneyInput(it) },
                         onSplitTransferChange = { splitTransferText = sanitizeMoneyInput(it) },
@@ -825,6 +862,11 @@ fun CashierScreen(
                         )
                     },
                     onMethodChange = { method = it },
+                    creditFirstMethod = creditFirstMethod,
+                    onCreditFirstMethodChange = {
+                        creditFirstMethod = it
+                    },
+                    customerCreditMinor = customerCreditMinor,
                     onPaidChange = { paidText = sanitizeMoneyInput(it) },
                     onSplitCashChange = { splitCashText = sanitizeMoneyInput(it) },
                     onSplitTransferChange = { splitTransferText = sanitizeMoneyInput(it) },
@@ -907,12 +949,22 @@ fun CashierScreen(
             if (code.isEmpty() || manualBarcodeSubmitting) return
             manualBarcodeSubmitting = true
             manualBarcodeError = null
-            viewModel.addScannedToCart(code) { added ->
+            viewModel.addScannedToCart(code) { result ->
                 manualBarcodeSubmitting = false
-                if (added) {
-                    closeManualBarcode()
-                } else {
-                    manualBarcodeError = trf("لا يوجد منتج بالباركود %s", code)
+                when (result) {
+                    CartAddResult.ADDED,
+                    CartAddResult.NEEDS_CHOICE,
+                    CartAddResult.EXPIRED_CONFIRMATION ->
+                        closeManualBarcode()
+                    CartAddResult.OUT_OF_STOCK ->
+                        manualBarcodeError =
+                            tr("نفد مخزون هذا المنتج — لم تتم إضافته للسلة")
+                    CartAddResult.NOT_FOUND ->
+                        manualBarcodeError =
+                            trf("لا يوجد منتج بالباركود %s", code)
+                    CartAddResult.ERROR ->
+                        manualBarcodeError =
+                            tr("تعذّرت قراءة الباركود — حاول مجدداً")
                 }
             }
         }
@@ -1012,6 +1064,42 @@ fun CashierScreen(
         )
     }
 
+    // Expired product: explicit confirmation before it can enter
+    // the cart (tap, scan, variant, scale or held-cart resume).
+    pendingExpiredProduct?.let { product ->
+        AlertDialog(
+            shape = RoundedCornerShape(MzRadius.xl),
+            onDismissRequest = { viewModel.cancelExpiredAdd() },
+            title = { Text(tr("منتج منتهي الصلاحية")) },
+            text = {
+                Text(
+                    trf(
+                        "المنتج \"%s\" منتهي الصلاحية (%s). هل تريد إضافته للسلة رغم الانتهاء؟",
+                        product.name,
+                        product.expiryDate?.let { Expiry.format(it) } ?: ""
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.confirmExpiredAdd() },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        tr("إضافة رغم الانتهاء"),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.cancelExpiredAdd() },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text(tr("إلغاء")) }
+            }
+        )
+    }
+
     // Weight entry for sold-by-weight products (v1.9.0).
     pendingWeightProduct?.let { product ->
         WeightEntryDialog(
@@ -1024,9 +1112,14 @@ fun CashierScreen(
     }
 
     if (showHoldDialog) {
+        var holdSaving by remember { mutableStateOf(false) }
+        val holdLosesConfiguration = cart.any {
+            it.variant != null || it.addons.isNotEmpty() ||
+                it.weightGrams > 0 || it.linePriceMinor != null
+        } || appliedPromo != null
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
-            onDismissRequest = { showHoldDialog = false },
+            onDismissRequest = { if (!holdSaving) showHoldDialog = false },
             title = {
                 Text(tr("تعليق الفاتورة"), modifier = Modifier.fillMaxWidth())
             },
@@ -1037,6 +1130,15 @@ fun CashierScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (holdLosesConfiguration) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            tr("تنبيه قبل التعليق: نوع المنتج والإضافات والوزن وكود الخصم لا تُحفظ في الفاتورة المعلّقة — ستعود الأصناف عادية وستحتاج إعادة اختيار التهيئة عند الاسترجاع."),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     AppTextField(
                         value = holdLabelText,
@@ -1051,28 +1153,43 @@ fun CashierScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.holdCurrentCart(
-                        holdLabelText.trim(),
-                        selectedCustomerId
-                    )
-                    holdLabelText = ""
-                    paidText = ""
-                    splitCashText = ""
-                    splitTransferText = ""
-                    splitCreditText = ""
-                    discountText = ""
-                    redeemPointsText = ""
-                    selectedCustomerId = null
-                    message = null
-                    showHoldDialog = false
-                    showCheckout = false
-                }) {
+                TextButton(
+                    enabled = !holdSaving,
+                    onClick = {
+                        // Clear customer/payment and close ONLY
+                        // after the hold is confirmed saved.
+                        holdSaving = true
+                        viewModel.holdCurrentCart(
+                            holdLabelText.trim(),
+                            selectedCustomerId
+                        ) { success ->
+                            holdSaving = false
+                            if (success) {
+                                holdLabelText = ""
+                                paidText = ""
+                                splitCashText = ""
+                                splitTransferText = ""
+                                splitCreditText = ""
+                                discountText = ""
+                                redeemPointsText = ""
+                                selectedCustomerId = null
+                                message = null
+                                showHoldDialog = false
+                                showCheckout = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("تعليق"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showHoldDialog = false }) {
+                TextButton(
+                    enabled = !holdSaving,
+                    onClick = { showHoldDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("إلغاء"))
                 }
             }
@@ -1208,18 +1325,25 @@ fun CashierScreen(
                                             if (cart.isNotEmpty()) {
                                                 pendingResume = held
                                             } else {
+                                                // Clear payment /
+                                                // customer and close
+                                                // only on success; a
+                                                // failure keeps the
+                                                // current selection.
                                                 viewModel.resumeHeldCart(held) {
-                                                    customerId ->
-                                                    selectedCustomerId = customerId
-                                                    redeemPointsText = ""
-
+                                                    success, customerId ->
+                                                    if (success) {
+                                                        selectedCustomerId =
+                                                            customerId
+                                                        redeemPointsText = ""
+                                                        paidText = ""
+                                                        splitCashText = ""
+                                                        splitTransferText = ""
+                                                        splitCreditText = ""
+                                                        message = null
+                                                        showHeldList = false
+                                                    }
                                                 }
-                                                paidText = ""
-                                                splitCashText = ""
-                                                splitTransferText = ""
-                                                splitCreditText = ""
-                                                message = null
-                                                showHeldList = false
                                             }
                                             },
                                             modifier = Modifier
@@ -1280,17 +1404,18 @@ fun CashierScreen(
             confirmButton = {
                 TextButton(onClick = {
                     pendingResume = null
-                    viewModel.resumeHeldCart(held) { customerId ->
-                        selectedCustomerId = customerId
-                        redeemPointsText = ""
-
+                    viewModel.resumeHeldCart(held) { success, customerId ->
+                        if (success) {
+                            selectedCustomerId = customerId
+                            redeemPointsText = ""
+                            paidText = ""
+                            splitCashText = ""
+                            splitTransferText = ""
+                            splitCreditText = ""
+                            message = null
+                            showHeldList = false
+                        }
                     }
-                    paidText = ""
-                    splitCashText = ""
-                    splitTransferText = ""
-                    splitCreditText = ""
-                    message = null
-                    showHeldList = false
                 }) {
                     Text(tr("استبدال واسترجاع"))
                 }
@@ -1684,7 +1809,7 @@ fun CashierScreen(
                     var showUndoConfirm by remember {
                         mutableStateOf(false)
                     }
-                    if (invoicePrintSale != null) {
+                    if (invoicePrintSale != null && isManagerUser) {
                         TextButton(
                             onClick = { showUndoConfirm = true },
                             modifier = Modifier
@@ -1711,11 +1836,14 @@ fun CashierScreen(
                             confirmButton = {
                                 TextButton(
                                     onClick = {
-                                        showUndoConfirm = false
                                         invoicePrintSale?.let { sale ->
-                                            viewModel.voidSale(sale)
+                                            viewModel.voidSale(sale) { success ->
+                                                if (success) {
+                                                    showUndoConfirm = false
+                                                    dismissInvoice()
+                                                }
+                                            }
                                         }
-                                        dismissInvoice()
                                     }
                                 ) {
                                     Text(tr("تراجع"))
@@ -1783,7 +1911,7 @@ private fun ProductsPane(
     // products show; drag the handle down (or tap it) to expand,
     // drag up to fold. Search + scanner always stay visible.
     var headerExpanded by rememberSaveable { mutableStateOf(false) }
-    val showExtras = headerExpanded && !shortHeight
+    val showExtras = headerExpanded
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.padding(
@@ -1805,7 +1933,7 @@ private fun ProductsPane(
                         Box(contentAlignment = Alignment.Center) {
                             IconButton(
                                 onClick = onShowHeldList,
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     Icons.Filled.PauseCircle,
@@ -1848,7 +1976,7 @@ private fun ProductsPane(
                         }
                         IconButton(
                             onClick = onOpenCalculator,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Calculate,
@@ -1900,13 +2028,40 @@ private fun ProductsPane(
                     modifier = Modifier.weight(1f),
                     compact = true
                 )
+                if (shortHeight) {
+                    // Short landscape: manual barcode and held
+                    // invoices stay reachable even with the tools
+                    // curtain folded.
+                    IconButton(
+                        onClick = onShowHeldList,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.PauseCircle,
+                            contentDescription = tr("الفواتير المعلّقة"),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onManualBarcode,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Keyboard,
+                            contentDescription = tr("إدخال الباركود يدوياً"),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(MzRadius.lg),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(MzRadius.lg))
                         .clickable { onShowScanner() }
                 ) {
@@ -1928,7 +2083,7 @@ private fun ProductsPane(
             Spacer(modifier = Modifier.height(2.dp))
             TextButton(
                 onClick = onManualBarcode,
-                modifier = Modifier.heightIn(min = 36.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Icon(
                     Icons.Filled.QrCodeScanner,
@@ -1968,7 +2123,7 @@ private fun ProductsPane(
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 34.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(MzRadius.pill))
                     .clickable { headerExpanded = !headerExpanded }
                     .pointerInput(Unit) {
@@ -2105,6 +2260,9 @@ private fun CheckoutContent(
     onRemovePromo: () -> Unit,
     onDiscountChange: (String) -> Unit,
     onMethodChange: (String) -> Unit,
+    creditFirstMethod: String = "cash",
+    onCreditFirstMethodChange: (String) -> Unit = {},
+    customerCreditMinor: Long = 0L,
     onPaidChange: (String) -> Unit,
     onSplitCashChange: (String) -> Unit,
     onSplitTransferChange: (String) -> Unit,
@@ -2675,6 +2833,18 @@ private fun CheckoutContent(
                     Text(tr("إلغاء اختيار العميل"))
                 }
             }
+            if (selectedCustomerId != null && customerCreditMinor > 0L) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    trf(
+                        "رصيد لصالح العميل (%s) — يُخصم تلقائياً من دينه عند البيع بالدين",
+                        MoneyMath.format(customerCreditMinor, baseCurrency)
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = readableSemanticColor(MzColors.Success),
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         if (method == "split") {
@@ -2806,6 +2976,30 @@ private fun CheckoutContent(
                 }
             }
         } else {
+        if (method == "credit") {
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                tr("طريقة الدفعة الأولى"),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = creditFirstMethod != "transfer",
+                    onClick = { onCreditFirstMethodChange("cash") },
+                    label = { Text(tr("نقداً")) }
+                )
+                FilterChip(
+                    shape = RoundedCornerShape(MzRadius.pill),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = creditFirstMethod == "transfer",
+                    onClick = { onCreditFirstMethodChange("transfer") },
+                    label = { Text(tr("تحويل")) }
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(14.dp))
         AppTextField(
             value = paidText,
@@ -2815,7 +3009,13 @@ private fun CheckoutContent(
             } else {
                 trf("المستلم من العميل (%s)", baseCurrency.displaySymbol())
             },
-            placeholder = MoneyMath.formatPlain(totalMinor, baseCurrency.digits),
+            // Credit: blank means a zero first payment (all debt),
+            // unlike cash/transfer where blank means paid in full.
+            placeholder = if (method == "credit") {
+                tr("0 — فارغ يعني صفر")
+            } else {
+                MoneyMath.formatPlain(totalMinor, baseCurrency.digits)
+            },
             leadingIcon = Icons.Filled.Payments,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
@@ -2884,6 +3084,9 @@ private fun CheckoutContent(
                     Text(
                         when {
                             isChange -> tr("الباقي للعميل")
+                            method == "transfer" &&
+                                paidMinor > totalMinor ->
+                                tr("التحويل أكبر من الإجمالي — الزيادة لا تُحفظ")
                             method == "credit" -> tr("المتبقي ديناً على العميل")
                             else -> tr("المتبقي على العميل")
                         },
@@ -2891,7 +3094,13 @@ private fun CheckoutContent(
                         modifier = Modifier.weight(1f)
                     )
                     MoneyText(
-                        minor = if (isChange) changeMinor else remainingMinor,
+                        minor = when {
+                            isChange -> changeMinor
+                            method == "transfer" &&
+                                paidMinor > totalMinor ->
+                                paidMinor - totalMinor
+                            else -> remainingMinor
+                        },
                         currency = baseCurrency,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 2,
@@ -3058,7 +3267,7 @@ private fun ProductGridCard(
         enabled = true,
         modifier = Modifier
             .fillMaxWidth()
-            .height(168.dp)
+            .heightIn(min = 168.dp)
             .alpha(if (outOfStock) 0.72f else 1f),
         shape = RoundedCornerShape(MzRadius.lg),
         colors = CardDefaults.cardColors(
@@ -3084,7 +3293,12 @@ private fun ProductGridCard(
             }
         )
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 148.dp)
+                .padding(10.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3146,6 +3360,26 @@ private fun ProductGridCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val expiryStatus = Expiry.status(
+                product.expiryDate, System.currentTimeMillis()
+            )
+            if (expiryStatus == Expiry.Status.EXPIRED ||
+                expiryStatus == Expiry.Status.EXPIRING_SOON
+            ) {
+                Spacer(modifier = Modifier.height(4.dp))
+                StatusPill(
+                    text = if (expiryStatus == Expiry.Status.EXPIRED) {
+                        tr("منتهي الصلاحية")
+                    } else {
+                        tr("ينتهي قريباً")
+                    },
+                    color = if (expiryStatus == Expiry.Status.EXPIRED) {
+                        MzColors.Danger
+                    } else {
+                        MzColors.Warning
+                    }
+                )
+            }
             Spacer(modifier = Modifier.height(7.dp))
             if (product.soldByWeight) {
                 Text(
@@ -3247,7 +3481,7 @@ private fun ProductGridCard(
                 } else {
                     MaterialTheme.colorScheme.onPrimary
                 },
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -3282,7 +3516,7 @@ private fun CartSummaryBar(
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(MzRadius.md))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center

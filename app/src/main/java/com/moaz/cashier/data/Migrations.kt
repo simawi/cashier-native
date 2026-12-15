@@ -22,6 +22,26 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *  - v6: product expiry dates, customer loyalty points (balance,
  *        sale earn/redeem, return claw-back), shop-membership
  *        ownerUid on users, and stocktake sessions (v1.10.15).
+ *  - v7: expense/purchase payment method columns (v1.14.3).
+ *  - v8: no table-shape change. The 22 columns added by earlier
+ *        ALTER TABLE ... DEFAULT migrations now also carry a
+ *        matching @ColumnInfo(defaultValue = ...) in Entities.kt
+ *        (v1.15.0). Those annotations change Room's identity
+ *        hash even though no table changes, so the database
+ *        version is bumped with the no-op MIGRATION_7_8 below;
+ *        shipping the annotations at version 7 would fail
+ *        Room's identity check on existing installs.
+ *
+ * NOTE (verify before an in-place-upgrade release): a database
+ * fresh-created before v8 has no SQL DEFAULT on those 22 columns
+ * in its stored schema (only columns added by ALTER TABLE carry
+ * one), while a fresh v8 install and a database migrated up
+ * from v1 do. Room's post-migration TableInfo validation
+ * compares defaultValue, so an upgrade from a fresh-created
+ * v7 (or earlier) database must be tested on a real install;
+ * if validation rejects it, MIGRATION_7_8 must recreate the
+ * nine affected tables with the defaults instead of staying
+ * a no-op.
  */
 
 /** Seed rows for the currencies table (rates are editable defaults). */
@@ -460,5 +480,21 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
             "ALTER TABLE purchases ADD COLUMN paidMethod " +
                 "TEXT NOT NULL DEFAULT 'cash'"
         )
+    }
+}
+
+/**
+ * v8 (v1.15.0): no-op. No table shape changes — the 22 columns
+ * added by earlier ALTER TABLE ... DEFAULT migrations gained a
+ * matching @ColumnInfo(defaultValue = ...) in Entities.kt, which
+ * changes Room's identity hash. Bumping the version with this
+ * empty migration lets Room run its upgrade path and store the
+ * new identity instead of failing the identity check at
+ * version 7 on existing installs. See the header NOTE about
+ * verifying an upgrade from a fresh-created pre-v8 database.
+ */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Intentionally empty: schema shape is unchanged.
     }
 }

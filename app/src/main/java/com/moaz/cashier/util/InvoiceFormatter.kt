@@ -34,6 +34,42 @@ object InvoiceFormatter {
         else -> method
     }
 
+    /**
+     * Currency a sale's amounts must be printed in: the sale's own
+     * [Sale.currencyCode] (the base currency when it was rung),
+     * never silently relabelled with today's base currency on a
+     * reprint. When it differs from [passed], symbol/digits come
+     * from the world catalog (JPY 0 digits, KWD 3, ...); an
+     * unknown code prints as its own symbol with the passed
+     * digits rather than a wrong currency's symbol.
+     */
+    fun currencyForSale(
+        passed: CurrencyInfo,
+        sale: Sale
+    ): CurrencyInfo {
+        val code = sale.currencyCode.trim().uppercase()
+        if (code.isBlank() || code == passed.code.uppercase()) {
+            return passed
+        }
+        val option = com.moaz.cashier.ui.WorldCatalog.currencies
+            .firstOrNull { it.code == code }
+        return if (option != null) {
+            CurrencyInfo(
+                code = option.code,
+                nameAr = option.nameAr,
+                symbol = option.symbolAr,
+                digits = option.digits.coerceIn(0, 3),
+                rateMicros = passed.rateMicros,
+                isBase = false
+            )
+        } else {
+            passed.copy(
+                code = code, nameAr = code, symbol = code,
+                isBase = false
+            )
+        }
+    }
+
     /** Weight in kilograms with gram precision, e.g. 1250 -> "1.250". */
     fun formatWeightKg(weightGrams: Int): String {
         val sign = if (weightGrams < 0) "-" else ""
@@ -52,7 +88,9 @@ object InvoiceFormatter {
         customerName: String?,
         customerPointsBalance: Long? = null
     ): String {
-        fun money(minor: Long): String = MoneyMath.format(minor, currency)
+        val saleCurrency = currencyForSale(currency, sale)
+        fun money(minor: Long): String =
+            MoneyMath.format(minor, saleCurrency)
         // Per-call formatter (SimpleDateFormat is not thread-safe)
         // with Locale.US so digits stay Latin in both languages.
         val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
@@ -69,6 +107,12 @@ object InvoiceFormatter {
 
         val sb = StringBuilder()
         sb.appendLine(RULE)
+        if (sale.voided) {
+            // Prominent void banner: a cancelled invoice must
+            // never print/share looking like a valid one.
+            sb.appendLine("*** " + tr("ملغاة") + " / VOID ***")
+            sb.appendLine(RULE)
+        }
         sb.appendLine(shopName)
         if (phone.isNotBlank()) {
             sb.appendRows(listOf(tr("هاتف") to phone))

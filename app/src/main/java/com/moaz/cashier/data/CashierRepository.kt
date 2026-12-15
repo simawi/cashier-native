@@ -6,6 +6,8 @@ import com.moaz.cashier.money.SaleCalculator
 import com.moaz.cashier.sync.JsonUtil
 import com.moaz.cashier.sync.SyncEngine
 import com.moaz.cashier.sync.SyncResult
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
 import com.moaz.cashier.util.ImportReport
 import com.moaz.cashier.util.ImportedProduct
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +48,28 @@ class CashierRepository(private val db: AppDatabase) {
 
     private suspend fun enqueueDelete(entityType: String, entityId: Long) =
         enqueue(entityType, entityId, SyncOps.DELETE, JsonUtil.obj(listOf("id" to entityId)))
+
+    /** round(amount * numerator / denominator), half-up, saturating. */
+    private fun proportionalCost(
+        amountMinor: Long,
+        numerator: Long,
+        denominator: Long
+    ): Long {
+        if (amountMinor <= 0L || numerator <= 0L || denominator <= 0L) {
+            return 0L
+        }
+        val exact = java.math.BigDecimal(amountMinor)
+            .multiply(java.math.BigDecimal(numerator))
+            .divide(
+                java.math.BigDecimal(denominator), 0,
+                java.math.RoundingMode.HALF_UP
+            )
+        return try {
+            exact.longValueExact()
+        } catch (e: ArithmeticException) {
+            Long.MAX_VALUE
+        }
+    }
 
     val pendingSyncCount: Flow<Int> = db.syncQueueDao().pendingCount()
 
@@ -102,10 +126,30 @@ class CashierRepository(private val db: AppDatabase) {
         return id
     }
 
-    /** Deletes a product with its variants and add-ons (all queued). */
-    suspend fun deleteProduct(product: Product) {
+    /**
+     * Deletes a product with its variants and add-ons (all queued).
+     * A product (or any of its variants) still holding stock is
+     * refused unless [confirmedWithStock] — the UI sets that only
+     * after an explicit confirmation naming the stock that will
+     * be lost, so inventory can never vanish on a stray tap.
+     */
+    suspend fun deleteProduct(
+        product: Product,
+        confirmedWithStock: Boolean = false
+    ) {
         db.withTransaction {
+            val stored = db.productDao().getById(product.id)
+                ?: return@withTransaction
             val variants = db.variantDao().getByProductOnce(product.id)
+            val stockUnits = stored.stock.coerceAtLeast(0).toLong() +
+                variants.sumOf { it.stock.coerceAtLeast(0).toLong() }
+            if (stockUnits > 0L && !confirmedWithStock) {
+                throw IllegalStateException(
+                    "لا يمكن حذف منتج لديه مخزون (%s وحدة) — " +
+                        "صفّر المخزون أولاً أو أكّد الحذف مع المخزون" +
+                        "\u0001" + stockUnits
+                )
+            }
             val addons = db.addonDao().getByProductOnce(product.id)
             db.variantDao().deleteByProduct(product.id)
             db.addonDao().deleteByProduct(product.id)
@@ -158,9 +202,18 @@ class CashierRepository(private val db: AppDatabase) {
         db.withTransaction {
             val stored = db.customerDao().getById(customer.id)
                 ?: return@withTransaction
-            if (customerDebt(stored.id) > 0L) {
+            val balance = customerDebt(stored.id)
+            if (balance > 0L) {
                 throw IllegalStateException(
                     "لا يمكن حذف عميل عليه دين مستحق — سدّد الدين أولاً"
+                )
+            }
+            if (balance < 0L) {
+                // A credit balance is the customer's money held by
+                // the shop; deleting the customer would lose it.
+                throw IllegalStateException(
+                    "لا يمكن حذف عميل له رصيد دائن لصالحه — " +
+                        "سوِّ الرصيد أولاً حتى لا يضيع"
                 )
             }
             if (stored.loyaltyPoints > 0L) {
@@ -175,13 +228,23 @@ class CashierRepository(private val db: AppDatabase) {
 
     suspend fun getCustomer(id: Long): Customer? = db.customerDao().getById(id)
 
+    /**
+     * Signed customer balance in minor units: positive = debt the
+     * customer owes, negative = credit balance in the customer's
+     * favour (advance payment / overpayment), zero = settled.
+     * The credit part is real money the shop holds: it shows in
+     * the UI, blocks customer deletion, and is applied
+     * automatically against the customer's next credit sale
+     * (payments keep offsetting later credit in this same sum).
+     * Callers that need "debt owed" only must coerceAtLeast(0).
+     */
     suspend fun customerDebt(customerId: Long): Long {
         val credit = db.saleDao().creditBalanceForCustomer(customerId)
         val paid = db.paymentDao().totalByCustomer(customerId)
         val debtReturns = db.saleReturnDao().getAllOnce()
             .filter { it.customerId == customerId && it.refundMethod == "debt" }
             .sumOf { it.totalMinor }
-        return SaleCalculator.debtAfterPayment(credit, paid + debtReturns)
+        return SaleCalculator.signedDebt(credit, paid + debtReturns)
     }
 
     /** Total outstanding customer debt across all customers (minor units). */
@@ -228,10 +291,10 @@ class CashierRepository(private val db: AppDatabase) {
                     "اختر العميل أولاً — الدفعة بلا مرجع عميل صالح"
                 )
             }
-            // Overpayment is allowed (v1.14.3): customerDebt() floors
-            // at zero, so any excess stays as a credit balance in the
-            // customer's favour and is applied automatically to
-            // their next credit sale.
+            // Overpayment / advance payment is allowed: the excess
+            // stays as a signed credit balance in the customer's
+            // favour (customerDebt() goes negative) and is applied
+            // automatically to their next credit sale.
             id = db.paymentDao().upsert(payment)
             enqueueUpsert("payments", id, paymentPayload(payment.copy(id = id)))
         }
@@ -415,6 +478,27 @@ class CashierRepository(private val db: AppDatabase) {
                 }
             }
 
+            // A transfer overpayment is never stored as change
+            // (only cash overpayment is), so refuse it explicitly
+            // instead of silently clamping it away. This mirrors
+            // the checkout/ViewModel guard for direct callers.
+            val cashForTransferCheck = when {
+                cashPaidMinor >= 0 -> cashPaidMinor.coerceIn(0L, total)
+                else -> 0L
+            }
+            val requestedTransfer = when {
+                cashPaidMinor >= 0 -> transferPaidMinor
+                paymentMethod == "transfer" -> paidMinor
+                else -> 0L
+            }
+            if (requestedTransfer < 0L ||
+                requestedTransfer > total - cashForTransferCheck
+            ) {
+                throw IllegalStateException(
+                    "مبلغ التحويل أكبر من الإجمالي — راجع المبلغ، الزيادة لا تُحفظ"
+                )
+            }
+
             // Split payment (v1.6.0): cash + transfer + credit must
             // cover the total. Legacy single-method calls derive the
             // split from paymentMethod + paidMinor.
@@ -465,18 +549,21 @@ class CashierRepository(private val db: AppDatabase) {
                     priceMinor = line.unitPriceMinor,
                     costMinor = when {
                         // Weighed line: cost scales with grams
-                        // (product cost is per kg).
-                        line.isWeightLine ->
-                            (line.product.costMinor * line.weightGrams +
-                                500) / 1000
+                        // (product cost is per kg). BigDecimal so a
+                        // huge cost/weight cannot overflow-wrap.
+                        line.isWeightLine -> proportionalCost(
+                            line.product.costMinor,
+                            line.weightGrams.toLong(), 1000L
+                        )
                         // Scale price-mode: proportional cost from the
                         // embedded price, never a full kilogram.
                         line.isScalePriceLine ->
                             if (line.product.priceMinor > 0L) {
-                                (line.unitPriceMinor *
-                                    line.product.costMinor +
-                                    line.product.priceMinor / 2) /
+                                proportionalCost(
+                                    line.product.costMinor,
+                                    line.unitPriceMinor,
                                     line.product.priceMinor
+                                )
                             } else {
                                 0L
                             }
@@ -1257,6 +1344,11 @@ class CashierRepository(private val db: AppDatabase) {
         createdByName: String,
         shiftId: Long?
     ): Long {
+        if (refundMethod != "cash" && refundMethod != "transfer" &&
+            refundMethod != "debt"
+        ) {
+            throw IllegalStateException("طريقة رد غير صالحة")
+        }
         var returnId = -1L
         db.withTransaction {
             val freshSale = db.saleDao().getById(sale.id)
@@ -1300,20 +1392,31 @@ class CashierRepository(private val db: AppDatabase) {
             // as two rows (debt + cash) whose totals sum to [total],
             // so debt math, drawer cash and reports stay exact with
             // no schema change. Items attach to the first row.
+            // Signed balance: a customer already in credit has no
+            // debt for a "debt" refund to reduce.
             val debtPortion = if (
                 refundMethod == "debt" && freshSale.customerId != null
             ) {
-                total.coerceAtMost(customerDebt(freshSale.customerId))
+                total.coerceAtMost(
+                    customerDebt(freshSale.customerId).coerceAtLeast(0L)
+                )
             } else {
                 0L
             }
-            val cashPortion = total - debtPortion
+            val remainderPortion = total - debtPortion
+            // The chosen method is stored as-is ("transfer" stays
+            // transfer, never silently cash); only the remainder
+            // of a debt refund beyond the actual debt is handed
+            // back in cash, as the UI states.
             val portions = when {
                 total <= 0L -> listOf(refundMethod to total)
-                debtPortion > 0L && cashPortion > 0L ->
-                    listOf("debt" to debtPortion, "cash" to cashPortion)
+                debtPortion > 0L && remainderPortion > 0L ->
+                    listOf(
+                        "debt" to debtPortion,
+                        "cash" to remainderPortion
+                    )
                 debtPortion > 0L -> listOf("debt" to debtPortion)
-                else -> listOf("cash" to cashPortion)
+                else -> listOf(refundMethod to remainderPortion)
             }
             // Loyalty adjustment for this return: earned points are
             // clawed back and redeemed points given back, both
@@ -1323,20 +1426,52 @@ class CashierRepository(private val db: AppDatabase) {
             // on the first return row only when the refund splits.
             val previousReturnRows =
                 db.saleReturnDao().getBySale(freshSale.id)
-            val loyaltyDeducted = LoyaltyMath.proportionalAdjustment(
-                originalPoints = freshSale.loyaltyPointsEarned,
-                saleTotalMinor = freshSale.totalMinor,
-                cumulativeReturnedMinor = previousReturns + total,
-                alreadyAdjusted = previousReturnRows
-                    .sumOf { it.loyaltyPointsDeducted }
-            )
-            val loyaltyRestored = LoyaltyMath.proportionalAdjustment(
-                originalPoints = freshSale.loyaltyPointsRedeemed,
-                saleTotalMinor = freshSale.totalMinor,
-                cumulativeReturnedMinor = previousReturns + total,
-                alreadyAdjusted = previousReturnRows
-                    .sumOf { it.loyaltyPointsRestored }
-            )
+            // Zero-total sale (100% discount, or points covered it
+            // all): the money share is 0/0, so redeemed points
+            // would never come back. Fall back to the returned
+            // gross-value share of the subtotal, then to the
+            // returned-quantity share when even that is zero, so a
+            // full return restores exactly the redeemed points
+            // once and partial returns restore their share.
+            val loyaltyShare: Pair<Long, Long> =
+                if (freshSale.totalMinor > 0L) {
+                    (previousReturns + total) to freshSale.totalMinor
+                } else if (freshSale.subtotalMinor > 0L) {
+                    val previousGross = previousReturnRows.sumOf { row ->
+                        db.saleReturnDao().getItems(row.id).sumOf { item ->
+                            SaleCalculator.lineTotal(
+                                item.priceMinor, item.quantity
+                            )
+                        }
+                    }
+                    (previousGross + gross) to freshSale.subtotalMinor
+                } else {
+                    val soldQty = db.saleDao()
+                        .getItemsForSale(freshSale.id)
+                        .sumOf { it.quantity.toLong() }
+                    val previousQty = previousReturnRows.sumOf { row ->
+                        db.saleReturnDao().getItems(row.id)
+                            .sumOf { it.quantity.toLong() }
+                    }
+                    val currentQty = valid.sumOf { it.second.toLong() }
+                    (previousQty + currentQty) to soldQty
+                }
+            val loyaltyDeducted = LoyaltyMath
+                .proportionalAdjustmentByShare(
+                    originalPoints = freshSale.loyaltyPointsEarned,
+                    cumulativeNumerator = loyaltyShare.first,
+                    denominator = loyaltyShare.second,
+                    alreadyAdjusted = previousReturnRows
+                        .sumOf { it.loyaltyPointsDeducted }
+                )
+            val loyaltyRestored = LoyaltyMath
+                .proportionalAdjustmentByShare(
+                    originalPoints = freshSale.loyaltyPointsRedeemed,
+                    cumulativeNumerator = loyaltyShare.first,
+                    denominator = loyaltyShare.second,
+                    alreadyAdjusted = previousReturnRows
+                        .sumOf { it.loyaltyPointsRestored }
+                )
             val portionIds = mutableListOf<Long>()
             portions.forEachIndexed { index, (method, amount) ->
                 portionIds += db.saleReturnDao().insert(
@@ -1447,25 +1582,74 @@ class CashierRepository(private val db: AppDatabase) {
     fun cashMovements(shiftId: Long): Flow<List<CashMovement>> =
         db.cashMovementDao().getByShift(shiftId)
 
-    suspend fun openShift(user: User, openingCashMinor: Long): Long {
+    /** Result of opening a shift: [created] false = already open. */
+    data class OpenShiftResult(
+        val shiftId: Long,
+        val created: Boolean,
+        val openingCashMinor: Long
+    )
+
+    suspend fun openShift(
+        user: User,
+        openingCashMinor: Long
+    ): OpenShiftResult {
         // Check + insert in one transaction: a double tap / race can
-        // never open two shifts for the same user.
-        var id = -1L
+        // never open two shifts for the same user. An already-open
+        // shift is returned as-is (created = false) so the caller
+        // never announces a fresh opening with the new amount —
+        // the stored opening cash is the one that counts.
+        lateinit var result: OpenShiftResult
         db.withTransaction {
             val existing = db.shiftDao().openShiftForUserOnce(user.uid)
-            id = existing?.id ?: db.shiftDao().insert(
-                Shift(
-                    userUid = user.uid,
-                    userName = user.name,
-                    openingCashMinor = openingCashMinor.coerceAtLeast(0L)
+            result = if (existing != null) {
+                OpenShiftResult(
+                    existing.id, false, existing.openingCashMinor
                 )
-            )
+            } else {
+                val opening = openingCashMinor.coerceAtLeast(0L)
+                OpenShiftResult(
+                    db.shiftDao().insert(
+                        Shift(
+                            userUid = user.uid,
+                            userName = user.name,
+                            openingCashMinor = opening
+                        )
+                    ),
+                    true,
+                    opening
+                )
+            }
         }
-        return id
+        return result
     }
 
-    suspend fun addCashMovement(movement: CashMovement): Long =
-        db.cashMovementDao().insert(movement)
+    suspend fun addCashMovement(movement: CashMovement): Long {
+        // Repository is the last line: a cash movement must carry
+        // a positive amount, a known direction, a stated reason,
+        // and belong to a shift that is still open.
+        if (movement.amountMinor <= 0L) {
+            throw IllegalStateException(
+                "أدخل مبلغاً صحيحاً أكبر من صفر"
+            )
+        }
+        if (movement.type != "in" && movement.type != "out") {
+            throw IllegalStateException("نوع حركة الكاش غير صالح")
+        }
+        if (movement.reason.isBlank()) {
+            throw IllegalStateException(
+                "اكتب سبب حركة الكاش"
+            )
+        }
+        val shift = db.shiftDao().getById(movement.shiftId)
+        if (shift == null || shift.closedAt != null) {
+            throw IllegalStateException(
+                "الوردية غير مفتوحة — افتح وردية أولاً"
+            )
+        }
+        return db.cashMovementDao().insert(
+            movement.copy(reason = movement.reason.trim())
+        )
+    }
 
     /** Drawer math for one shift, all minor units. */
     data class ShiftSummary(
@@ -1644,6 +1828,9 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun productByBarcode(barcode: String): Product? =
         db.productDao().getByBarcode(barcode.trim())
 
+    suspend fun productById(id: Long): Product? =
+        db.productDao().getById(id)
+
     // ---- Stocktake / inventory count (v1.10.15) ----
     val stocktakes: Flow<List<Stocktake>> = db.stocktakeDao().getAll()
 
@@ -1704,15 +1891,24 @@ class CashierRepository(private val db: AppDatabase) {
             // cloud DELETE (v1.14.3): employees may upsert stocktake
             // items but Firestore rules deny them DELETE, and one
             // denied delete used to poison the whole sync queue.
-            // Products dropped from the count keep their row with
-            // counted = expected (zero variance), so nothing is
-            // deleted locally or in the cloud.
+            // Products dropped from the count keep their row (no
+            // cloud DELETE, see above) but marked NOT COUNTED:
+            // countedQty = -1 (and expectedQty = -1 so variance
+            // stays 0 for apply/accounting). The UI shows them as
+            // «غير معدود» instead of pretending they were counted
+            // and matched. No schema change: -1 is impossible for
+            // a real count, which is validated non-negative.
             val oldItems = db.stocktakeDao().getItems(sessionId)
             val oldByProduct = oldItems.associateBy { it.productId }
             val countedProductIds = counts.keys
             val dropped = oldItems
-                .filter { it.productId !in countedProductIds }
-                .map { it.copy(countedQty = it.expectedQty) }
+                .filter {
+                    it.productId !in countedProductIds &&
+                        it.countedQty >= 0
+                }
+                .map {
+                    it.copy(countedQty = -1, expectedQty = -1)
+                }
             val items = counts.entries.mapNotNull { (productId, counted) ->
                 val product = db.productDao().getById(productId)
                     ?: return@mapNotNull null
@@ -1724,8 +1920,11 @@ class CashierRepository(private val db: AppDatabase) {
                     // Pinned at first entry into the session; only
                     // a product counted for the first time snapshots
                     // the current stock as its expected quantity.
+                    // A previously dropped row (expected -1) does
+                    // not pin a baseline; recounting snapshots
+                    // the current stock afresh.
                     expectedQty = oldByProduct[productId]?.expectedQty
-                        ?: product.stock,
+                        ?.takeIf { it >= 0 } ?: product.stock,
                     countedQty = counted
                 )
             } + dropped
@@ -1785,13 +1984,21 @@ class CashierRepository(private val db: AppDatabase) {
                 )
             }
             for (item in items) {
-                totalVariance += item.variance
-                if (item.variance == 0) continue
+                // Not-counted rows (countedQty -1) never adjust.
+                if (item.countedQty < 0 || item.variance == 0) {
+                    continue
+                }
                 val product = db.productDao().getById(item.productId)
                     ?: continue
                 val newStock = (product.stock + item.variance)
                     .coerceAtLeast(0)
-                if (newStock == product.stock) continue
+                // Report the variance ACTUALLY applied: when the
+                // shortage exceeds today's stock the floor at
+                // zero applies less than the counted variance,
+                // and the message must say so, not the draft diff.
+                val actualDelta = newStock - product.stock
+                if (actualDelta == 0) continue
+                totalVariance += actualDelta
                 db.productDao().setStock(product.id, newStock)
                 changed++
                 db.productDao().getById(product.id)?.let { updated ->
@@ -1881,10 +2088,22 @@ class CashierRepository(private val db: AppDatabase) {
         return id
     }
 
-    suspend fun deleteVariant(v: ProductVariant) {
+    suspend fun deleteVariant(
+        v: ProductVariant,
+        confirmedWithStock: Boolean = false
+    ) {
         db.withTransaction {
-            db.variantDao().delete(v)
-            enqueueDelete("product_variant", v.id)
+            val stored = db.variantDao().getById(v.id)
+                ?: return@withTransaction
+            if (stored.stock > 0 && !confirmedWithStock) {
+                throw IllegalStateException(
+                    "لا يمكن حذف متغير لديه مخزون (%s وحدة) — " +
+                        "صفّر المخزون أولاً أو أكّد الحذف مع المخزون" +
+                        "\u0001" + stored.stock
+                )
+            }
+            db.variantDao().delete(stored)
+            enqueueDelete("product_variant", stored.id)
         }
     }
 
@@ -2151,9 +2370,11 @@ class CashierRepository(private val db: AppDatabase) {
                         skipped++
                         note("السطر %s: الاسم فارغ\u0001" + rowNo)
                     }
-                    row.priceMinor < 0 || row.costMinor < 0 -> {
+                    row.priceMinor <= 0 || row.costMinor < 0 -> {
+                        // Same rule as the product editor: a zero
+                        // selling price is never a real product.
                         skipped++
-                        note("السطر %s (%s): سعر أو تكلفة سالبة\u0001" + rowNo + "\u0001" + row.name)
+                        note("السطر %s (%s): سعر البيع صفر أو سالب، تم التخطي\u0001" + rowNo + "\u0001" + row.name)
                     }
                     row.quantity < 0 -> {
                         skipped++
@@ -2161,6 +2382,22 @@ class CashierRepository(private val db: AppDatabase) {
                     }
                     else -> {
                         val barcode = row.barcode.trim()
+                        // A barcode owned by a VARIANT must not be
+                        // imported as a product: scanning it would
+                        // resolve ambiguously. Skip and report.
+                        val variantClash = if (barcode.isNotEmpty()) {
+                            db.variantDao().getByBarcode(barcode)
+                        } else {
+                            null
+                        }
+                        if (variantClash != null) {
+                            skipped++
+                            note(
+                                "السطر %s (%s): الباركود مستخدم لمتغير منتج، تم التخطي\u0001" +
+                                    rowNo + "\u0001" + row.name
+                            )
+                            return@forEachIndexed
+                        }
                         val existing = if (barcode.isNotEmpty()) {
                             db.productDao().getByBarcode(barcode)
                         } else {
@@ -2271,7 +2508,7 @@ class CashierRepository(private val db: AppDatabase) {
     /**
      * Replaces ALL shop data from a backup inside one transaction.
      * The backup is fully validated first ([BackupValidator]); a
-     * malformed backup throws an Arabic error and deletes nothing.
+     * malformed backup throws a localized error and deletes nothing.
      * Currencies are replaced; settings present in the backup win,
      * but local settings ABSENT from the backup are preserved, so
      * restoring an old backup (made before e.g. the accounting
@@ -2715,26 +2952,36 @@ data class BackupData(
 
 /**
  * Structural validation of a parsed backup, run BEFORE any restore
- * deletes data. Throws an Arabic [IllegalArgumentException] on the
- * first problem: duplicate/non-positive ids, negative money,
- * non-positive quantities, blank required names/codes, broken
- * references, or an unusable currency table. Pure logic (no
- * Android/Room calls) so it is unit-testable.
+ * deletes data. Throws an [IllegalArgumentException] in the
+ * current app language on the first problem: duplicate/
+ * non-positive ids, negative money, non-positive quantities,
+ * blank required names/codes, broken references, or an unusable
+ * currency table. Messages go through tr/trf (same pattern as
+ * BackupManager) so English never shows the composed Arabic
+ * sentence; every reason/label below is a Translations key.
+ * No Android/Room calls, so it stays unit-testable.
  */
 object BackupValidator {
 
     fun validate(data: BackupData) {
         fun fail(reason: String): Nothing = throw IllegalArgumentException(
-            "ملف النسخة الاحتياطية غير صالح: $reason — لم يتم حذف أي بيانات"
+            trf(
+                "ملف النسخة الاحتياطية غير صالح: %s — لم يتم حذف أي بيانات",
+                tr(reason)
+            )
         )
         fun checkIds(label: String, ids: List<Long>) {
-            if (ids.any { it <= 0L }) fail("معرّف غير صالح في $label")
+            if (ids.any { it <= 0L }) {
+                fail(trf("معرّف غير صالح في %s", tr(label)))
+            }
             if (ids.size != ids.toSet().size) {
-                fail("معرّفات مكررة في $label")
+                fail(trf("معرّفات مكررة في %s", tr(label)))
             }
         }
         fun checkMoney(label: String, values: List<Long>) {
-            if (values.any { it < 0L }) fail("مبلغ سالب في $label")
+            if (values.any { it < 0L }) {
+                fail(trf("مبلغ سالب في %s", tr(label)))
+            }
         }
 
         checkIds("المنتجات", data.products.map { it.id })

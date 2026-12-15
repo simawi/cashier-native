@@ -145,6 +145,11 @@ service cloud.firestore {
     //   sales, customers, stock; NEVER delete anything; never
     //   write settings/currencies/promos/suppliers/purchases/
     //   expenses. Email must be verified for any shop access.
+    // - Accounting documents inside settings
+    //   (accounting_manual_journal / accounting_modules_v1,
+    //   incl. zakat) are manager-only: an employee can neither
+    //   read nor write them, even though other shop-wide
+    //   settings stay readable for selling.
     match /shops/{ownerUid}/{collection}/{docId} {
       allow read: if isManagerOf(ownerUid)
         || (isActiveEmployee(ownerUid)
@@ -154,7 +159,11 @@ service cloud.firestore {
             'promo_codes', 'sales', 'sale_items', 'payments',
             'sale_returns', 'sale_return_items',
             'stocktakes', 'stocktake_items'
-          ]);
+          ]
+          && !(collection == 'settings' && docId in [
+            'accounting_manual_journal',
+            'accounting_modules_v1'
+          ]));
       allow create, update: if isManagerOf(ownerUid)
         || (isActiveEmployee(ownerUid)
           && collection in [
@@ -187,6 +196,15 @@ service cloud.firestore {
   واحدة.
 - عضوية محل آخر لا يمكن سرقتها أو تحويلها، والإيقاف يكون بتعطيل
   العضوية (`active=false`) لا حذفها.
+- وثيقتا المحاسبة داخل `settings`
+  (`accounting_manual_journal` و`accounting_modules_v1`، وتشملان
+  القيود اليدوية والوحدات والزكاة) للمدير فقط: الموظف لا يقرأهما
+  ولا يكتبهما، بينما تبقى بقية إعدادات المحل العامة قابلة لقراءته
+  لاحتياج البيع. **يجب نشر هذه القواعد المحدّثة** حتى يسري هذا
+  الحجب؛ قبل نشرها يستطيع حساب موظف مفعّل قراءة وثيقتي المحاسبة
+  عبر Firestore مباشرة (التطبيق نفسه لا يطلبها ولا يعرضها للموظف)،
+  ومزامنة المحاسبة بين أجهزة المدير تعمل حتى قبل النشر لأن المدير
+  له كامل الصلاحية على محله.
 - لا توجد أي قاعدة تفتح البيانات للعامة؛ كل الوصول يتطلب تسجيل دخول.
 
 ## إن استمرت الرسالة بعد النشر

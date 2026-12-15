@@ -32,6 +32,7 @@ import com.moaz.cashier.data.CurrencyRate
 import com.moaz.cashier.data.Customer
 import com.moaz.cashier.data.Defaults
 import com.moaz.cashier.data.Expense
+import com.moaz.cashier.data.Expiry
 import com.moaz.cashier.data.Payment
 import com.moaz.cashier.data.Product
 import com.moaz.cashier.data.ProductAddon
@@ -93,6 +94,20 @@ data class PendingCartSelection(
     val addons: List<ProductAddon>,
     val preselectedVariantId: Long? = null
 )
+
+/**
+ * Classified outcome of adding a tapped/scanned product, so the
+ * UI never claims success (or "not found") for the wrong reason:
+ * [ADDED] really entered the cart, [NEEDS_CHOICE] opened a
+ * variant/weight/zero-stock dialog, [EXPIRED_CONFIRMATION] is
+ * waiting for the explicit expired-product confirmation,
+ * [OUT_OF_STOCK] was refused for stock, [NOT_FOUND] matched no
+ * product/variant/scale code, [ERROR] failed unexpectedly.
+ */
+enum class CartAddResult {
+    ADDED, NEEDS_CHOICE, EXPIRED_CONFIRMATION,
+    OUT_OF_STOCK, NOT_FOUND, ERROR
+}
 
 /**
  * App state + actions.
@@ -755,24 +770,6 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             }
             showMessage(tr("تم حفظ سعر الصرف"))
             autoSync()
-        }
-    }
-
-    fun selectAppCurrency(code: String, name: String, symbol: String, digits: Int) {
-        if (!isManager()) return
-        _displayCurrencyCode.value = null
-        viewModelScope.launch {
-            try {
-                if (currencies.value.none { it.code == code }) {
-                    repo.saveCurrency(com.moaz.cashier.data.CurrencyRate(
-                        code, name, symbol, digits.coerceIn(0, 3),
-                        MoneyMath.RATE_SCALE, false, currencies.value.size))
-                }
-                repo.setBaseCurrency(code)
-            } catch (e: Exception) {
-                showRepoError(e, tr("تعذّر تغيير العملة الأساسية — حاول مجدداً")); return@launch
-            }
-            showMessage(tr("تم تغيير العملة الأساسية")); autoSync()
         }
     }
 
@@ -1957,6 +1954,48 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     val pendingOutOfStockProduct: StateFlow<Product?> =
         _pendingOutOfStockProduct.asStateFlow()
 
+    /**
+     * Set when an expired product is about to enter the cart: the
+     * POS must get an explicit confirmation first (never sell an
+     * expired product silently). [expiredRetry] is the exact add
+     * action to run if the cashier confirms.
+     */
+    private val _pendingExpiredProduct =
+        MutableStateFlow<Product?>(null)
+    val pendingExpiredProduct: StateFlow<Product?> =
+        _pendingExpiredProduct.asStateFlow()
+    private var expiredRetry: (() -> Unit)? = null
+
+    fun confirmExpiredAdd() {
+        val retry = expiredRetry
+        expiredRetry = null
+        _pendingExpiredProduct.value = null
+        retry?.invoke()
+    }
+
+    fun cancelExpiredAdd() {
+        expiredRetry = null
+        _pendingExpiredProduct.value = null
+        // A cancelled held-cart resume must still answer its
+        // callback, so that path registers a cancellation hook.
+        val hook = expiredCancelHook
+        expiredCancelHook = null
+        hook?.invoke()
+    }
+
+    private var expiredCancelHook: (() -> Unit)? = null
+
+    private fun requestExpiredConfirmation(
+        product: Product,
+        onCancel: (() -> Unit)? = null,
+        retry: () -> Unit
+    ): CartAddResult {
+        expiredRetry = retry
+        expiredCancelHook = onCancel
+        _pendingExpiredProduct.value = product
+        return CartAddResult.EXPIRED_CONFIRMATION
+    }
+
     /** Promo code currently applied to the cart (null = none). */
     private val _appliedPromo = MutableStateFlow<PromoCode?>(null)
     val appliedPromo: StateFlow<PromoCode?> = _appliedPromo.asStateFlow()
@@ -1969,14 +2008,36 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
      * Adds one unit of [product]. Weight products open the weight
      * dialog; products with variants or active addons open the
      * selection sheet; plain products go straight into the cart
-     * (merging with an identical plain line).
+     * (merging with an identical plain line). An expired product
+     * first asks for explicit confirmation. Returns the
+     * classified outcome so callers never claim a false success.
      */
-    fun addToCart(product: Product) {
+    fun addToCart(product: Product): CartAddResult = proceedAddToCart(
+        product = product,
+        productVariants = variantsFor(product.id),
+        productAddons = addonsFor(product.id),
+        expiryConfirmed = false
+    )
+
+    private fun proceedAddToCart(
+        product: Product,
+        productVariants: List<ProductVariant>,
+        productAddons: List<ProductAddon>,
+        expiryConfirmed: Boolean
+    ): CartAddResult {
+        if (!expiryConfirmed &&
+            Expiry.isExpired(product.expiryDate, System.currentTimeMillis())
+        ) {
+            return requestExpiredConfirmation(product) {
+                proceedAddToCart(
+                    product, productVariants, productAddons, true
+                )
+            }
+        }
         if (product.soldByWeight) {
             _pendingWeightProduct.value = product
-            return
+            return CartAddResult.NEEDS_CHOICE
         }
-        val productVariants = variantsFor(product.id)
         // Zero stock must never fail silently (Moaz, 2026-12-15:
         // tapping the product did nothing). A manager is asked for
         // the real quantity and the product is then added; an
@@ -1999,11 +2060,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             )
-            return
+            return CartAddResult.OUT_OF_STOCK
         }
         if (productVariants.isEmpty() && product.stock <= 0) {
-            if (isManager()) {
+            return if (isManager()) {
                 _pendingOutOfStockProduct.value = product
+                CartAddResult.NEEDS_CHOICE
             } else {
                 showMessage(
                     trf(
@@ -2011,30 +2073,38 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         product.name
                     )
                 )
+                CartAddResult.OUT_OF_STOCK
             }
-            return
         }
-        val productAddons = addonsFor(product.id)
         if (productVariants.isNotEmpty() || productAddons.isNotEmpty()) {
             _pendingSelection.value = PendingCartSelection(
                 product = product,
                 variants = productVariants,
                 addons = productAddons
             )
-            return
+            return CartAddResult.NEEDS_CHOICE
         }
-        addLine(CartLine(product, 1))
+        return if (addLine(CartLine(product, 1))) {
+            CartAddResult.ADDED
+        } else {
+            CartAddResult.OUT_OF_STOCK
+        }
     }
 
-    /** Confirms the variant/addon sheet and adds the configured line. */
+    /**
+     * Confirms the variant/addon sheet and adds the configured
+     * line. The sheet stays open when the add is refused (stock
+     * cap reached across cart lines) so the cashier sees the
+     * refusal and can pick another variant instead of the sheet
+     * closing as if it had worked.
+     */
     fun confirmSelection(variant: ProductVariant?, addons: List<ProductAddon>) {
         val pending = _pendingSelection.value ?: return
-        _pendingSelection.value = null
         if (pending.variants.isNotEmpty() && variant == null) {
             showMessage(tr("اختر نوع المنتج أولاً"))
             return
         }
-        addLine(
+        val added = addLine(
             CartLine(
                 product = pending.product,
                 quantity = 1,
@@ -2042,6 +2112,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 addons = addons.filter { it.active }
             )
         )
+        if (added) {
+            _pendingSelection.value = null
+        }
     }
 
     fun cancelPendingSelection() {
@@ -2101,8 +2174,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     variants = emptyList(),
                     addons = productAddons
                 )
-            } else {
-                addLine(CartLine(updated, 1))
+            } else if (addLine(CartLine(updated, 1))) {
                 showMessage(trf("تمت إضافة %s", updated.name))
             }
         }
@@ -2114,8 +2186,19 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
      * round(pricePerKgMinor * grams / 1000), half-up, minor units.
      */
     fun weightPriceMinor(product: Product, weightGrams: Int): Long {
-        if (weightGrams <= 0) return 0L
-        return (product.priceMinor * weightGrams.toLong() + 500L) / 1000L
+        if (weightGrams <= 0 || product.priceMinor <= 0L) return 0L
+        // BigDecimal: price-per-kg * grams can overflow a Long.
+        val exact = java.math.BigDecimal(product.priceMinor)
+            .multiply(java.math.BigDecimal(weightGrams.toLong()))
+            .divide(
+                java.math.BigDecimal(1000L), 0,
+                java.math.RoundingMode.HALF_UP
+            )
+        return try {
+            exact.longValueExact()
+        } catch (e: ArithmeticException) {
+            Long.MAX_VALUE
+        }
     }
 
     /**
@@ -2123,11 +2206,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
      * an explicit [CartLine.linePriceMinor]; two weight lines never
      * merge, so each weighed portion stays its own invoice line.
      */
-    fun addWeightLine(product: Product, weightGrams: Int) {
+    fun addWeightLine(product: Product, weightGrams: Int): Boolean {
         _pendingWeightProduct.value = null
         if (weightGrams <= 0) {
             showMessage(tr("أدخل وزناً صحيحاً أكبر من صفر"))
-            return
+            return false
         }
         val line = CartLine(
             product = product,
@@ -2137,6 +2220,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         )
         _cart.value = _cart.value + line
         showMessage(trf("تمت إضافة %s", product.name))
+        return true
     }
 
     /**
@@ -2148,7 +2232,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         product: Product,
         weightGrams: Int,
         embeddedPriceMinor: Long
-    ) {
+    ): Boolean {
         val line = CartLine(
             product = product,
             quantity = 1,
@@ -2161,6 +2245,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             product.name + " embedded=" + embeddedPriceMinor
         )
         showMessage(trf("تمت إضافة %s", product.name))
+        return true
     }
 
     /** Stock cap for a line: variant stock, else product stock. */
@@ -2176,32 +2261,61 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             a.linePriceMinor == null && b.linePriceMinor == null
 
     /**
-     * Inserts [line], merging quantity into an existing line with the
-     * identical variant + addons configuration. Different variants or
-     * addon sets stay separate lines. Quantity never exceeds stock.
+     * Quantity of [line]'s stock pool already in the cart, across
+     * ALL configurations: variant lines draw on that variant's
+     * stock, plain/addon lines on the product's stock. The cap is
+     * for the pool total, not per configuration — two addon
+     * variants of one product must not each take the full stock.
      */
-    private fun addLine(line: CartLine) {
+    private fun cartPoolQuantity(line: CartLine): Int =
+        _cart.value.filter { existing ->
+            existing.weightGrams == 0 &&
+                existing.linePriceMinor == null &&
+                if (line.variant != null) {
+                    existing.variant?.id == line.variant.id
+                } else {
+                    existing.product.id == line.product.id &&
+                        existing.variant == null
+                }
+        }.sumOf { it.quantity }
+
+    /**
+     * Inserts [line], merging quantity into an existing line with
+     * the identical variant + addons configuration. Different
+     * variants or addon sets stay separate lines, but the stock
+     * cap applies to the pool total across lines. Returns true
+     * only when something actually entered the cart.
+     */
+    private fun addLine(line: CartLine): Boolean {
         val cap = stockCap(line)
         if (cap <= 0) {
             showMessage(trf("نفد من المخزون: %s", line.product.name))
-            return
+            return false
         }
+        val alreadyInCart = cartPoolQuantity(line)
+        val allowed = cap - alreadyInCart
+        if (allowed <= 0) {
+            showMessage(
+                trf(
+                    "بلغت حد المخزون المتاح: %s (%s في السلة)",
+                    line.product.name, alreadyInCart
+                )
+            )
+            return false
+        }
+        val toAdd = minOf(line.quantity, allowed)
         val current = _cart.value.toMutableList()
         val index = current.indexOfFirst { sameConfiguration(it, line) }
         if (index >= 0) {
             val existing = current[index]
-            if (existing.quantity < cap) {
-                current[index] = existing.copy(
-                    quantity = minOf(cap, existing.quantity + line.quantity)
-                )
-            } else {
-                showMessage(trf("نفد من المخزون: %s", line.product.name))
-                return
-            }
+            current[index] = existing.copy(
+                quantity = existing.quantity + toAdd
+            )
         } else {
-            current.add(line.copy(quantity = line.quantity.coerceIn(1, cap)))
+            current.add(line.copy(quantity = toAdd))
         }
         _cart.value = current
+        return true
     }
 
     /**
@@ -2215,7 +2329,20 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         val index = current.indexOfFirst { sameConfiguration(it, line) }
         if (index < 0) return
         val existing = current[index]
-        val newQty = (existing.quantity + delta).coerceIn(0, stockCap(existing))
+        // The cap is the pool total across configurations, so this
+        // line may only grow by what the pool still has free.
+        val poolFree = stockCap(existing) - cartPoolQuantity(existing)
+        val maxQty = existing.quantity + poolFree.coerceAtLeast(0)
+        if (delta > 0 && existing.quantity >= maxQty) {
+            showMessage(
+                trf(
+                    "بلغت حد المخزون المتاح: %s (%s في السلة)",
+                    existing.product.name, cartPoolQuantity(existing)
+                )
+            )
+            return
+        }
+        val newQty = (existing.quantity + delta).coerceIn(0, maxQty)
         if (newQty == 0) {
             current.removeAt(index)
         } else {
@@ -2274,7 +2401,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         _discountMinor.value = clean
     }
 
-    fun cartSubtotalMinor(): Long = _cart.value.sumOf { it.lineTotalMinor }
+    fun cartSubtotalMinor(): Long = SaleCalculator.subtotal(
+        _cart.value.map { it.unitPriceMinor to it.quantity }
+    )
 
     // ---- Promo codes (v1.9.0; applying is allowed for employees) ----
 
@@ -2465,6 +2594,23 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         paidCoverMinor < totalMinor && customerId == null)
             else -> true
         }
+        // A transfer (or split/credit allocation) above the total
+        // must be rejected explicitly: the excess is not change
+        // and must not silently vanish or become credit. Cash
+        // overpayment stays allowed as change.
+        val overpaidNonCash = when (paymentMethod) {
+            "transfer" -> paidCoverMinor > totalMinor
+            "credit", "split" ->
+                paidCoverMinor + creditCoverMinor > totalMinor
+            else -> false
+        }
+        if (overpaidNonCash) {
+            showMessage(
+                tr("المبلغ المدفوع بالتحويل أكبر من الإجمالي — راجع المبلغ، الزيادة لا تُحفظ")
+            )
+            onDone(-1L)
+            return
+        }
         if (paidMinor < 0L || cashPaidMinor < -1L ||
             transferPaidMinor < 0L || creditMinor < -1L || underpaid
         ) {
@@ -2609,9 +2755,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // ---- Products (editing is manager-only) ----
-    fun saveProduct(product: Product) {
+    fun saveProduct(
+        product: Product,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         if (!isManager()) {
             showMessage(tr("تعديل المنتجات والأسعار للمدير فقط"))
+            onDone(false)
             return
         }
         audit(
@@ -2624,25 +2774,37 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 repo.saveProduct(product)
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر حفظ المنتج — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             showMessage(tr("تم حفظ المنتج"))
             autoSync()
+            onDone(true)
         }
     }
 
-    fun deleteProduct(product: Product) {
-        if (!isManager()) return
+    fun deleteProduct(
+        product: Product,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        if (!isManager()) {
+            onDone(false)
+            return
+        }
         audit(AuditActions.PRODUCT_DELETE, product.name)
         viewModelScope.launch {
             try {
-                repo.deleteProduct(product)
+                // The caller confirmed explicitly, naming any
+                // stock that will be lost (see ProductsScreen).
+                repo.deleteProduct(product, confirmedWithStock = true)
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر حذف المنتج — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             showMessage(tr("تم حذف المنتج"))
             autoSync()
+            onDone(true)
         }
     }
 
@@ -2684,8 +2846,14 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteCustomer(customer: Customer) {
-        if (!isManager()) return
+    fun deleteCustomer(
+        customer: Customer,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        if (!isManager()) {
+            onDone(false)
+            return
+        }
         audit(AuditActions.CUSTOMER_DELETE, customer.name)
         viewModelScope.launch {
             try {
@@ -2693,10 +2861,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 repo.deleteCustomer(customer)
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر حذف العميل — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             showMessage(tr("تم حذف العميل"))
             autoSync()
+            onDone(true)
         }
     }
 
@@ -2710,9 +2880,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         viewModelScope.launch {
-            // Overpayment becomes a credit balance in the
-            // customer's favour (applied to their next credit
-            // sale) — it is no longer rejected.
+            // Overpayment / advance payment becomes a signed
+            // credit balance in the customer's favour (applied
+            // to their next credit sale) — never rejected. With
+            // a signed debt, payment - debt is the new credit.
             val debt = repo.customerDebt(payment.customerId)
             val creditAfter = payment.amountMinor - debt
             audit(
@@ -2734,7 +2905,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             if (creditAfter > 0L) {
                 showMessage(
                     trf(
-                        "تم تسجيل الدفعة — الزيادة (%s) رصيد لصالح العميل",
+                        "تم تسجيل الدفعة — رصيد العميل الدائن الآن (%s)",
                         MoneyMath.format(
                             creditAfter, baseCurrency.value
                         )
@@ -2756,8 +2927,14 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun paymentsForCustomer(customerId: Long) = repo.paymentsForCustomer(customerId)
 
     // ---- Expenses (manager-only) ----
-    fun addExpense(expense: Expense) {
-        if (!isManager()) return
+    fun addExpense(
+        expense: Expense,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        if (!isManager()) {
+            onDone(false)
+            return
+        }
         viewModelScope.launch {
             try {
                 repo.addExpense(
@@ -2767,15 +2944,23 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 )
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر تسجيل المصروف — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             showMessage(tr("تم تسجيل المصروف"))
             autoSync()
+            onDone(true)
         }
     }
 
-    fun deleteExpense(expense: Expense) {
-        if (!isManager()) return
+    fun deleteExpense(
+        expense: Expense,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        if (!isManager()) {
+            onDone(false)
+            return
+        }
         audit(
             AuditActions.EXPENSE_DELETE,
             expense.title + " — " +
@@ -2786,10 +2971,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 repo.deleteExpense(expense)
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر حذف المصروف — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             showMessage(tr("تم حذف المصروف"))
             autoSync()
+            onDone(true)
         }
     }
 
@@ -2850,20 +3037,48 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         cal.set(Calendar.MILLISECOND, 0)
                         cal.timeInMillis
                     }
-                    ReportPeriod.LAST_14_DAYS -> end - 14L * 24 * 60 * 60 * 1000
+                    ReportPeriod.LAST_14_DAYS -> {
+                        // Calendar days: today plus the 13 days
+                        // before it, from local midnight — not a
+                        // rolling 14x24h window.
+                        cal.add(Calendar.DAY_OF_YEAR, -13)
+                        cal.set(Calendar.HOUR_OF_DAY, 0)
+                        cal.set(Calendar.MINUTE, 0)
+                        cal.set(Calendar.SECOND, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        cal.timeInMillis
+                    }
                 }
                 val salesTotal = repo.totalSalesBetween(start, end)
                 val profit = repo.totalProfitBetween(start, end)
                 val expensesTotal = repo.totalExpensesBetween(start, end)
                 val outstandingDebt = repo.totalOutstandingDebt()
                 val top = repo.topSellersBetween(start, end)
-                // Daily totals for the chart (last 14 days).
-                val day = 24L * 60 * 60 * 1000
-                val salesList = repo.salesBetween(end - 14 * day, end)
-                val daily = (0 until 14).map { i ->
-                    val dayStart = startOfDay(end - (13 - i) * day)
+                // Daily totals for the chart: the last 14
+                // calendar days (today included), each bounded by
+                // local midnights so DST-length days stay correct.
+                val chartCal = Calendar.getInstance()
+                chartCal.timeInMillis = end
+                chartCal.set(Calendar.HOUR_OF_DAY, 0)
+                chartCal.set(Calendar.MINUTE, 0)
+                chartCal.set(Calendar.SECOND, 0)
+                chartCal.set(Calendar.MILLISECOND, 0)
+                chartCal.add(Calendar.DAY_OF_YEAR, -13)
+                val dayStarts = (0 until 14).map {
+                    val start = chartCal.timeInMillis
+                    chartCal.add(Calendar.DAY_OF_YEAR, 1)
+                    start
+                }
+                val chartEnd = chartCal.timeInMillis
+                val salesList = repo.salesBetween(dayStarts.first(), end)
+                val daily = dayStarts.mapIndexed { i, dayStart ->
+                    val nextStart = if (i + 1 < dayStarts.size) {
+                        dayStarts[i + 1]
+                    } else {
+                        chartEnd
+                    }
                     val total = salesList
-                        .filter { it.createdAt in dayStart until dayStart + day }
+                        .filter { it.createdAt in dayStart until nextStart }
                         .sumOf { it.totalMinor }
                     dayStart to total
                 }
@@ -3549,29 +3764,56 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun openShift(openingCashMinor: Long, onDone: (Boolean) -> Unit = {}) {
         val user = _currentUser.value ?: run { onDone(false); return }
         viewModelScope.launch {
-            try {
+            val result = try {
                 repo.openShift(user, openingCashMinor)
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر فتح الوردية — حاول مجدداً"))
                 onDone(false)
                 return@launch
             }
-            audit(
-                AuditActions.SHIFT_OPEN,
-                MoneyMath.format(openingCashMinor, baseCurrency.value)
-            )
-            showMessage(tr("تم فتح الوردية"))
+            if (result.created) {
+                audit(
+                    AuditActions.SHIFT_OPEN,
+                    MoneyMath.format(
+                        result.openingCashMinor, baseCurrency.value
+                    )
+                )
+                showMessage(tr("تم فتح الوردية"))
+            } else {
+                // Already open: never announce a fresh opening
+                // with the newly typed amount.
+                showMessage(
+                    trf(
+                        "الوردية مفتوحة مسبقاً — النقد الافتتاحي المسجل (%s) لم يتغير",
+                        MoneyMath.format(
+                            result.openingCashMinor, baseCurrency.value
+                        )
+                    )
+                )
+            }
             onDone(true)
         }
     }
 
-    fun addCashMovement(type: String, amountMinor: Long, reason: String) {
+    fun addCashMovement(
+        type: String,
+        amountMinor: Long,
+        reason: String,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         val shift = _openShift.value ?: run {
             showMessage(tr("افتح وردية أولاً"))
+            onDone(false)
             return
         }
         if (amountMinor <= 0) {
             showMessage(tr("أدخل مبلغاً صحيحاً أكبر من صفر"))
+            onDone(false)
+            return
+        }
+        if (reason.isBlank()) {
+            showMessage(tr("اكتب سبب حركة الكاش"))
+            onDone(false)
             return
         }
         audit(
@@ -3593,9 +3835,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 )
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر تسجيل حركة الكاش — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             showMessage(tr("تم تسجيل حركة الكاش"))
+            onDone(true)
         }
     }
 
@@ -3643,10 +3887,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
      * plain product lines and the cashier is warned; the promo is
      * dropped and must be re-applied after resuming.
      */
-    fun holdCurrentCart(label: String, customerId: Long?) {
+    fun holdCurrentCart(
+        label: String,
+        customerId: Long?,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         val lines = _cart.value
         if (lines.isEmpty()) {
             showMessage(tr("السلة فارغة — اختر منتجاً أولاً"))
+            onDone(false)
             return
         }
         val losesConfiguration = lines.any {
@@ -3668,6 +3917,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 throw e
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر تعليق الفاتورة — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             if (id > 0) {
@@ -3683,6 +3933,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         tr("تم تعليق الفاتورة")
                     }
                 )
+                onDone(true)
+            } else {
+                showMessage(tr("تعذّر تعليق الفاتورة — حاول مجدداً"))
+                onDone(false)
             }
         }
     }
@@ -3693,11 +3947,26 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             (held.createdByName.isNotBlank() &&
                 held.createdByName == _currentUser.value?.name)
 
-    /** Resumes a held cart into the POS (replacing the current cart). */
-    fun resumeHeldCart(held: HeldCart, onDone: (Long?) -> Unit = {}) {
+    /**
+     * Resumes a held cart into the POS (replacing the current
+     * cart). [onDone] receives (success, customerId): a failure
+     * is (false, null) and must NOT clear the cashier's selected
+     * customer or payment fields, while a successful resume of a
+     * cart held without a customer is (true, null).
+     */
+    fun resumeHeldCart(
+        held: HeldCart,
+        onDone: (Boolean, Long?) -> Unit = { _, _ -> }
+    ) = resumeHeldCartInternal(held, expiryConfirmed = false, onDone)
+
+    private fun resumeHeldCartInternal(
+        held: HeldCart,
+        expiryConfirmed: Boolean,
+        onDone: (Boolean, Long?) -> Unit
+    ) {
         if (!canTouchHeldCart(held)) {
             showMessage(tr("هذه الفاتورة المعلّقة لموظف آخر — راجع المدير"))
-            onDone(null)
+            onDone(false, null)
             return
         }
         viewModelScope.launch {
@@ -3707,7 +3976,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 throw e
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر استرجاع الفاتورة المعلّقة — حاول مجدداً"))
-                onDone(null)
+                onDone(false, null)
                 return@launch
             }
             // A line whose product is now out of stock comes back
@@ -3726,7 +3995,23 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                         tr("منتجات الفاتورة المعلّقة لم تعد موجودة")
                     }
                 )
-                onDone(null)
+                onDone(false, null)
+                return@launch
+            }
+            // Expired products in a held cart need the same
+            // explicit confirmation as a fresh add.
+            val expiredLine = lines.firstOrNull {
+                Expiry.isExpired(
+                    it.product.expiryDate, System.currentTimeMillis()
+                )
+            }
+            if (!expiryConfirmed && expiredLine != null) {
+                requestExpiredConfirmation(
+                    product = expiredLine.product,
+                    onCancel = { onDone(false, null) }
+                ) {
+                    resumeHeldCartInternal(held, true, onDone)
+                }
                 return@launch
             }
             _cart.value = lines
@@ -3741,7 +4026,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 // The cart is already resumed; a failed delete only
                 // leaves the held copy behind, so warn, do not crash.
                 showRepoError(e, tr("تعذّر حذف الفاتورة المعلّقة بعد استرجاعها"))
-                onDone(held.customerId)
+                onDone(true, held.customerId)
                 return@launch
             }
             showMessage(
@@ -3754,7 +4039,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     tr("تم استرجاع الفاتورة المعلّقة")
                 }
             )
-            onDone(held.customerId)
+            onDone(true, held.customerId)
         }
     }
 
@@ -3827,9 +4112,13 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** Void (cancel) a whole sale — manager only, audited. */
-    fun voidSale(sale: Sale) {
+    fun voidSale(
+        sale: Sale,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         if (!isManager()) {
             showMessage(tr("إلغاء الفواتير للمدير فقط"))
+            onDone(false)
             return
         }
         audit(
@@ -3845,10 +4134,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 repo.voidSale(sale.id)
             } catch (e: Exception) {
                 showRepoError(e, tr("تعذّر إلغاء الفاتورة — حاول مجدداً"))
+                onDone(false)
                 return@launch
             }
             showMessage(tr("تم إلغاء الفاتورة"))
             autoSync()
+            onDone(true)
         }
     }
 
@@ -3876,145 +4167,169 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Adds a scanned/typed barcode to the cart; false when unknown
-     * or out of stock. Resolution order (v1.9.0):
-     * 1. a product barcode (weight products open the weight dialog,
-     *    variant/addon products open the selection sheet),
+     * Adds a scanned/typed barcode to the cart and reports the
+     * classified [CartAddResult] — success is claimed only when
+     * a line really entered the cart (or a choice/confirmation
+     * dialog opened). Resolution order (v1.9.0), always against
+     * fresh repository data, never a possibly-stale UI snapshot:
+     * 1. a product barcode (weight products open the weight
+     *    dialog, variant/addon products open the selection sheet),
      * 2. a variant barcode (that variant is preselected/added),
      * 3. a scale barcode, when enabled in settings: decoded to a
-     *    product by its scale code, then added as a weight line or
-     *    an embedded-price line.
+     *    product by its scale code, then added as a weight line
+     *    or an embedded-price line.
      */
-    fun addScannedToCart(barcode: String, onResult: (Boolean) -> Unit) {
+    fun addScannedToCart(
+        barcode: String,
+        onResult: (CartAddResult) -> Unit
+    ) {
         val code = barcode.trim()
         if (code.isEmpty()) {
-            onResult(false)
+            onResult(CartAddResult.NOT_FOUND)
             return
         }
         viewModelScope.launch {
-            val product = repo.productByBarcode(code)
-            if (product != null) {
-                val productVariants = variantsFor(product.id)
-                val available = when {
-                    product.soldByWeight -> true
-                    productVariants.isNotEmpty() ->
-                        productVariants.any { it.stock > 0 }
-                    else -> product.stock > 0
-                }
-                if (!available) {
-                    // Plain zero-stock: same handling as tapping the
-                    // card (manager quantity dialog / clear message),
-                    // never a silent refusal. The barcode dialog
-                    // closes so the quantity dialog can show.
-                    if (productVariants.isEmpty() &&
-                        !product.soldByWeight
-                    ) {
-                        addToCart(product)
-                        onResult(true)
-                    } else {
-                        showMessage(
-                            trf("نفد من المخزون: %s", product.name)
-                        )
-                        onResult(false)
-                    }
-                } else {
-                    addToCart(product)
-                    if (!product.soldByWeight &&
-                        productVariants.isEmpty() &&
-                        addonsFor(product.id).isEmpty()
-                    ) {
-                        showMessage(trf("تمت إضافة %s", product.name))
-                    }
-                    onResult(true)
-                }
-                return@launch
+            val result = try {
+                addScannedInternal(code)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showRepoError(
+                    e, tr("تعذّرت قراءة الباركود — حاول مجدداً")
+                )
+                CartAddResult.ERROR
             }
+            onResult(result)
+        }
+    }
 
-            val variant = variants.value.firstOrNull {
-                it.barcode.isNotBlank() && it.barcode.trim() == code
+    private suspend fun addScannedInternal(code: String): CartAddResult {
+        val product = repo.productByBarcode(code)
+        if (product != null) {
+            val freshVariants = repo.allVariantsOnce()
+                .filter { it.productId == product.id }
+            val freshAddons = repo.allAddonsOnce()
+                .filter { it.productId == product.id && it.active }
+            val result = proceedAddToCart(
+                product, freshVariants, freshAddons,
+                expiryConfirmed = false
+            )
+            if (result == CartAddResult.ADDED) {
+                showMessage(trf("تمت إضافة %s", product.name))
             }
-            if (variant != null) {
-                val owner = products.value.firstOrNull {
-                    it.id == variant.productId
-                }
-                when {
-                    owner == null -> {
-                        showMessage(trf("لا يوجد منتج بالباركود %s", code))
-                        onResult(false)
-                    }
-                    variant.stock <= 0 -> {
-                        showMessage(trf("نفد من المخزون: %s", owner.name))
-                        onResult(false)
-                    }
-                    addonsFor(owner.id).isNotEmpty() -> {
-                        _pendingSelection.value = PendingCartSelection(
-                            product = owner,
-                            variants = variantsFor(owner.id),
-                            addons = addonsFor(owner.id),
-                            preselectedVariantId = variant.id
-                        )
-                        onResult(true)
-                    }
-                    else -> {
-                        addLine(
-                            CartLine(product = owner, quantity = 1, variant = variant)
-                        )
-                        showMessage(
-                            trf("تمت إضافة %s", owner.name + " — " + variant.name)
-                        )
-                        onResult(true)
-                    }
-                }
-                return@launch
-            }
+            return result
+        }
 
-            val config = scaleConfig()
-            val decoded = if (config.enabled) {
-                ScaleBarcode.decode(code, config)
-            } else {
-                null
+        val variant = repo.variantByBarcode(code)
+        if (variant != null) {
+            val owner = repo.productById(variant.productId)
+            if (owner == null) {
+                showMessage(trf("لا يوجد منتج بالباركود %s", code))
+                return CartAddResult.NOT_FOUND
             }
-            if (decoded != null) {
-                val scaleProduct = products.value.firstOrNull {
-                    it.scaleCode.isNotBlank() &&
-                        it.scaleCode.trim() == decoded.itemCode.trim()
-                } ?: products.value.firstOrNull {
+            if (Expiry.isExpired(
+                    owner.expiryDate, System.currentTimeMillis()
+                )
+            ) {
+                return requestExpiredConfirmation(owner) {
+                    viewModelScope.launch {
+                        addVariantLine(owner, variant)
+                    }
+                }
+            }
+            return addVariantLine(owner, variant)
+        }
+
+        val config = scaleConfig()
+        val decoded = if (config.enabled) {
+            ScaleBarcode.decode(code, config)
+        } else {
+            null
+        }
+        if (decoded != null) {
+            val scaleProduct = repo.productByScaleCode(decoded.itemCode)
+                ?: repo.allProductsOnce().firstOrNull {
                     it.scaleCode.isNotBlank() &&
                         it.scaleCode.trim().trimStart('0') ==
                         decoded.itemCode.trim().trimStart('0')
                 }
-                when {
-                    scaleProduct == null -> {
-                        showMessage(
-                            trf(
-                                "لا يوجد منتج بكود الميزان %s",
-                                decoded.itemCode
-                            )
-                        )
-                        onResult(false)
-                    }
-                    (decoded.embeddedPriceMinor ?: 0L) > 0L -> {
-                        addEmbeddedPriceLine(
-                            product = scaleProduct,
-                            weightGrams = decoded.weightGrams,
-                            embeddedPriceMinor = decoded.embeddedPriceMinor ?: 0L
-                        )
-                        onResult(true)
-                    }
-                    decoded.weightGrams > 0 -> {
-                        addWeightLine(scaleProduct, decoded.weightGrams)
-                        onResult(true)
-                    }
-                    else -> {
-                        showMessage(tr("باركود الميزان لا يحمل وزناً أو سعراً"))
-                        onResult(false)
-                    }
-                }
-                return@launch
+            if (scaleProduct == null) {
+                showMessage(
+                    trf(
+                        "لا يوجد منتج بكود الميزان %s",
+                        decoded.itemCode
+                    )
+                )
+                return CartAddResult.NOT_FOUND
             }
+            if (Expiry.isExpired(
+                    scaleProduct.expiryDate,
+                    System.currentTimeMillis()
+                )
+            ) {
+                return requestExpiredConfirmation(scaleProduct) {
+                    addScaleLine(scaleProduct, decoded)
+                }
+            }
+            return addScaleLine(scaleProduct, decoded)
+        }
 
-            showMessage(trf("لا يوجد منتج بالباركود %s", code))
-            onResult(false)
+        showMessage(trf("لا يوجد منتج بالباركود %s", code))
+        return CartAddResult.NOT_FOUND
+    }
+
+    private suspend fun addVariantLine(
+        owner: Product,
+        variant: ProductVariant
+    ): CartAddResult {
+        if (variant.stock <= 0) {
+            showMessage(trf("نفد من المخزون: %s", owner.name))
+            return CartAddResult.OUT_OF_STOCK
+        }
+        val freshAddons = repo.allAddonsOnce()
+            .filter { it.productId == owner.id && it.active }
+        if (freshAddons.isNotEmpty()) {
+            _pendingSelection.value = PendingCartSelection(
+                product = owner,
+                variants = repo.allVariantsOnce()
+                    .filter { it.productId == owner.id },
+                addons = freshAddons,
+                preselectedVariantId = variant.id
+            )
+            return CartAddResult.NEEDS_CHOICE
+        }
+        val added = addLine(
+            CartLine(product = owner, quantity = 1, variant = variant)
+        )
+        if (!added) return CartAddResult.OUT_OF_STOCK
+        showMessage(
+            trf("تمت إضافة %s", owner.name + " — " + variant.name)
+        )
+        return CartAddResult.ADDED
+    }
+
+    private fun addScaleLine(
+        scaleProduct: Product,
+        decoded: com.moaz.cashier.util.ScaleDecoded
+    ): CartAddResult = when {
+        (decoded.embeddedPriceMinor ?: 0L) > 0L -> {
+            addEmbeddedPriceLine(
+                product = scaleProduct,
+                weightGrams = decoded.weightGrams,
+                embeddedPriceMinor = decoded.embeddedPriceMinor ?: 0L
+            )
+            CartAddResult.ADDED
+        }
+        decoded.weightGrams > 0 -> {
+            if (addWeightLine(scaleProduct, decoded.weightGrams)) {
+                CartAddResult.ADDED
+            } else {
+                CartAddResult.ERROR
+            }
+        }
+        else -> {
+            showMessage(tr("باركود الميزان لا يحمل وزناً أو سعراً"))
+            CartAddResult.NOT_FOUND
         }
     }
 
@@ -4065,7 +4380,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             }
             try {
                 // restoreBackup re-validates before deleting anything
-                // and throws an Arabic error on a malformed backup.
+                // and throws a localized error on a malformed backup.
                 repo.restoreBackup(data)
             } catch (e: CancellationException) {
                 throw e
@@ -4193,10 +4508,10 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             tr("إجمالي المرتجع") to MoneyMath.format(ret.totalMinor, currency)
         )
         rows.add(
-            tr("طريقة الرد") to if (ret.refundMethod == "debt") {
-                tr("خصم من دين العميل")
-            } else {
-                tr("نقداً")
+            tr("طريقة الرد") to when (ret.refundMethod) {
+                "debt" -> tr("خصم من دين العميل")
+                "transfer" -> tr("تحويل")
+                else -> tr("نقداً")
             }
         )
         if (ret.reason.isNotBlank()) rows.add(tr("السبب") to ret.reason)

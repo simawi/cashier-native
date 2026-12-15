@@ -41,7 +41,7 @@ data class ParsedVoiceCommand(
     val action: VoiceAction,
     /** Accounting section tab 0..6, or -1 to keep the current one. */
     val accountingTab: Int = -1,
-    /** Accounting module 0..5 inside the modules tab, or -1. */
+    /** Accounting module 0..6 inside the modules tab, or -1. */
     val accountingModule: Int = -1,
     /** Open the manual journal-entry dialog inside accounting. */
     val openManualEntry: Boolean = false,
@@ -111,10 +111,15 @@ fun parseVoiceCommand(raw: String): ParsedVoiceCommand? {
     // --- Expenses: «مصروف جديد إيجار 5000» prefills the form;
     // a bare «المصروفات» just opens the list. ---
     if (text.has("مصروف", "مصروفات", "expense", "expenses")) {
+        // «مصروف إيجار» (a category, no «جديد») also opens the new
+        // expense form prefilled; a bare «المصروفات» opens the list.
+        val hasCategory = expenseCategories.any { (keys, _) ->
+            keys.any { text.has(it) }
+        }
         val wantsNew = text.has(
             "جديد", "جديده", "سجل", "تسجيل", "اضف", "اضافه", "انشاء",
             "new", "add", "create", "record"
-        ) || extractAmount(text) != null
+        ) || extractAmount(text) != null || hasCategory
         return if (wantsNew) {
             ParsedVoiceCommand(
                 VoiceAction.NEW_EXPENSE,
@@ -139,6 +144,7 @@ fun parseVoiceCommand(raw: String): ParsedVoiceCommand? {
             return module(3)
         text.has("فترات ماليه", "فتره ماليه", "سنه ماليه", "fiscal periods", "fiscal period") ->
             return module(4)
+        text.has("زكاة", "zakat") -> return module(6)
         text.has("قيد يدوي", "manual entry", "manual journal") ->
             return ParsedVoiceCommand(
                 VoiceAction.ACCOUNTING, accountingTab = 1, openManualEntry = true

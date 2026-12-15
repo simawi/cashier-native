@@ -302,7 +302,7 @@ fun SettingsScreen(
         // ---- Signed-in account (Firebase) ----
     val settingsAccount: @Composable () -> Unit = {
             SettingsSection(
-                title = tr("حسابي"),
+                title = tr("حسابي"), sectionKey = "account",
                 subtitle = tr("حسابك الحقيقي بالإيميل وكلمة السر"),
                 icon = Icons.Filled.Email,
                 color = MaterialTheme.colorScheme.primary
@@ -373,7 +373,7 @@ fun SettingsScreen(
 
         // ---- Shop data ----
     val settingsShop: @Composable () -> Unit = {
-            SettingsSection(title = tr("بيانات المحل"), subtitle = tr("الاسم والهاتف والشعار الظاهرة في الفواتير"), icon = Icons.Filled.Store, color = MzColors.Accent) {
+            SettingsSection(title = tr("بيانات المحل"), sectionKey = "shop", subtitle = tr("الاسم والهاتف والشعار الظاهرة في الفواتير"), icon = Icons.Filled.Store, color = MzColors.Accent) {
                 ShopLogoPicker(
                     logoPath = shopLogoPath,
                     onPicked = { path -> viewModel.saveShopLogoPath(path) },
@@ -451,7 +451,7 @@ fun SettingsScreen(
 
         // ---- Appearance & language ----
     val settingsAppearance: @Composable () -> Unit = {
-            SettingsSection(title = tr("تظبيط الاستايل"), subtitle = tr("الاستايل وحجم الخط والأيقونات حسب مزاجك"), icon = Icons.Filled.DarkMode, color = MaterialTheme.colorScheme.primary) {
+            SettingsSection(title = tr("تظبيط الاستايل"), sectionKey = "appearance", subtitle = tr("الاستايل وحجم الخط والأيقونات حسب مزاجك"), icon = Icons.Filled.DarkMode, color = MaterialTheme.colorScheme.primary) {
                 Text(
                     tr("استايلات جاهزة"),
                     fontWeight = FontWeight.Bold,
@@ -848,7 +848,7 @@ fun SettingsScreen(
 
         // ---- Currencies & rates ----
     val settingsCurrencies: @Composable () -> Unit = {
-            SettingsSection(title = tr("العملات وأسعار الصرف"), subtitle = tr("عملة التطبيق للبيع والشراء في كل الأقسام"), icon = Icons.Filled.CurrencyExchange, color = MaterialTheme.colorScheme.tertiary) {
+            SettingsSection(title = tr("العملات وأسعار الصرف"), sectionKey = "currencies", subtitle = tr("عملة التطبيق للبيع والشراء في كل الأقسام"), icon = Icons.Filled.CurrencyExchange, color = MaterialTheme.colorScheme.tertiary) {
                 var showPicker by remember { mutableStateOf(false) }
                 Surface(shape = RoundedCornerShape(MzRadius.lg), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                     modifier = Modifier.fillMaxWidth()) {
@@ -925,7 +925,7 @@ fun SettingsScreen(
 
         // ---- Employees & permissions ----
     val settingsEmployees: @Composable () -> Unit = {
-            SettingsSection(title = tr("الموظفون"), subtitle = tr("حسابات حقيقية بالإيميل — يدخل الموظف من أي هاتف ويجد المحل"), icon = Icons.Filled.People, color = MaterialTheme.colorScheme.secondary) {
+            SettingsSection(title = tr("الموظفون"), sectionKey = "employees", subtitle = tr("حسابات حقيقية بالإيميل — يدخل الموظف من أي هاتف ويجد المحل"), icon = Icons.Filled.People, color = MaterialTheme.colorScheme.secondary) {
                 Text(
                     trf("%s حساب", users.size),
                     style = MaterialTheme.typography.bodySmall,
@@ -976,8 +976,16 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    // Never offer disable/remove for an employee
+                    // mapping that belongs to another shop
+                    // (ownerUid set and not this manager): acting
+                    // on it would rewrite that shop's cloud
+                    // membership. Legacy rows with blank ownerUid
+                    // are this shop's own.
                     if (user.role == Roles.EMPLOYEE &&
-                        user.uid != currentUser?.uid
+                        user.uid != currentUser?.uid &&
+                        (user.ownerUid.isBlank() ||
+                            user.ownerUid == currentUser?.uid)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1088,7 +1096,7 @@ fun SettingsScreen(
 
         // ---- Cloud sync (Firestore, tied to the manager account) ----
     val settingsSync: @Composable () -> Unit = {
-            SettingsSection(title = tr("المزامنة السحابية"), subtitle = tr("نسخة احتياطية تلقائية مرتبطة بحساب المدير — البيع يعمل دائماً دون إنترنت"), icon = Icons.Filled.CloudSync, color = MzColors.Cyan, expandSignal = openSyncSignal) {
+            SettingsSection(title = tr("المزامنة السحابية"), sectionKey = "sync", subtitle = tr("نسخة احتياطية تلقائية مرتبطة بحساب المدير — البيع يعمل دائماً دون إنترنت"), icon = Icons.Filled.CloudSync, color = MzColors.Cyan, expandSignal = openSyncSignal) {
                 Surface(
                     shape = RoundedCornerShape(MzRadius.md),
                     color = when {
@@ -1124,7 +1132,10 @@ fun SettingsScreen(
                             when {
                                 syncing -> tr("جارٍ المزامنة…")
                                 pendingSync > 0 ->
-                                    trf("بانتظار المزامنة: %s تغيير", pendingSync)
+                                    trf(
+                                        "بانتظار المزامنة: %s تغيير (يشمل المعزول بعد فشل متكرر إن وجد)",
+                                        pendingSync
+                                    )
                                 syncEverSucceeded ->
                                     tr("متزامن — بيانات المحل محفوظة سحابياً")
                                 else ->
@@ -1177,13 +1188,16 @@ fun SettingsScreen(
 
         // ---- Backup & export (v1.6.0) ----
     val settingsBackup: @Composable () -> Unit = {
-            SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = MzColors.Cyan) {
+            SettingsSection(title = tr("النسخ الاحتياطي والتصدير"), sectionKey = "backup", subtitle = tr("احفظ نسخة من بيانات المحل أو صدّرها لملفات Excel"), icon = Icons.Filled.Backup, color = MzColors.Cyan) {
                 PrimaryButton(
                     text = tr("تصدير نسخة احتياطية"),
                     onClick = {
                         exportRequest = ExportRequest(
                             title = tr("تصدير نسخة احتياطية"),
-                            fileName = "cashier-backup.json",
+                            fileName = "cashier-backup-" +
+                                SimpleDateFormat(
+                                    "yyyy-MM-dd", Locale.US
+                                ).format(Date()) + ".json",
                             mimeType = "application/json",
                             failureMessage = tr("تعذّر إنشاء النسخة الاحتياطية — حاول مجدداً")
                         ) { viewModel.buildBackupJson() }
@@ -1218,6 +1232,13 @@ fun SettingsScreen(
                     tr("الاستعادة تستبدل بيانات المحل الحالية ببيانات النسخة المختارة."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    tr("تنبيه: ملف النسخة الاحتياطية غير مشفّر ويحتوي بيانات المحل كاملة — احفظه في مكان آمن ولا ترسله لأي شخص."),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = warningColor()
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(tr("تصدير لملفات Excel / CSV"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
@@ -1271,7 +1292,7 @@ fun SettingsScreen(
 
         // ---- Data ----
     val settingsData: @Composable () -> Unit = {
-            SettingsSection(title = tr("البيانات"), subtitle = tr("بيانات تجريبية للعرض أو بدء نظيف بعد البيع"), icon = Icons.Filled.Settings, color = warningColor()) {
+            SettingsSection(title = tr("البيانات"), sectionKey = "data", subtitle = tr("بيانات تجريبية للعرض أو بدء نظيف بعد البيع"), icon = Icons.Filled.Settings, color = warningColor()) {
                 OutlinedButton(
                     onClick = { viewModel.loadDemoData() },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
@@ -1649,7 +1670,7 @@ fun SettingsScreen(
                 }
             }
             SettingsSection(
-                title = tr("الطابعات"),
+                title = tr("الطابعات"), sectionKey = "printers",
                 subtitle = tr("طابعة حرارية بلوتوث أو WiFi أو USB — الفاتورة العربية تتطبع كصورة سليمة"),
                 icon = Icons.Filled.Print,
                 color = MaterialTheme.colorScheme.primary
@@ -2082,7 +2103,16 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Filled.Print, contentDescription = null)
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text(tr("اختبار طباعة"), maxLines = 1)
+                    // The test uses the on-screen draft, saved or
+                    // not — say so when it differs from saved.
+                    Text(
+                        if (draft != savedConfig) {
+                            tr("اختبار الاختيارات الحالية قبل الحفظ")
+                        } else {
+                            tr("اختبار طباعة")
+                        },
+                        maxLines = 1
+                    )
                 }
                 if (!draft.isConfigured) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -2133,7 +2163,7 @@ fun SettingsScreen(
             }
             var scaleError by remember { mutableStateOf<String?>(null) }
             SettingsSection(
-                title = tr("باركود الميزان"),
+                title = tr("باركود الميزان"), sectionKey = "scale",
                 subtitle = tr("بيع الأصناف الموزونة بباركود الميزان مباشرة"),
                 icon = Icons.Filled.Scale,
                 color = warningColor()
@@ -2357,7 +2387,7 @@ fun SettingsScreen(
             var showPromoEditor by remember { mutableStateOf(false) }
             var promoToDelete by remember { mutableStateOf<PromoCode?>(null) }
             SettingsSection(
-                title = tr("أكواد العروض"),
+                title = tr("أكواد العروض"), sectionKey = "promos",
                 subtitle = tr("أكواد خصم بنسبة أو مبلغ، بحد أدنى وانتهاء وعدد استخدامات"),
                 icon = Icons.Filled.LocalOffer,
                 color = MzColors.Accent
@@ -2645,7 +2675,7 @@ fun SettingsScreen(
             }
             var loyaltyError by remember { mutableStateOf<String?>(null) }
             SettingsSection(
-                title = tr("نقاط الولاء"),
+                title = tr("نقاط الولاء"), sectionKey = "loyalty",
                 subtitle = tr("يكسب العميل نقاطاً مع كل شراء ويستبدلها خصماً"),
                 icon = Icons.Filled.Stars,
                 color = MzColors.Accent
@@ -2777,7 +2807,7 @@ fun SettingsScreen(
 
     val settingsAbout: @Composable () -> Unit = {
             SettingsSection(
-                title = tr("حول CASHIER"),
+                title = tr("حول CASHIER"), sectionKey = "about",
                 subtitle = tr("الإصدار والدعم ومعلومات المطوّر"),
                 icon = Icons.Filled.Info,
                 color = MaterialTheme.colorScheme.primary
@@ -2923,16 +2953,55 @@ fun SettingsScreen(
 
     // ---- Restore backup confirm ----
     pendingRestoreText?.let { text ->
+        // Header/counts only; full validation still runs inside
+        // the restore before anything is deleted.
+        val summary = remember(text) {
+            com.moaz.cashier.util.BackupManager.summaryOrNull(text)
+        }
         AlertDialog(
             shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { pendingRestoreText = null },
             title = { Text(tr("استعادة نسخة احتياطية")) },
             text = {
-                Text(
-                    tr("تحذير: ستستبدل الاستعادة بيانات المحل الحالية ") +
-                        tr("(المنتجات والمبيعات والعملاء والمصروفات) ببيانات النسخة المختارة، ") +
-                        tr("ولا يمكن التراجع عنها. هل أنت متأكد؟")
-                )
+                Column {
+                    if (summary != null) {
+                        if (summary.shopName.isNotBlank()) {
+                            Text(
+                                trf("المحل: %s", summary.shopName),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (summary.exportedAt > 0) {
+                            Text(
+                                tr("تاريخ النسخة: ") +
+                                    SimpleDateFormat(
+                                        "yyyy-MM-dd HH:mm",
+                                        Locale.US
+                                    ).format(Date(summary.exportedAt))
+                            )
+                        }
+                        Text(
+                            trf(
+                                "تحتوي: %s منتج، %s عميل، %s فاتورة، %s مصروف",
+                                summary.products, summary.customers,
+                                summary.sales, summary.expenses
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else {
+                        Text(
+                            tr("تعذّرت قراءة ملخص هذه النسخة — قد لا تكون ملف نسخة احتياطية صالحاً."),
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    Text(
+                        tr("تحذير: ستستبدل الاستعادة بيانات المحل الحالية ") +
+                            tr("(المنتجات والمبيعات والعملاء والمصروفات) ببيانات النسخة المختارة، ") +
+                            tr("ولا يمكن التراجع عنها. هل أنت متأكد؟")
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -3240,23 +3309,126 @@ fun SettingsScreen(
     pendingBaseCode?.let { code ->
         val target = currencies.firstOrNull { it.code == code }
         val catalogTarget = com.moaz.cashier.ui.WorldCatalog.currencies.firstOrNull { it.code == code }
+        // A catalog currency has no real rate yet (it used to be
+        // added at a fake 1:1, corrupting every rebased rate).
+        // It may only become base after the manager enters its
+        // real rate against the current base currency. An
+        // existing non-base row still sitting at exactly 1:1 is
+        // treated the same way.
+        val needsRate = (catalogTarget != null && target == null) ||
+            (target != null && !target.isBase &&
+                target.rateMicros == MoneyMath.RATE_SCALE)
+        val targetDigits = target?.digits ?: catalogTarget?.digits ?: 2
+        var rateText by remember(code) { mutableStateOf("") }
+        val rateMicros = MoneyMath.rateToMicros(rateText)
         AlertDialog(
+            modifier = Modifier.imePadding(),
             shape = RoundedCornerShape(MzRadius.xl),
             onDismissRequest = { pendingBaseCode = null },
             title = { Text(tr("تغيير العملة الأساسية")) },
             text = {
-                Text(
-                    trf("ستصبح %s هي العملة الأساسية، ", target?.displayName() ?: catalogTarget?.name ?: code) +
-                        tr("وستتعدل أسعار الصرف تلقائياً. المبالغ المحفوظة سابقاً ") +
-                        tr("لن تتحول — يُفضّل تغيير العملة الأساسية قبل إدخال أي بيانات. هل أنت متأكد؟")
-                )
+                Column {
+                    Text(
+                        trf(
+                            "ستصبح %s هي العملة الأساسية، وستُعاد حساب أسعار بقية العملات مقابلها من أسعارها الحالية. المبالغ المحفوظة سابقاً لن تتحول — يُفضّل تغيير العملة الأساسية قبل إدخال أي بيانات.",
+                            target?.displayName()
+                                ?: catalogTarget?.name ?: code
+                        )
+                    )
+                    if (targetDigits != baseCurrency.digits) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            trf(
+                                "تنبيه خانات الكسر: %s لها %s خانة كسر مقابل %s في %s — المبالغ المحفوظة ستُقرأ بخانات العملة الجديدة دون أي تحويل.",
+                                code, targetDigits,
+                                baseCurrency.digits, baseCurrency.code
+                            ),
+                            color = warningColor(),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (needsRate) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            tr("هذه العملة ليس لها سعر صرف حقيقي بعد، ولن تُبدَّل بسعر وهمي 1:1. أدخل سعرها الحقيقي مقابل العملة الأساسية الحالية:")
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = rateText,
+                            onValueChange = { rateText = it },
+                            label = {
+                                Text(
+                                    trf(
+                                        "كم %s يساوي 1 %s؟",
+                                        baseCurrency.code, code
+                                    )
+                                )
+                            },
+                            singleLine = true,
+                            isError = rateText.isNotBlank() &&
+                                rateMicros == null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (target != null) viewModel.setBaseCurrency(code)
-                    else if (catalogTarget != null) viewModel.selectAppCurrency(catalogTarget.code, catalogTarget.nameAr, catalogTarget.symbolAr, catalogTarget.digits)
-                    pendingBaseCode = null
-                }) { Text(tr("نعم، غيّر")) }
+                TextButton(
+                    onClick = {
+                        pendingBaseCode = null
+                        if (!needsRate && target != null) {
+                            viewModel.setBaseCurrency(code)
+                        } else if (rateMicros != null) {
+                            // Save the currency with its real rate
+                            // first, then rebase onto it.
+                            scope.launch {
+                                try {
+                                    val row = if (target != null) {
+                                        com.moaz.cashier.data
+                                            .CurrencyRate.fromInfo(
+                                                target.copy(
+                                                    rateMicros =
+                                                        rateMicros
+                                                ),
+                                                currencies.indexOfFirst {
+                                                    it.code == code
+                                                }.coerceAtLeast(0)
+                                            )
+                                    } else if (catalogTarget != null) {
+                                        com.moaz.cashier.data
+                                            .CurrencyRate(
+                                                catalogTarget.code,
+                                                catalogTarget.nameAr,
+                                                catalogTarget.symbolAr,
+                                                catalogTarget.digits
+                                                    .coerceIn(0, 3),
+                                                rateMicros,
+                                                false,
+                                                currencies.size
+                                            )
+                                    } else {
+                                        return@launch
+                                    }
+                                    repository.saveCurrency(row)
+                                    repository.setBaseCurrency(code)
+                                    viewModel.showMessage(
+                                        tr("تم تغيير العملة الأساسية")
+                                    )
+                                    viewModel.syncNow(silent = true)
+                                } catch (e: Exception) {
+                                    viewModel.showMessage(
+                                        tr("تعذّر تغيير العملة الأساسية — حاول مجدداً")
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    enabled = !needsRate || rateMicros != null
+                ) { Text(tr("نعم، غيّر")) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingBaseCode = null }) { Text(tr("إلغاء")) }
@@ -3272,8 +3444,9 @@ fun SettingsScreen(
             title = { Text(tr("مسح كل البيانات")) },
             text = {
                 Text(
-                    tr("سيتم مسح كل المنتجات والمبيعات والعملاء والمصروفات والدفعات نهائياً. ") +
-                        tr("تبقى إعدادات المحل والعملات وحسابات المستخدمين كما هي. هل أنت متأكد؟")
+                    tr("سيتم مسح كل المنتجات والمبيعات والعملاء والمصروفات والدفعات نهائياً، ") +
+                        tr("ومسح قيود المحاسبة اليدوية ووحداتها (الأصول والرواتب والضرائب والموازنات والزكاة). ") +
+                        tr("يبقى سجل التدقيق كما هو، وتبقى إعدادات المحل والعملات وحسابات المستخدمين. هل أنت متأكد؟")
                 )
             },
             confirmButton = {
@@ -3336,8 +3509,28 @@ fun SettingsScreen(
                     if (typedWord == "حذف" ||
                         typedWord.equals("DELETE", ignoreCase = true)
                     ) {
-                        viewModel.clearAllData()
                         showClearStep2 = false
+                        // Accounting now syncs: queue empty
+                        // accounting documents first so the cloud
+                        // copy is overwritten and a later pull
+                        // cannot resurrect the cleared journal/
+                        // modules (clearAllData deletes the local
+                        // rows but queues no settings delete).
+                        scope.launch {
+                            try {
+                                repository.saveSetting(
+                                    SettingKeys.ACCOUNTING_JOURNAL, ""
+                                )
+                                repository.saveSetting(
+                                    SettingKeys.ACCOUNTING_MODULES, ""
+                                )
+                            } catch (e: Exception) {
+                                // Local clear still proceeds; the
+                                // cloud copy is overwritten on the
+                                // next accounting save/sync.
+                            }
+                            viewModel.clearAllData()
+                        }
                     } else {
                         error =
                             if (com.moaz.cashier.ui.AppLanguage.isArabic) {
@@ -3430,9 +3623,15 @@ private fun SettingsSection(
     icon: ImageVector,
     color: Color,
     expandSignal: Int = 0,
+    // Stable identity for the collapsed/expanded state: never the
+    // translated title, so switching language keeps sections as
+    // the manager left them.
+    sectionKey: String = "section",
     content: @Composable () -> Unit
 ) {
-    var expanded by rememberSaveable(title) { mutableStateOf(false) }
+    var expanded by rememberSaveable(sectionKey) {
+        mutableStateOf(false)
+    }
     // External open request (top-bar sync pill): expand in place.
     // Consuming the signal (back to 0) never collapses the section.
     LaunchedEffect(expandSignal) {

@@ -75,7 +75,9 @@ fun VoiceMicButton(
 
     FloatingActionButton(
         onClick = { listening = true },
-        modifier = modifier.size(56.dp),
+        // 48dp: still a clear touch target, covering less of
+        // the screen content/action area underneath.
+        modifier = modifier.size(48.dp),
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
         shape = CircleShape
@@ -83,7 +85,7 @@ fun VoiceMicButton(
         Icon(
             Icons.Filled.Mic,
             contentDescription = tr("التحكم الصوتي"),
-            modifier = Modifier.size(26.dp)
+            modifier = Modifier.size(24.dp)
         )
     }
 

@@ -46,6 +46,11 @@ object CsvExporter {
     private fun row(vararg cells: String): String =
         cells.joinToString(",") { esc(it) }
 
+    private fun saleCurrency(
+        sale: Sale,
+        currency: CurrencyInfo
+    ): CurrencyInfo = InvoiceFormatter.currencyForSale(currency, sale)
+
     /** Plain spreadsheet number: no thousands separators. */
     private fun amount(minor: Long, currency: CurrencyInfo): String =
         MoneyMath.formatPlain(minor, currency.digits).replace(",", "")
@@ -70,12 +75,15 @@ object CsvExporter {
                     dateFormat.format(Date(s.createdAt)),
                     s.customerId?.let { customersById[it] } ?: "",
                     s.paymentMethod,
-                    amount(s.subtotalMinor, currency),
-                    amount(s.discountMinor, currency),
-                    amount(s.totalMinor, currency),
-                    amount(s.cashPaidMinor, currency),
-                    amount(s.transferPaidMinor, currency),
-                    amount(s.creditMinor, currency),
+                    // Amounts are in the sale's own currency;
+                    // format with its fraction digits, not
+                    // today's base currency digits.
+                    amount(s.subtotalMinor, saleCurrency(s, currency)),
+                    amount(s.discountMinor, saleCurrency(s, currency)),
+                    amount(s.totalMinor, saleCurrency(s, currency)),
+                    amount(s.cashPaidMinor, saleCurrency(s, currency)),
+                    amount(s.transferPaidMinor, saleCurrency(s, currency)),
+                    amount(s.creditMinor, saleCurrency(s, currency)),
                     s.currencyCode,
                     s.soldByName
                 )

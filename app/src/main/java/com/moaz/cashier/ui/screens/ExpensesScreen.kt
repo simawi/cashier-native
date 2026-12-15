@@ -413,9 +413,14 @@ fun ExpensesScreen(
             voiceDraft = pendingVoiceDraft,
             onMessage = { viewModel.showMessage(it) },
             onDismiss = { showAdd = false; pendingVoiceDraft = null },
-            onSave = { expense ->
-                viewModel.addExpense(expense)
-                showAdd = false
+            onSave = { expense, onResult ->
+                viewModel.addExpense(expense) { success ->
+                    onResult(success)
+                    if (success) {
+                        showAdd = false
+                        pendingVoiceDraft = null
+                    }
+                }
             }
         )
     }
@@ -446,8 +451,9 @@ fun ExpensesScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteExpense(expense)
-                        toDelete = null
+                        viewModel.deleteExpense(expense) { success ->
+                            if (success) toDelete = null
+                        }
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
@@ -621,7 +627,7 @@ private fun AddExpenseSheet(
     voiceDraft: ExpenseVoiceDraft? = null,
     onMessage: (String) -> Unit = {},
     onDismiss: () -> Unit,
-    onSave: (Expense) -> Unit
+    onSave: (Expense, (Boolean) -> Unit) -> Unit
 ) {
     var title by remember { mutableStateOf(voiceDraft?.title ?: "") }
     var category by remember { mutableStateOf(voiceDraft?.category ?: "") }
@@ -636,8 +642,9 @@ private fun AddExpenseSheet(
         )
     }
     var showVoiceFill by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
 
-    EditorSheet(onDismissRequest = onDismiss) {
+    EditorSheet(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -815,25 +822,36 @@ private fun AddExpenseSheet(
                 SecondaryButton(
                     text = tr("إلغاء"),
                     onClick = onDismiss,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
                     text = tr("حفظ المصروف"),
+                    enabled = !saving,
+                    loading = saving,
                     onClick = {
                         val amountMinor = MoneyMath.parse(amount, currency.digits)
                         when {
                             title.isBlank() -> error = tr("اكتب عنوان المصروف")
                             amountMinor == null || amountMinor <= 0 ->
                                 error = tr("أدخل مبلغاً صحيحاً أكبر من صفر")
-                            else -> onSave(
-                                Expense(
-                                    title = title.trim(),
-                                    category = category.trim(),
-                                    amountMinor = amountMinor,
-                                    note = note.trim(),
-                                    method = method
-                                )
-                            )
+                            else -> {
+                                saving = true
+                                onSave(
+                                    Expense(
+                                        title = title.trim(),
+                                        category = category.trim(),
+                                        amountMinor = amountMinor,
+                                        note = note.trim(),
+                                        method = method
+                                    )
+                                ) { success ->
+                                    saving = false
+                                    if (!success) {
+                                        error = tr("تعذّر حفظ المصروف — حاول مجدداً")
+                                    }
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.weight(1.4f),

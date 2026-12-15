@@ -34,10 +34,16 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Scale
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Switch
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -111,7 +117,8 @@ private val ACCOUNTS = listOf(
     Account("5400", "مصروف الضرائب", "مصروفات"),
     // Stocktake shortage/surplus and damaged/lost stock. A credit
     // balance here is a stocktake gain (surplus found on counting).
-    Account("5500", "فروقات الجرد والتلف", "مصروفات")
+    Account("5500", "فروقات الجرد والتلف", "مصروفات"),
+    Account("5600", "الزكاة", "مصروفات")
 )
 
 private fun accountName(code: String): String =
@@ -160,6 +167,24 @@ private fun NavTile(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 3)
+        }
+    }
+}
+
+/** Report-period selector: all time / current month / current
+ * fiscal year / last 30 days. */
+@Composable
+private fun PeriodTiles(selected: Int, onSelect: (Int) -> Unit) {
+    val labels = listOf("كل الزمن", "الشهر الحالي", "السنة المالية", "آخر 30 يوماً")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        labels.forEachIndexed { i, label ->
+            NavTile(
+                label = tr(label), icon = null, selected = selected == i,
+                modifier = Modifier.weight(1f), minHeight = 48.dp
+            ) { onSelect(i) }
         }
     }
 }
@@ -225,22 +250,40 @@ private data class AiRecommendation(
     val action: () -> Unit
 )
 
-private fun parseManual(json: String): List<JournalEntry> = try {
-    val arr = JSONArray(json)
-    (0 until arr.length()).mapNotNull { i ->
-        val o = arr.getJSONObject(i)
-        val amount = o.optLong("amount")
-        val debit = o.optString("debit"); val credit = o.optString("credit")
-        if (amount <= 0 || debit == credit ||
-            ACCOUNTS.none { it.code == debit } ||
-            ACCOUNTS.none { it.code == credit }) null else JournalEntry(
-            id = o.optString("id").ifBlank { "man-$i" }, at = o.optLong("at"),
-            description = o.optString("desc"),
-            lines = listOf(JournalLine(debit, amount, 0), JournalLine(credit, 0, amount)),
-            manual = true
-        )
+/**
+ * Parses saved manual entries. The Boolean is true when the stored
+ * text is corrupt (unparseable, or any single item had to be
+ * skipped): the screen then shows an error and blocks saving, so a
+ * corrupt value is never silently overwritten with an empty list.
+ * Each item is parsed on its own; only the corrupt item is skipped.
+ */
+private fun parseManual(json: String): Pair<List<JournalEntry>, Boolean> {
+    if (json.isBlank()) return emptyList<JournalEntry>() to false
+    val arr = try { JSONArray(json) } catch (e: Exception) {
+        return emptyList<JournalEntry>() to true
     }
-} catch (e: Exception) { emptyList() }
+    var corrupt = false
+    val out = mutableListOf<JournalEntry>()
+    for (i in 0 until arr.length()) {
+        try {
+            val o = arr.getJSONObject(i)
+            val amount = o.optLong("amount")
+            val debit = o.optString("debit"); val credit = o.optString("credit")
+            if (amount <= 0 || debit == credit ||
+                ACCOUNTS.none { it.code == debit } ||
+                ACCOUNTS.none { it.code == credit }) {
+                corrupt = true
+            } else out += JournalEntry(
+                id = o.optString("id").ifBlank { "man-$i" }, at = o.optLong("at"),
+                description = o.optString("desc"),
+                lines = listOf(JournalLine(debit, amount, 0),
+                    JournalLine(credit, 0, amount)),
+                manual = true
+            )
+        } catch (e: Exception) { corrupt = true }
+    }
+    return out to corrupt
+}
 
 private fun manualToJson(entries: List<JournalEntry>): String {
     val arr = JSONArray()
@@ -255,21 +298,109 @@ private fun manualToJson(entries: List<JournalEntry>): String {
     return arr.toString()
 }
 
-private fun moduleRoot(json: String): JSONObject =
-    try { if (json.isBlank()) JSONObject() else JSONObject(json) } catch (e: Exception) { JSONObject() }
+/**
+ * Parses the accounting-modules JSON. The Boolean flags corruption
+ * (unparseable text, or a known key holding the wrong type) so the
+ * screen can show an error and block saving over the corrupt text
+ * instead of silently replacing it with an empty object.
+ */
+private fun parseModules(json: String): Pair<JSONObject, Boolean> {
+    if (json.isBlank()) return JSONObject() to false
+    val root = try { JSONObject(json) } catch (e: Exception) {
+        return JSONObject() to true
+    }
+    val arrayKeys = listOf("assets", "payroll", "taxes", "budgets", "zakatPayments")
+    val corrupt = arrayKeys.any { root.has(it) && root.optJSONArray(it) == null } ||
+        (root.has("zakat") && root.optJSONObject("zakat") == null)
+    return root to corrupt
+}
+private fun moduleRoot(json: String): JSONObject = parseModules(json).first
 private fun JSONObject.arr(key: String): JSONArray = optJSONArray(key) ?: JSONArray()
-/** Sum of the monthly depreciation entries actually posted: each
- * month posts cost/life (integer division), the final month posts
- * the remainder, so book value must use this — not cost*months/life,
- * which drifts by rounding. */
-private fun accumulatedDepreciation(cost: Long, life: Int, months: Int): Long =
-    if (months >= life) cost else (cost / life) * months
+private const val DAY_MS = 86_400_000L
 
-private fun monthDiff(from: Long, to: Long): Int {
-    val a = java.util.Calendar.getInstance().apply { timeInMillis = from }
-    val b = java.util.Calendar.getInstance().apply { timeInMillis = to }
-    return ((b.get(java.util.Calendar.YEAR) - a.get(java.util.Calendar.YEAR)) * 12 +
-        b.get(java.util.Calendar.MONTH) - a.get(java.util.Calendar.MONTH)).coerceAtLeast(0)
+/**
+ * Accumulated depreciation pro-rated by day from the purchase date:
+ * one month of life counts as 30 days, so an asset bought yesterday
+ * has one day of depreciation, not a whole month. Never exceeds the
+ * cost, so book value never goes negative.
+ */
+private fun accumulatedDepreciation(cost: Long, lifeMonths: Int, at: Long, now: Long): Long {
+    if (cost <= 0 || at <= 0) return 0L
+    val lifeDays = lifeMonths.coerceAtLeast(1).toLong() * 30L
+    val elapsedDays = ((now - at) / DAY_MS).coerceIn(0L, lifeDays)
+    if (elapsedDays >= lifeDays) return cost
+    // Split the multiplication so large costs cannot overflow Long.
+    return (cost / lifeDays) * elapsedDays +
+        (cost % lifeDays) * elapsedDays / lifeDays
+}
+
+/** Date picker returning local noon of the chosen day, so the
+ * stored date never shifts with the time zone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountingDatePicker(
+    initialMillis: Long,
+    onDismiss: () -> Unit,
+    onPicked: (Long) -> Unit
+) {
+    val initialUtc = remember(initialMillis) {
+        val local = java.util.Calendar.getInstance()
+            .apply { timeInMillis = initialMillis }
+        java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(local.get(java.util.Calendar.YEAR),
+                local.get(java.util.Calendar.MONTH),
+                local.get(java.util.Calendar.DAY_OF_MONTH))
+        }.timeInMillis
+    }
+    val pickerState = rememberDatePickerState(
+        initialSelectedDateMillis = initialUtc, yearRange = 2000..2100)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val utc = pickerState.selectedDateMillis ?: return@TextButton
+                    val cal = java.util.Calendar.getInstance(
+                        java.util.TimeZone.getTimeZone("UTC"))
+                        .apply { timeInMillis = utc }
+                    val localNoon = java.util.Calendar.getInstance().apply {
+                        clear()
+                        set(cal.get(java.util.Calendar.YEAR),
+                            cal.get(java.util.Calendar.MONTH),
+                            cal.get(java.util.Calendar.DAY_OF_MONTH), 12, 0, 0)
+                    }.timeInMillis
+                    onPicked(localNoon)
+                },
+                enabled = pickerState.selectedDateMillis != null,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text(tr("تأكيد")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("إلغاء")) }
+        }
+    ) {
+        DatePicker(state = pickerState, showModeToggle = false,
+            title = {
+                Text(tr("اختيار التاريخ"),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 20.dp))
+            })
+    }
+}
+
+private fun fmtDate(millis: Long): String =
+    SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date(millis))
+
+/** True when [millis] falls on a calendar day after today. */
+private fun isAfterToday(millis: Long): Boolean {
+    val a = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+    val b = java.util.Calendar.getInstance()
+    return a.get(java.util.Calendar.YEAR) > b.get(java.util.Calendar.YEAR) ||
+        (a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
+            a.get(java.util.Calendar.DAY_OF_YEAR) >
+                b.get(java.util.Calendar.DAY_OF_YEAR))
 }
 
 @Composable
@@ -304,8 +435,28 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     val returnItems by viewModel.accountingReturnItems.collectAsState()
     val manualJson by viewModel.accountingJournalJson.collectAsState()
     val modulesJson by viewModel.accountingModulesJson.collectAsState()
-    val modules = remember(modulesJson) { moduleRoot(modulesJson) }
+    val modulesParsed = remember(modulesJson) { parseModules(modulesJson) }
+    val modules = modulesParsed.first
+    val modulesCorrupt = modulesParsed.second
+    // Fiscal closing: records dated on/before this instant cannot be
+    // added, edited or deleted from this screen until reopened.
+    val closedUntil = modules.optLong("closedUntil", 0L)
+    fun isClosed(at: Long): Boolean = closedUntil > 0 && at <= closedUntil
+    var blockedMsg by remember { mutableStateOf("") }
+    // One shared delete-confirmation for every record in this screen.
+    var pendingDelete by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    fun confirmDelete(label: String, at: Long, action: () -> Unit) {
+        if (isClosed(at)) {
+            blockedMsg = tr("هذه الفترة مقفلة حتى") + " " + fmtDate(closedUntil) +
+                " — " + tr("أعد فتحها من الفترات المالية أولاً")
+        } else pendingDelete = label to action
+    }
     fun saveModules(mutator: (JSONObject) -> Unit) {
+        // Never overwrite corrupt stored text with a fresh object.
+        if (modulesCorrupt) {
+            blockedMsg = tr("بيانات وحدات المحاسبة المحفوظة تالفة — الحفظ موقوف حتى لا تُفقد البيانات. راجع الدعم.")
+            return
+        }
         val copy = moduleRoot(modules.toString()); mutator(copy)
         viewModel.saveAccountingModules(copy.toString())
     }
@@ -314,6 +465,11 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     // then posts debit payable / credit 1000|1010 on that date
     // instead of rewriting the original accrual.
     fun settleModule(key: String, id: String, payAccount: String) {
+        if (isClosed(System.currentTimeMillis())) {
+            blockedMsg = tr("هذه الفترة مقفلة حتى") + " " + fmtDate(closedUntil) +
+                " — " + tr("أعد فتحها من الفترات المالية أولاً")
+            return
+        }
         saveModules { root ->
             val arr = root.arr(key)
             for (j in 0 until arr.length()) {
@@ -330,7 +486,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     }
     val currency by viewModel.baseCurrency.collectAsState()
 
-    val manual = remember(manualJson) { parseManual(manualJson) }
+    val manualParsed = remember(manualJson) { parseManual(manualJson) }
+    val manual = manualParsed.first
+    val manualCorrupt = manualParsed.second
     val entries = remember(sales, saleItems, returns, returnItems, expenses, purchases, customerPayments, supplierPayments, products, variants, stocktakes, appliedStocktakeItems, manual, modulesJson) {
         val list = mutableListOf<JournalEntry>()
         val costBySale = saleItems.groupBy { it.saleId }
@@ -375,7 +533,11 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             if (ret.totalMinor > 0) {
                 lines += JournalLine("4000", ret.totalMinor, 0)
                 lines += JournalLine(
-                    if (ret.refundMethod == "debt") "1100" else "1000",
+                    when (ret.refundMethod) {
+                        "debt" -> "1100"
+                        "transfer" -> "1010"
+                        else -> "1000"
+                    },
                     0, ret.totalMinor)
             }
             val cost = restockedByReturn[ret.id] ?: 0L
@@ -426,12 +588,24 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 tr("شراء أصل ثابت") + ": " + a.optString("name"),
                 listOf(JournalLine("1300", cost, 0), JournalLine(pay, 0, cost)))
             val life = a.optInt("life", 60).coerceAtLeast(1)
-            val months = minOf(monthDiff(at, System.currentTimeMillis()), life)
-            val monthly = cost / life
-            for (m in 1..months) {
-                val amount = if (m == life) cost - monthly * (life - 1) else monthly
+            // Daily pro-rata, posted in monthly slices: slice m is
+            // the accumulated depreciation at day m*30 minus the
+            // slice before it, dated at the slice end but never
+            // after today. The final slice takes the remainder, so
+            // the slices always sum to the accumulated amount.
+            val nowMs = System.currentTimeMillis()
+            val elapsedDays = if (at > 0)
+                ((nowMs - at) / DAY_MS).coerceIn(0L, life.toLong() * 30L) else 0L
+            val slices = ((elapsedDays + 29) / 30).toInt()
+            var posted = 0L
+            for (m in 1..slices) {
+                val upto = accumulatedDepreciation(
+                    cost, life, at, at + minOf(m.toLong() * 30L, elapsedDays) * DAY_MS)
+                val amount = upto - posted
+                posted = upto
                 if (amount > 0) list += JournalEntry(
-                    "depr-" + a.optString("id") + "-" + m, at + m * 2592000000L,
+                    "depr-" + a.optString("id") + "-" + m,
+                    minOf(at + m.toLong() * 30L * DAY_MS, nowMs),
                     tr("إهلاك") + ": " + a.optString("name"),
                     listOf(JournalLine("5200", amount, 0), JournalLine("1310", 0, amount)))
             }
@@ -480,6 +654,20 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 "tax-settle-" + r.optString("id"), paidAt,
                 tr("ضريبة") + ": " + r.optString("name") + " (" + r.optString("country") + ")",
                 listOf(JournalLine("2200", amount, 0), JournalLine(payAccount, 0, amount)))
+        }
+        // Zakat payments: debit zakat expense 5600, credit the
+        // cash/bank account the payment was made from.
+        val zakatPayments = modules.arr("zakatPayments")
+        for (i in 0 until zakatPayments.length()) {
+            val r = zakatPayments.optJSONObject(i) ?: continue
+            val amount = r.optLong("amount"); if (amount <= 0) continue
+            val payAccount = r.optString("payAccount", "1000")
+                .takeIf { it == "1000" || it == "1010" } ?: "1000"
+            val note = r.optString("note")
+            list += JournalEntry("zakat-" + r.optString("id"), r.optLong("at"),
+                tr("الزكاة") + if (note.isNotBlank()) ": " + note else "",
+                listOf(JournalLine("5600", amount, 0),
+                    JournalLine(payAccount, 0, amount)))
         }
         // Applied stocktakes post their variance explicitly to
         // 5500 (shortage = debit expense, surplus = credit gain),
@@ -534,12 +722,108 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
         (list + manual).sortedByDescending { it.at }
     }
 
-    fun totals(code: String): Pair<Long, Long> {
-        var d = 0L; var c = 0L
-        entries.forEach { e -> e.lines.filter { it.account == code }.forEach { d += it.debit; c += it.credit } }
-        return d to c
+    // Account totals computed once per entries change, not on every
+    // recomposition for every account.
+    val totalsMap = remember(entries) {
+        val map = mutableMapOf<String, Pair<Long, Long>>()
+        entries.forEach { e -> e.lines.forEach { l ->
+            val prev = map[l.account] ?: (0L to 0L)
+            map[l.account] = (prev.first + l.debit) to (prev.second + l.credit)
+        } }
+        map
     }
+    fun totals(code: String): Pair<Long, Long> = totalsMap[code] ?: (0L to 0L)
     fun balance(code: String): Long { val (d, c) = totals(code); return d - c }
+    /** Net debit-minus-credit movement of one account in [from, to). */
+    fun movement(code: String, from: Long, to: Long): Long =
+        entries.filter { it.at in from until to }.sumOf { e ->
+            e.lines.filter { it.account == code }.sumOf { it.debit - it.credit } }
+    // Report period: 0 all time, 1 current month, 2 current fiscal
+    // year (from the configured start month), 3 last 30 days.
+    var reportPeriod by remember { mutableStateOf(0) }
+    fun periodRange(period: Int): Pair<Long, Long> {
+        val now = System.currentTimeMillis()
+        val cal = java.util.Calendar.getInstance()
+        return when (period) {
+            1 -> {
+                cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+                cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                cal.set(java.util.Calendar.MINUTE, 0)
+                cal.set(java.util.Calendar.SECOND, 0)
+                cal.set(java.util.Calendar.MILLISECOND, 0)
+                cal.timeInMillis to (now + 1)
+            }
+            2 -> {
+                val startMonth = modules.optInt("fiscalStartMonth", 1).coerceIn(1, 12)
+                cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+                cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                cal.set(java.util.Calendar.MINUTE, 0)
+                cal.set(java.util.Calendar.SECOND, 0)
+                cal.set(java.util.Calendar.MILLISECOND, 0)
+                if (cal.get(java.util.Calendar.MONTH) + 1 < startMonth)
+                    cal.add(java.util.Calendar.YEAR, -1)
+                cal.set(java.util.Calendar.MONTH, startMonth - 1)
+                cal.timeInMillis to (now + 1)
+            }
+            3 -> (now - 30 * DAY_MS) to (now + 1)
+            else -> 0L to Long.MAX_VALUE
+        }
+    }
+
+    // ---- Zakat (module 6) ----
+    // Settings live in modules JSON under "zakat"; payments under
+    // "zakatPayments" and post debit 5600 / credit cash-or-bank.
+    // Nisab is set by the user in shop currency (0 = not set yet);
+    // the rate defaults to 2.5% and stays editable. The hawl is a
+    // lunar year of 354 days from the chosen start date.
+    val zakatSettings = modules.optJSONObject("zakat") ?: JSONObject()
+    val zakatNisab = zakatSettings.optLong("nisab")
+    val zakatRateBp = zakatSettings.optInt("rateBp", 250).coerceIn(0, 10000)
+    val zakatHawlStart = zakatSettings.optLong("hawlStart")
+        .takeIf { it > 0 } ?: java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    val zakatIncCash = zakatSettings.optBoolean("incCash", true)
+    val zakatIncBank = zakatSettings.optBoolean("incBank", true)
+    val zakatIncInventory = zakatSettings.optBoolean("incInventory", true)
+    val zakatIncReceivables = zakatSettings.optBoolean("incReceivables", true)
+    val zakatDedPayables = zakatSettings.optBoolean("dedPayables", true)
+    val zakatCashAmt = balance("1000").coerceAtLeast(0)
+    val zakatBankAmt = balance("1010").coerceAtLeast(0)
+    // Inventory at current cost, including variant stock.
+    val zakatInventoryAmt = products.sumOf {
+        it.stock.coerceAtLeast(0).toLong() * it.costMinor.coerceAtLeast(0)
+    } + variants.sumOf {
+        it.stock.coerceAtLeast(0).toLong() * it.costMinor.coerceAtLeast(0)
+    }
+    val zakatReceivablesAmt = balance("1100").coerceAtLeast(0)
+    val zakatPayablesAmt = (-balance("2000")).coerceAtLeast(0) +
+        (-balance("2100")).coerceAtLeast(0) + (-balance("2200")).coerceAtLeast(0)
+    val zakatBase = (if (zakatIncCash) zakatCashAmt else 0L) +
+        (if (zakatIncBank) zakatBankAmt else 0L) +
+        (if (zakatIncInventory) zakatInventoryAmt else 0L) +
+        (if (zakatIncReceivables) zakatReceivablesAmt else 0L) -
+        (if (zakatDedPayables) zakatPayablesAmt else 0L)
+    val zakatNisabReached = zakatNisab > 0 && zakatBase >= zakatNisab
+    val zakatDue = if (zakatNisabReached)
+        zakatBase.coerceAtLeast(0) * zakatRateBp / 10000L else 0L
+    val zakatHawlEnd = zakatHawlStart + 354L * DAY_MS
+    val zakatDaysLeft = ((zakatHawlEnd - System.currentTimeMillis() +
+        DAY_MS - 1) / DAY_MS).coerceAtLeast(0)
+    val zakatHawlComplete = System.currentTimeMillis() >= zakatHawlEnd
+    var zakatPaidThisHawl = 0L
+    val zakatPaymentsArr = modules.arr("zakatPayments")
+    for (i in 0 until zakatPaymentsArr.length()) {
+        val r = zakatPaymentsArr.optJSONObject(i) ?: continue
+        if (r.optLong("at") >= zakatHawlStart)
+            zakatPaidThisHawl += r.optLong("amount").coerceAtLeast(0)
+    }
+    val zakatRemaining = (zakatDue - zakatPaidThisHawl).coerceAtLeast(0)
+    var showZakatPay by remember { mutableStateOf(false) }
+    var pendingNewHawl by remember { mutableStateOf(0L) }
 
     var ledgerAccount by remember { mutableStateOf("1000") }
     var showAdd by remember { mutableStateOf(false) }
@@ -550,6 +834,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
         }
     }
     var aiDays by remember { mutableStateOf(30) }
+    var budgetPeriodState by remember { mutableStateOf(1) }
     var showModuleAdd by remember { mutableStateOf(false) }
     val sectionTiles = listOf(
         "شجرة الحسابات" to Icons.Filled.AccountBalance,
@@ -569,9 +854,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Filled.ArrowBack, contentDescription = tr("رجوع"),
-                        modifier = Modifier.size(18.dp))
+                        modifier = Modifier.size(22.dp))
                 }
                 Column(Modifier.weight(1f)) {
                     ScreenHeader(title = tr("المحاسبة"), subtitle = tr("قيود تلقائية من عمليات المحل وقيود يدوية"))
@@ -598,6 +883,18 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        if (manualCorrupt || modulesCorrupt) item {
+            AppCard(Modifier.fillMaxWidth()) {
+                Text(
+                    if (manualCorrupt)
+                        tr("بيانات القيود اليدوية المحفوظة تالفة جزئياً أو كلياً — عُرض السليم منها فقط، والحفظ والحذف موقوفان حتى لا تُفقد البيانات. راجع الدعم.")
+                    else
+                        tr("بيانات وحدات المحاسبة المحفوظة تالفة — الحفظ موقوف حتى لا تُفقد البيانات. راجع الدعم."),
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold)
             }
         }
 
@@ -640,8 +937,12 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (e.manual) IconButton(onClick = {
-                                viewModel.saveAccountingJournal(
-                                    manualToJson(manual.filter { it.id != e.id }))
+                                if (manualCorrupt) blockedMsg =
+                                    tr("بيانات القيود اليدوية المحفوظة تالفة جزئياً أو كلياً — عُرض السليم منها فقط، والحفظ والحذف موقوفان حتى لا تُفقد البيانات. راجع الدعم.")
+                                else confirmDelete(e.description, e.at) {
+                                    viewModel.saveAccountingJournal(
+                                        manualToJson(manual.filter { it.id != e.id }))
+                                }
                             }) { Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
                         }
                         e.lines.forEach { l ->
@@ -667,10 +968,18 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     e.lines.filter { it.account == ledgerAccount }.map { e to it }
                 }
                 if (lines.isEmpty()) item { Text(tr("لا توجد حركات على هذا الحساب")) }
+                // Credit-normal accounts (liabilities, equity,
+                // revenue, accumulated depreciation) read positive
+                // on their normal side instead of confusingly negative.
+                val ledgerAcc = ACCOUNTS.firstOrNull { it.code == ledgerAccount }
+                val creditNormal = ledgerAcc != null &&
+                    (ledgerAcc.typeAr in listOf("خصوم", "حقوق ملكية", "إيرادات") ||
+                        ledgerAcc.code == "1310")
                 var runningTotal = 0L
                 val withBalance = lines.map { pair ->
                     runningTotal += pair.second.debit - pair.second.credit
-                    Triple(pair.first, pair.second, runningTotal)
+                    Triple(pair.first, pair.second,
+                        if (creditNormal) -runningTotal else runningTotal)
                 }
                 items(withBalance) { (e, l, bal) ->
                     AppCard(Modifier.fillMaxWidth()) {
@@ -684,7 +993,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                     style = MaterialTheme.typography.bodySmall)
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                MoneyText(if (l.debit > 0) l.debit else -l.credit, currency)
+                                MoneyText(
+                                    if (creditNormal) l.credit - l.debit
+                                    else l.debit - l.credit, currency)
                                 Row {
                                     Text(tr("الرصيد") + ": ", style = MaterialTheme.typography.bodySmall)
                                     MoneyText(bal, currency)
@@ -695,24 +1006,41 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 }
             }
             3 -> {
-                item { Row(Modifier.fillMaxWidth()) {
-                    Text(tr("الحساب"), Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                    Text(tr("مدين"), fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.padding(horizontal = 8.dp))
-                    Text(tr("دائن"), fontWeight = FontWeight.Bold)
-                } }
+                item {
+                    Column {
+                        PeriodTiles(reportPeriod) { reportPeriod = it }
+                        Spacer(Modifier.height(8.dp))
+                        Text(tr("أرصدة صافية: كل حساب يظهر في جانبه فقط."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(tr("الحساب"), Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                            Text(tr("مدين"), fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.padding(horizontal = 8.dp))
+                            Text(tr("دائن"), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                val (tbFrom, tbTo) = periodRange(reportPeriod)
                 items(ACCOUNTS) { acc ->
-                    val (d, c) = totals(acc.code)
+                    val net = if (reportPeriod == 0) balance(acc.code)
+                        else movement(acc.code, tbFrom, tbTo)
                     AppCard(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth()) {
                             Text(acc.code + " " + tr(acc.nameAr), Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                            MoneyText(d, currency); Spacer(Modifier.padding(horizontal = 8.dp)); MoneyText(c, currency)
+                            MoneyText(maxOf(net, 0L), currency)
+                            Spacer(Modifier.padding(horizontal = 8.dp))
+                            MoneyText(maxOf(-net, 0L), currency)
                         }
                     }
                 }
                 item {
-                    val td = ACCOUNTS.sumOf { totals(it.code).first }
-                    val tc = ACCOUNTS.sumOf { totals(it.code).second }
+                    val nets = ACCOUNTS.map { acc ->
+                        if (reportPeriod == 0) balance(acc.code)
+                        else movement(acc.code, tbFrom, tbTo) }
+                    val td = nets.sumOf { maxOf(it, 0L) }
+                    val tc = nets.sumOf { maxOf(-it, 0L) }
                     AppCard(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth()) {
                             Text(tr("الإجمالي"), Modifier.weight(1f), fontWeight = FontWeight.Bold)
@@ -724,13 +1052,21 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 }
             }
             4 -> item {
-                val revenue = -balance("4000")
-                val cogs = balance("5000")
-                val opex = balance("5100")
-                val depr = balance("5200"); val salaries = balance("5300"); val taxExp = balance("5400")
+                val (incFrom, incTo) = periodRange(reportPeriod)
+                fun inc(code: String): Long =
+                    if (reportPeriod == 0) balance(code)
+                    else movement(code, incFrom, incTo)
+                val revenue = -inc("4000")
+                val cogs = inc("5000")
+                val opex = inc("5100")
+                val depr = inc("5200"); val salaries = inc("5300"); val taxExp = inc("5400")
                 // Debit = shortage/damage loss; credit = stocktake gain.
-                val stockDiff = balance("5500")
-                val net = revenue - cogs - opex - depr - salaries - taxExp - stockDiff
+                val stockDiff = inc("5500")
+                val zakatExp = inc("5600")
+                val net = revenue - cogs - opex - depr - salaries - taxExp - stockDiff - zakatExp
+                Column {
+                PeriodTiles(reportPeriod) { reportPeriod = it }
+                Spacer(Modifier.height(10.dp))
                 AppCard(Modifier.fillMaxWidth()) {
                     listOf(
                         tr("إيرادات المبيعات") to revenue,
@@ -740,6 +1076,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         tr("الرواتب والأجور") to -salaries,
                         tr("مصروف الضرائب") to -taxExp,
                         tr("فروقات الجرد والتلف") to -stockDiff,
+                        tr("الزكاة") to -zakatExp,
                         tr("صافي الربح") to net
                     ).forEach { (label, v) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -752,29 +1089,67 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                }
             }
             5 -> item {
                 val inventory = balance("1200")
                 val fixedNet = balance("1300") + balance("1310")
-                val assets = balance("1000") + balance("1010") + balance("1100") + inventory + fixedNet
-                val liabilities = -balance("2000") - balance("2100") - balance("2200")
+                // Overpayments are reclassified instead of showing as
+                // negative debt: customers who paid ahead are a
+                // liability, suppliers paid ahead are an asset.
+                val recv = balance("1100")
+                val supp = balance("2000")
+                val assets = balance("1000") + balance("1010") +
+                    maxOf(recv, 0L) + inventory + fixedNet + maxOf(supp, 0L)
+                val liabilities = maxOf(-recv, 0L) + maxOf(-supp, 0L) -
+                    balance("2100") - balance("2200")
+                // Equity in detail: capital + retained earnings +
+                // accumulated net profit (all revenue/expense
+                // accounts), instead of one subtraction figure.
+                val capital = -balance("3000")
+                val retained = -balance("3100")
+                val accumProfit = -balance("4000") - balance("5000") -
+                    balance("5100") - balance("5200") - balance("5300") -
+                    balance("5400") - balance("5500") - balance("5600")
+                val equity = capital + retained + accumProfit
                 AppCard(Modifier.fillMaxWidth()) {
-                    listOf(
+                    val rows = mutableListOf(
                         tr("الصندوق") to balance("1000"),
                         tr("البنك والتحويلات") to balance("1010"),
-                        tr("ذمم العملاء") to balance("1100"),
+                        tr("ذمم العملاء") to maxOf(recv, 0L),
                         tr("المخزون بسعر التكلفة") to inventory,
-                        tr("الأصول الثابتة بعد الإهلاك") to fixedNet,
-                        tr("إجمالي الأصول") to assets,
-                        tr("ذمم الموردين") to -balance("2000"),
-                        tr("رواتب مستحقة") to -balance("2100"),
-                        tr("ضرائب مستحقة") to -balance("2200"),
-                        tr("صافي الأصول (حقوق الملكية)") to (assets - liabilities)
-                    ).forEach { (label, v) ->
+                        tr("الأصول الثابتة بعد الإهلاك") to fixedNet
+                    )
+                    if (supp > 0) rows +=
+                        tr("دفعات مقدمة للموردين") to supp
+                    rows += tr("إجمالي الأصول") to assets
+                    rows += tr("ذمم الموردين") to maxOf(-supp, 0L)
+                    if (recv < 0) rows +=
+                        tr("دفعات مقدمة من العملاء") to -recv
+                    rows += tr("رواتب مستحقة") to -balance("2100")
+                    rows += tr("ضرائب مستحقة") to -balance("2200")
+                    rows += tr("إجمالي الخصوم") to liabilities
+                    rows += tr("رأس المال") to capital
+                    rows += tr("الأرباح المحتجزة") to retained
+                    rows += tr("صافي الربح المتراكم") to accumProfit
+                    rows += tr("إجمالي حقوق الملكية") to equity
+                    rows.forEach { (label, v) ->
+                        val bold = label == tr("إجمالي الأصول") ||
+                            label == tr("إجمالي الخصوم") ||
+                            label == tr("إجمالي حقوق الملكية")
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                            Text(label, Modifier.weight(1f)); MoneyText(v, currency)
+                            Text(label, Modifier.weight(1f),
+                                fontWeight = if (bold) FontWeight.Bold
+                                    else FontWeight.Normal)
+                            MoneyText(v, currency)
                         }
                     }
+                    Text(
+                        if (assets == liabilities + equity)
+                            tr("الميزانية متوازنة: الأصول = الخصوم + حقوق الملكية")
+                        else tr("الميزانية غير متوازنة — راجع القيود اليدوية"),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -786,7 +1161,8 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         "الضرائب" to Icons.Filled.Percent,
                         "الموازنات ومراكز التكلفة" to Icons.Filled.Savings,
                         "الفترات المالية" to Icons.Filled.CalendarMonth,
-                        "الذكاء المالي" to Icons.Filled.AutoAwesome
+                        "الذكاء المالي" to Icons.Filled.AutoAwesome,
+                        "الزكاة" to Icons.Filled.VolunteerActivism
                     )
                     moduleTiles.withIndex().chunked(3).forEach { rowTiles ->
                         Row(
@@ -802,6 +1178,10 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                     minHeight = 88.dp
                                 ) { onModuleChange(i) }
                             }
+                            // Keep tile widths equal on a short last row.
+                            repeat(3 - rowTiles.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                     }
@@ -816,22 +1196,29 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         items((0 until arr.length()).map { arr.optJSONObject(it) }) { a ->
                             if (a != null) AppCard(Modifier.fillMaxWidth()) {
                                 val cost = a.optLong("cost"); val life = a.optInt("life", 60).coerceAtLeast(1)
-                                val months = minOf(monthDiff(a.optLong("at"), System.currentTimeMillis()), life)
-                                val accum = accumulatedDepreciation(cost, life, months)
+                                val elapsedDays = if (a.optLong("at") > 0)
+                                    ((System.currentTimeMillis() - a.optLong("at")) / DAY_MS)
+                                        .coerceIn(0L, life.toLong() * 30L) else 0L
+                                val accum = accumulatedDepreciation(
+                                    cost, life, a.optLong("at"), System.currentTimeMillis())
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(a.optString("name"), fontWeight = FontWeight.Bold)
-                                        Text(tr("العمر بالشهور") + ": " + life + " • " + tr("إهلاك متراكم") + " " + months + "/" + life,
+                                        Text(tr("العمر بالشهور") + ": " + life + " • " + tr("إهلاك متراكم") + " " + elapsedDays + "/" + (life * 30) + " " + tr("يوم"),
                                             style = MaterialTheme.typography.bodySmall)
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         MoneyText(cost - accum, currency)
                                         Text(tr("القيمة الدفترية"), style = MaterialTheme.typography.bodySmall)
                                     }
-                                    IconButton(onClick = { saveModules { root ->
-                                        val old = root.arr("assets"); val kept = JSONArray()
-                                        for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != a.optString("id")) kept.put(old.get(j))
-                                        root.put("assets", kept) } }) {
+                                    IconButton(onClick = {
+                                        confirmDelete(a.optString("name"), a.optLong("at")) {
+                                            saveModules { root ->
+                                                val old = root.arr("assets"); val kept = JSONArray()
+                                                for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != a.optString("id")) kept.put(old.get(j))
+                                                root.put("assets", kept) }
+                                        }
+                                    }) {
                                         Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
                                 }
                             }
@@ -849,10 +1236,14 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                             style = MaterialTheme.typography.bodySmall)
                                     }
                                     MoneyText(r.optLong("gross") - r.optLong("ded"), currency)
-                                    IconButton(onClick = { saveModules { root ->
-                                        val old = root.arr("payroll"); val kept = JSONArray()
-                                        for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
-                                        root.put("payroll", kept) } }) {
+                                    IconButton(onClick = {
+                                        confirmDelete(r.optString("name"), r.optLong("at")) {
+                                            saveModules { root ->
+                                                val old = root.arr("payroll"); val kept = JSONArray()
+                                                for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
+                                                root.put("payroll", kept) }
+                                        }
+                                    }) {
                                         Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
                                 }
                                 if (!r.optBoolean("paid", true)) Row(
@@ -883,10 +1274,14 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                             style = MaterialTheme.typography.bodySmall)
                                     }
                                     MoneyText(r.optLong("amount"), currency)
-                                    IconButton(onClick = { saveModules { root ->
-                                        val old = root.arr("taxes"); val kept = JSONArray()
-                                        for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
-                                        root.put("taxes", kept) } }) {
+                                    IconButton(onClick = {
+                                        confirmDelete(r.optString("name"), r.optLong("at")) {
+                                            saveModules { root ->
+                                                val old = root.arr("taxes"); val kept = JSONArray()
+                                                for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
+                                                root.put("taxes", kept) }
+                                        }
+                                    }) {
                                         Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
                                 }
                                 if (!r.optBoolean("paid")) Row(
@@ -905,11 +1300,49 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     }
                     3 -> {
                         val arr = modules.arr("budgets")
+                        item {
+                            Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(1 to "الشهر الحالي", 2 to "السنة الحالية",
+                                    0 to "كل الزمن").forEach { (value, label) ->
+                                    NavTile(
+                                        label = tr(label), icon = null,
+                                        selected = budgetPeriodState == value,
+                                        modifier = Modifier.weight(1f),
+                                        minHeight = 48.dp
+                                    ) { budgetPeriodState = value }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(tr("«الفعلي» يُحسب داخل الفترة المختارة فقط. مركز التكلفة وصف تنظيمي للتصنيف، ولا يصفّي الفعلي حالياً."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         if (arr.length() == 0) item { Text(tr("لا توجد موازنات بعد")) }
                         items((0 until arr.length()).map { arr.optJSONObject(it) }) { r ->
                             if (r != null) AppCard(Modifier.fillMaxWidth()) {
                                 val budget = r.optLong("amount")
-                                val actual = balance(r.optString("account", "5100"))
+                                val (bFrom, bTo) = when (budgetPeriodState) {
+                                    1 -> periodRange(1)
+                                    2 -> {
+                                        val cal = java.util.Calendar.getInstance()
+                                        cal.set(java.util.Calendar.DAY_OF_YEAR, 1)
+                                        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                        cal.set(java.util.Calendar.MINUTE, 0)
+                                        cal.set(java.util.Calendar.SECOND, 0)
+                                        cal.set(java.util.Calendar.MILLISECOND, 0)
+                                        cal.timeInMillis to
+                                            (System.currentTimeMillis() + 1)
+                                    }
+                                    else -> 0L to Long.MAX_VALUE
+                                }
+                                val actual = if (budgetPeriodState == 0)
+                                    balance(r.optString("account", "5100"))
+                                else movement(r.optString("account", "5100"), bFrom, bTo)
                                 Column {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
@@ -917,10 +1350,14 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                             Text(tr("مركز تكلفة") + ": " + r.optString("center") + " • " + accountName(r.optString("account", "5100")),
                                                 style = MaterialTheme.typography.bodySmall)
                                         }
-                                        IconButton(onClick = { saveModules { root ->
-                                            val old = root.arr("budgets"); val kept = JSONArray()
-                                            for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
-                                            root.put("budgets", kept) } }) {
+                                        IconButton(onClick = {
+                                            confirmDelete(r.optString("name"), r.optLong("at")) {
+                                                saveModules { root ->
+                                                    val old = root.arr("budgets"); val kept = JSONArray()
+                                                    for (j in 0 until old.length()) if (old.optJSONObject(j)?.optString("id") != r.optString("id")) kept.put(old.get(j))
+                                                    root.put("budgets", kept) }
+                                            }
+                                        }) {
                                             Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
                                     }
                                     Row(Modifier.fillMaxWidth()) {
@@ -939,7 +1376,6 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     }
                     4 -> item {
                         val startMonth = modules.optInt("fiscalStartMonth", 1).coerceIn(1, 12)
-                        val closedUntil = modules.optLong("closedUntil", 0L)
                         AppCard(Modifier.fillMaxWidth()) {
                             Text(tr("السنة المالية والفترات"), fontWeight = FontWeight.Bold)
                             Text(tr("شهر بداية السنة المالية") + ": " + startMonth)
@@ -954,7 +1390,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                             icon = null,
                                             selected = startMonth == m,
                                             modifier = Modifier.weight(1f),
-                                            minHeight = 44.dp
+                                            minHeight = 48.dp
                                         ) { saveModules { it.put("fiscalStartMonth", m) } }
                                     }
                                 }
@@ -970,12 +1406,12 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                 OutlinedButton(onClick = { saveModules { it.put("closedUntil", 0L) } }) {
                                     Text(tr("إعادة فتح")) }
                             }
-                            Text(tr("الإقفال علامة تنظيمية للفترة؛ القيود التلقائية من عمليات المحل لا تُحذف."),
+                            Text(tr("الإقفال يمنع إضافة أو حذف سجلات الوحدات والقيود اليدوية ودفعات الزكاة بتاريخ داخل الفترة المقفلة، حتى تعيد فتحها. القيود التلقائية من عمليات المحل لا تُحذف."),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
 
-                    else -> {
+                    5 -> {
                         // FINANCE AI (v1.14.7): local analysis of the
                         // shop's real data only — period comparison,
                         // trend, debt / stagnant-stock / cash outlook
@@ -993,7 +1429,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                             entries.filter { it.at in f until t }.sumOf { e ->
                                 e.lines.filter { it.account == code }
                                     .sumOf { it.debit - it.credit } }
-                        val costCodes = listOf("5100", "5200", "5300", "5400", "5500")
+                        val costCodes = listOf("5100", "5200", "5300", "5400", "5500", "5600")
                         val revenue = -accIn("4000", from, now + 1)
                         val prevRevenue = -accIn("4000", prevFrom, from)
                         val cogs = accIn("5000", from, now + 1)
@@ -1042,7 +1478,8 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
 
                         // Stagnant stock: on hand but not sold in
                         // the last 60 days (or never sold).
-                        val saleDateById = sales.associate { it.id to it.createdAt }
+                        val saleDateById = sales.filter { !it.voided }
+                            .associate { it.id to it.createdAt }
                         val lastSoldByProduct = mutableMapOf<Long, Long>()
                         saleItems.forEach { item ->
                             val at = saleDateById[item.saleId] ?: return@forEach
@@ -1069,6 +1506,44 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                     it.transferPaidMinor.coerceAtLeast(0)) } +
                             customerPayments.filter { it.createdAt >= from30 }
                                 .sumOf { it.amountMinor.coerceAtLeast(0) }
+                        // Paid payroll/taxes count on their payment
+                        // date (paidAt when settled later, else the
+                        // record date); asset purchases paid from
+                        // cash/bank and zakat payments are cash out too.
+                        fun paidInPeriod(r: JSONObject, paidDefault: Boolean): Boolean {
+                            val paidAt = r.optLong("paidAt")
+                            return if (paidAt > 0) paidAt >= from30
+                                else r.optBoolean("paid", paidDefault) &&
+                                    r.optLong("at") >= from30
+                        }
+                        var moduleOutflow = 0L
+                        val payrollArr = modules.arr("payroll")
+                        for (i in 0 until payrollArr.length()) {
+                            val r = payrollArr.optJSONObject(i) ?: continue
+                            if (paidInPeriod(r, true)) moduleOutflow +=
+                                (r.optLong("gross") - r.optLong("ded"))
+                                    .coerceAtLeast(0)
+                        }
+                        val taxesArr = modules.arr("taxes")
+                        for (i in 0 until taxesArr.length()) {
+                            val r = taxesArr.optJSONObject(i) ?: continue
+                            if (paidInPeriod(r, false)) moduleOutflow +=
+                                r.optLong("amount").coerceAtLeast(0)
+                        }
+                        val assetsArr = modules.arr("assets")
+                        for (i in 0 until assetsArr.length()) {
+                            val r = assetsArr.optJSONObject(i) ?: continue
+                            val pay = r.optString("pay", "1000")
+                            if ((pay == "1000" || pay == "1010") &&
+                                r.optLong("at") >= from30)
+                                moduleOutflow += r.optLong("cost").coerceAtLeast(0)
+                        }
+                        val zakatArr = modules.arr("zakatPayments")
+                        for (i in 0 until zakatArr.length()) {
+                            val r = zakatArr.optJSONObject(i) ?: continue
+                            if (r.optLong("at") >= from30)
+                                moduleOutflow += r.optLong("amount").coerceAtLeast(0)
+                        }
                         val outflow30 = expenses.filter { it.createdAt >= from30 }
                             .sumOf { it.amountMinor.coerceAtLeast(0) } +
                             supplierPayments.filter { it.createdAt >= from30 }
@@ -1077,7 +1552,8 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                 .sumOf { it.paidMinor.coerceAtLeast(0) } +
                             returns.filter { it.saleId !in voidedIds &&
                                 it.refundMethod != "debt" && it.createdAt >= from30 }
-                                .sumOf { it.totalMinor.coerceAtLeast(0) }
+                                .sumOf { it.totalMinor.coerceAtLeast(0) } +
+                            moduleOutflow
                         val netFlow30 = inflow30 - outflow30
                         val projectedCash = cashBank + netFlow30
 
@@ -1097,7 +1573,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                             icon = null,
                                             selected = aiDays == d,
                                             modifier = Modifier.weight(1f),
-                                            minHeight = 44.dp
+                                            minHeight = 48.dp
                                         ) { aiDays = d }
                                     }
                                 }
@@ -1322,6 +1798,12 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                         "Expected cash in 30 days after payables is negative (${money(projectedCash - payables)}): accelerate collection and defer non-essential purchases."),
                                     L("أستاذ الصندوق", "Cash ledger")) {
                                     ledgerAccount = "1000"; onTabChange(2) }
+                            val hasData = revenue != 0L || cogs != 0L ||
+                                costs != 0L || inflow30 != 0L || outflow30 != 0L
+                            if (recs.isEmpty() && !hasData) recs += AiRecommendation(2,
+                                L("لا بيانات كافية للتحليل بعد: سجّل مبيعات ومصروفات أولاً ثم عد هنا.",
+                                    "Not enough data to analyse yet: record sales and expenses first, then come back."),
+                                tr("قائمة الدخل")) { onTabChange(4) }
                             if (recs.isEmpty()) recs += AiRecommendation(2,
                                 L("المؤشرات متوازنة في آخر $aiDays يوماً (هامش ${String.format(Locale.US, "%.1f%%", margin)}): ضع موازنة شهرية للمصروفات لمتابعة الانحراف مبكراً.",
                                     "Indicators are balanced over the last $aiDays days (margin ${String.format(Locale.US, "%.1f%%", margin)}): set a monthly expense budget to catch drift early."),
@@ -1370,18 +1852,388 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         }
                     }
 
+                    else -> {
+                        // Zakat: base from real shop balances, nisab
+                        // and rate set by the user, hawl tracking,
+                        // payments posting to account 5600.
+                        item {
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Text(tr("حساب الزكاة"), fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                val rows = mutableListOf<Pair<String, Long>>()
+                                if (zakatIncCash) rows += tr("نقد الصندوق") to zakatCashAmt
+                                if (zakatIncBank) rows += tr("البنك والتحويلات") to zakatBankAmt
+                                if (zakatIncInventory) rows +=
+                                    tr("المخزون بقيمته الحالية (شاملاً المتغيرات)") to zakatInventoryAmt
+                                if (zakatIncReceivables) rows +=
+                                    tr("ديون العملاء المستحقة") to zakatReceivablesAmt
+                                if (zakatDedPayables) rows +=
+                                    tr("يُخصم: مستحقات الموردين والرواتب والضرائب") to -zakatPayablesAmt
+                                if (rows.isEmpty()) Text(
+                                    tr("كل عناصر الوعاء موقوفة من الإعدادات بالأسفل."),
+                                    style = MaterialTheme.typography.bodySmall)
+                                rows.forEach { (label, v) ->
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        Text(label, Modifier.weight(1f)); MoneyText(v, currency)
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                    Text(tr("وعاء الزكاة الصافي"), Modifier.weight(1f),
+                                        fontWeight = FontWeight.Bold)
+                                    MoneyText(zakatBase, currency)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                if (zakatNisab <= 0) Text(
+                                    tr("النصاب غير مضبوط بعد — أدخله في الإعدادات بالأسفل بعملة المحل حتى يُحسب بلوغه والزكاة المستحقة."),
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold)
+                                else {
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        Text(tr("النصاب"), Modifier.weight(1f))
+                                        MoneyText(zakatNisab, currency)
+                                    }
+                                    Text(
+                                        if (zakatNisabReached) tr("بلغ الوعاء النصاب")
+                                        else tr("لم يبلغ الوعاء النصاب بعد"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                                Text(
+                                    tr("بداية الحول") + ": " + fmtDate(zakatHawlStart) +
+                                        " • " + tr("تمام الحول") + ": " + fmtDate(zakatHawlEnd) +
+                                        if (zakatHawlComplete) " • " + tr("تم الحول")
+                                        else " • " + tr("متبقٍّ للحول") + " " +
+                                            zakatDaysLeft + " " + tr("يوم"),
+                                    style = MaterialTheme.typography.bodySmall)
+                                Spacer(Modifier.height(6.dp))
+                                if (zakatNisab > 0) {
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        Text(
+                                            if (zakatHawlComplete) tr("الزكاة المستحقة الآن")
+                                            else tr("الزكاة المتوقعة عند تمام الحول"),
+                                            Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                                        MoneyText(zakatDue, currency)
+                                    }
+                                    if (!zakatHawlComplete && zakatDue > 0) Text(
+                                        tr("هذا المبلغ تقدير لما سيستحق عند تمام الحول، وليس ديناً حالاً بعد."),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        Text(tr("المدفوع في هذا الحول"), Modifier.weight(1f))
+                                        MoneyText(zakatPaidThisHawl, currency)
+                                    }
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                                        Text(tr("المتبقي"), Modifier.weight(1f),
+                                            fontWeight = FontWeight.Bold)
+                                        MoneyText(zakatRemaining, currency)
+                                    }
+                                    if (zakatDue > 0 && zakatRemaining == 0L) Text(
+                                        tr("دُفعت زكاة هذا الحول كاملة."),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Button(onClick = { showZakatPay = true }) {
+                                    Text(tr("تسجيل دفع زكاة"))
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    tr("حساب تقديري من بيانات المحل؛ راجع أهل العلم عند الشك في النصاب أو العناصر."),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        item {
+                            val settingsKey = zakatSettings.toString()
+                            var nisabText by remember(settingsKey) {
+                                mutableStateOf(if (zakatNisab > 0)
+                                    MoneyMath.formatPlain(zakatNisab, currency.digits)
+                                    else "") }
+                            var rateText by remember(settingsKey) {
+                                mutableStateOf(MoneyMath.formatPlain(
+                                    zakatRateBp.toLong(), 2)) }
+                            var hawlDate by remember(settingsKey) {
+                                mutableStateOf(zakatHawlStart) }
+                            var incCash by remember(settingsKey) {
+                                mutableStateOf(zakatIncCash) }
+                            var incBank by remember(settingsKey) {
+                                mutableStateOf(zakatIncBank) }
+                            var incInventory by remember(settingsKey) {
+                                mutableStateOf(zakatIncInventory) }
+                            var incReceivables by remember(settingsKey) {
+                                mutableStateOf(zakatIncReceivables) }
+                            var dedPayables by remember(settingsKey) {
+                                mutableStateOf(zakatDedPayables) }
+                            var settingsError by remember { mutableStateOf("") }
+                            var showHawlPicker by remember { mutableStateOf(false) }
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Text(tr("إعدادات الزكاة"), fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(nisabText, { nisabText = it },
+                                    label = { Text(tr("النصاب بعملة المحل")) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(rateText, { rateText = it },
+                                    label = { Text(tr("نسبة الزكاة %")) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = { showHawlPicker = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                        .heightIn(min = 48.dp)) {
+                                    Text(tr("تاريخ بداية الحول") + ": " + fmtDate(hawlDate))
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                listOf(
+                                    tr("نقد الصندوق") to incCash,
+                                    tr("البنك والتحويلات") to incBank,
+                                    tr("المخزون بقيمته الحالية (شاملاً المتغيرات)") to incInventory,
+                                    tr("ديون العملاء المستحقة") to incReceivables,
+                                    tr("خصم مستحقات الموردين والرواتب والضرائب") to dedPayables
+                                ).forEachIndexed { idx, (label, checked) ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .heightIn(min = 48.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(label, Modifier.weight(1f))
+                                        Switch(checked = checked, onCheckedChange = { v ->
+                                            when (idx) {
+                                                0 -> incCash = v
+                                                1 -> incBank = v
+                                                2 -> incInventory = v
+                                                3 -> incReceivables = v
+                                                else -> dedPayables = v
+                                            }
+                                        })
+                                    }
+                                }
+                                if (settingsError.isNotBlank()) Text(
+                                    settingsError,
+                                    color = MaterialTheme.colorScheme.error)
+                                Spacer(Modifier.height(8.dp))
+                                Button(onClick = {
+                                    val nisab = if (nisabText.isBlank()) 0L
+                                        else MoneyMath.parse(nisabText, currency.digits)
+                                    val rateBp = MoneyMath.parse(rateText, 2)
+                                    when {
+                                        nisab == null -> settingsError =
+                                            tr("أدخل نصاباً صحيحاً أو اتركه فارغاً")
+                                        rateBp == null || rateBp > 10000 ->
+                                            settingsError =
+                                                tr("أدخل نسبة صحيحة بين 0 و100")
+                                        isAfterToday(hawlDate) -> settingsError =
+                                            tr("تاريخ بداية الحول لا يكون في المستقبل")
+                                        else -> {
+                                            settingsError = ""
+                                            saveModules { root ->
+                                                root.put("zakat", JSONObject()
+                                                    .put("nisab", nisab)
+                                                    .put("rateBp", rateBp.toInt())
+                                                    .put("hawlStart", hawlDate)
+                                                    .put("incCash", incCash)
+                                                    .put("incBank", incBank)
+                                                    .put("incInventory", incInventory)
+                                                    .put("incReceivables", incReceivables)
+                                                    .put("dedPayables", dedPayables))
+                                            }
+                                        }
+                                    }
+                                }) { Text(tr("حفظ الإعدادات")) }
+                            }
+                            if (showHawlPicker) AccountingDatePicker(
+                                initialMillis = hawlDate,
+                                onDismiss = { showHawlPicker = false }
+                            ) { picked -> hawlDate = picked; showHawlPicker = false }
+                        }
+                        item {
+                            Text(tr("دفعات زكاة سابقة"), fontWeight = FontWeight.Bold)
+                        }
+                        val zakatList = (0 until zakatPaymentsArr.length())
+                            .mapNotNull { zakatPaymentsArr.optJSONObject(it) }
+                            .sortedByDescending { it.optLong("at") }
+                        if (zakatList.isEmpty()) item {
+                            Text(tr("لا توجد دفعات زكاة مسجلة بعد"))
+                        }
+                        items(zakatList) { r ->
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(fmtDate(r.optLong("at")) + " • " +
+                                            accountName(r.optString("payAccount", "1000")),
+                                            fontWeight = FontWeight.Bold)
+                                        if (r.optString("note").isNotBlank()) Text(
+                                            r.optString("note"),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    MoneyText(r.optLong("amount"), currency)
+                                    IconButton(onClick = {
+                                        confirmDelete(tr("الزكاة"), r.optLong("at")) {
+                                            saveModules { root ->
+                                                val old = root.arr("zakatPayments")
+                                                val kept = JSONArray()
+                                                for (j in 0 until old.length())
+                                                    if (old.optJSONObject(j)
+                                                            ?.optString("id") !=
+                                                        r.optString("id"))
+                                                        kept.put(old.get(j))
+                                                root.put("zakatPayments", kept)
+                                            }
+                                        }
+                                    }) {
+                                        Icon(Icons.Filled.Delete,
+                                            contentDescription = tr("حذف"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                 }
             }
         }
     }
 
+    // Shared delete confirmation + blocked-action message.
+    pendingDelete?.let { (label, action) ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(tr("حذف")) },
+            text = { Text(tr("حذف") + " «" + label + "»؟ " +
+                tr("لا يمكن التراجع عن الحذف.")) },
+            confirmButton = {
+                Button(onClick = { pendingDelete = null; action() }) {
+                    Text(tr("حذف")) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { pendingDelete = null }) {
+                    Text(tr("إلغاء")) }
+            }
+        )
+    }
+    if (blockedMsg.isNotBlank()) AlertDialog(
+        onDismissRequest = { blockedMsg = "" },
+        text = { Text(blockedMsg) },
+        confirmButton = {
+            Button(onClick = { blockedMsg = "" }) { Text(tr("حسناً")) }
+        }
+    )
+
+    // Record a zakat payment: amount defaults to what remains due.
+    if (showZakatPay) {
+        var amount by remember {
+            mutableStateOf(
+                (if (zakatRemaining > 0) zakatRemaining else zakatDue)
+                    .takeIf { it > 0 }
+                    ?.let { MoneyMath.formatPlain(it, currency.digits) } ?: "")
+        }
+        var payDate by remember { mutableStateOf(System.currentTimeMillis()) }
+        var payAccount by remember { mutableStateOf("1000") }
+        var note by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf("") }
+        var showPayPicker by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showZakatPay = false },
+            title = { Text(tr("تسجيل دفع زكاة")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(amount, { amount = it },
+                        label = { Text(tr("المبلغ")) }, singleLine = true)
+                    OutlinedButton(
+                        onClick = { showPayPicker = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(tr("التاريخ") + ": " + fmtDate(payDate))
+                    }
+                    Text(tr("حساب الدفع"), fontWeight = FontWeight.Bold)
+                    AccountSelector(payAccount, listOf("1000", "1010")) {
+                        payAccount = it }
+                    OutlinedTextField(note, { note = it },
+                        label = { Text(tr("ملاحظة")) }, singleLine = true)
+                    if (error.isNotBlank()) Text(
+                        error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val minor = MoneyMath.parse(amount, currency.digits)
+                    when {
+                        modulesCorrupt -> error =
+                            tr("بيانات وحدات المحاسبة المحفوظة تالفة — الحفظ موقوف حتى لا تُفقد البيانات. راجع الدعم.")
+                        minor == null || minor <= 0 -> error =
+                            tr("أدخل مبلغاً صحيحاً أكبر من صفر")
+                        isAfterToday(payDate) -> error =
+                            tr("التاريخ لا يكون في المستقبل")
+                        isClosed(payDate) -> error =
+                            tr("هذه الفترة مقفلة حتى") + " " +
+                                fmtDate(closedUntil) + " — " +
+                                tr("أعد فتحها من الفترات المالية أولاً")
+                        else -> {
+                            val now = System.currentTimeMillis()
+                            saveModules { root ->
+                                root.put("zakatPayments",
+                                    root.arr("zakatPayments").put(JSONObject()
+                                        .put("id", "z$now").put("amount", minor)
+                                        .put("at", payDate)
+                                        .put("payAccount", payAccount)
+                                        .put("note", note.trim())))
+                            }
+                            showZakatPay = false
+                            // Fully paid: offer a new hawl from the
+                            // payment date.
+                            if (zakatDue > 0 &&
+                                zakatPaidThisHawl + minor >= zakatDue)
+                                pendingNewHawl = payDate
+                        }
+                    }
+                }) { Text(tr("حفظ")) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showZakatPay = false }) {
+                    Text(tr("إلغاء")) }
+            }
+        )
+        if (showPayPicker) AccountingDatePicker(
+            initialMillis = payDate,
+            onDismiss = { showPayPicker = false }
+        ) { picked -> payDate = picked; showPayPicker = false }
+    }
+    if (pendingNewHawl > 0) AlertDialog(
+        onDismissRequest = { pendingNewHawl = 0L },
+        title = { Text(tr("بدء حول جديد")) },
+        text = { Text(tr("دُفعت زكاة هذا الحول كاملة. بدء حول جديد من تاريخ الدفع") +
+            " " + fmtDate(pendingNewHawl) + "؟") },
+        confirmButton = {
+            Button(onClick = {
+                val start = pendingNewHawl + 1000L
+                saveModules { root ->
+                    val z = root.optJSONObject("zakat") ?: JSONObject()
+                    z.put("hawlStart", start)
+                    root.put("zakat", z)
+                }
+                pendingNewHawl = 0L
+            }) { Text(tr("بدء حول جديد")) }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = { pendingNewHawl = 0L }) {
+                Text(tr("لاحقاً")) }
+        }
+    )
+
     if (showModuleAdd) {
         var name by remember { mutableStateOf("") }
         var amount by remember { mutableStateOf("") }
         var extra by remember { mutableStateOf("") }
+        var country by remember { mutableStateOf("") }
+        var rate by remember { mutableStateOf("") }
         var paid by remember { mutableStateOf(true) }
         var payAccount by remember { mutableStateOf("1000") }
         var budgetAccount by remember { mutableStateOf("5100") }
+        var budgetPeriod by remember { mutableStateOf("month") }
+        var entryDate by remember { mutableStateOf(System.currentTimeMillis()) }
+        var showDatePicker by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
         val titles = listOf("أصل ثابت", "راتب موظف", "ضريبة", "موازنة")
         AlertDialog(
@@ -1392,20 +2244,78 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     OutlinedTextField(name, { name = it }, label = { Text(tr("الاسم")) }, singleLine = true)
                     OutlinedTextField(amount, { amount = it },
                         label = { Text(tr(if (module == 1) "الراتب الإجمالي" else "المبلغ")) }, singleLine = true)
-                    OutlinedTextField(extra, { extra = it },
-                        label = { Text(tr(when (module) {
-                            0 -> "العمر بالشهور"; 1 -> "الاستقطاعات"
-                            2 -> "الدولة والنسبة (مثال: السودان 15)"; else -> "مركز التكلفة" })) },
-                        singleLine = true)
+                    if (module == 2) {
+                        // Country and rate are separate fields; the
+                        // amount can be computed from the last 30
+                        // days' sales revenue and stays editable.
+                        OutlinedTextField(country, { country = it },
+                            label = { Text(tr("الدولة")) }, singleLine = true)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(rate, { rate = it },
+                                label = { Text(tr("النسبة %")) }, singleLine = true,
+                                modifier = Modifier.weight(1f))
+                            OutlinedButton(onClick = {
+                                val rateBp = MoneyMath.parse(rate, 2)
+                                if (rateBp == null || rateBp > 10000) {
+                                    error = tr("أدخل نسبة صحيحة بين 0 و100")
+                                } else {
+                                    val nowMs = System.currentTimeMillis()
+                                    val sales30 = -movement(
+                                        "4000", nowMs - 30 * DAY_MS, nowMs + 1)
+                                    val computed = sales30.coerceAtLeast(0) *
+                                        rateBp / 10000L
+                                    amount = MoneyMath.formatPlain(
+                                        computed, currency.digits)
+                                    error = ""
+                                }
+                            }) { Text(tr("احسب")) }
+                        }
+                        Text(tr("«احسب» يملأ المبلغ من مبيعات آخر 30 يوماً × النسبة، ويمكنك تعديله بعدها."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        OutlinedTextField(extra, { extra = it },
+                            label = { Text(tr(when (module) {
+                                0 -> "العمر بالشهور"; 1 -> "الاستقطاعات"
+                                else -> "مركز التكلفة" })) },
+                            singleLine = true)
+                    }
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(tr("التاريخ") + ": " + fmtDate(entryDate))
+                    }
                     if (module == 0) AccountSelector(
                         payAccount, listOf("1000", "1010", "3000")) { payAccount = it }
-                    if (module == 3) AccountSelector(
-                        budgetAccount,
-                        listOf("5100", "5200", "5300", "5400", "5500", "5000")
-                    ) { budgetAccount = it }
-                    if (module == 1 || module == 2) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = paid, onClick = { paid = true }, label = { Text(tr("مدفوع")) })
-                        FilterChip(selected = !paid, onClick = { paid = false }, label = { Text(tr("مستحق")) })
+                    if (module == 3) {
+                        AccountSelector(
+                            budgetAccount,
+                            listOf("5100", "5200", "5300", "5400", "5500", "5600", "5000")
+                        ) { budgetAccount = it }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("month" to "الشهر الحالي",
+                                "year" to "السنة الحالية",
+                                "all" to "كل الزمن").forEach { (value, label) ->
+                                FilterChip(
+                                    selected = budgetPeriod == value,
+                                    onClick = { budgetPeriod = value },
+                                    label = { Text(tr(label)) })
+                            }
+                        }
+                    }
+                    if (module == 1 || module == 2) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = paid, onClick = { paid = true }, label = { Text(tr("مدفوع")) })
+                            FilterChip(selected = !paid, onClick = { paid = false }, label = { Text(tr("مستحق")) })
+                        }
+                        if (paid) {
+                            Text(tr("حساب الدفع"), fontWeight = FontWeight.Bold)
+                            AccountSelector(payAccount, listOf("1000", "1010")) {
+                                payAccount = it }
+                        }
                     }
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
@@ -1413,31 +2323,59 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             confirmButton = {
                 Button(onClick = {
                     val minor = MoneyMath.parse(amount, currency.digits)
-                    if (name.isBlank() || minor == null || minor <= 0) {
-                        error = tr("أدخل الاسم ومبلغاً صحيحاً أكبر من صفر")
-                    } else {
+                    // Strict validation: invalid numbers are rejected
+                    // with a message, never replaced by silent defaults.
+                    val life = extra.trim().toIntOrNull()
+                    val ded = if (extra.isBlank()) 0L
+                        else MoneyMath.parse(extra, currency.digits)
+                    val rateBp = if (rate.isBlank()) null
+                        else MoneyMath.parse(rate, 2)
+                    error = when {
+                        modulesCorrupt ->
+                            tr("بيانات وحدات المحاسبة المحفوظة تالفة — الحفظ موقوف حتى لا تُفقد البيانات. راجع الدعم.")
+                        name.isBlank() || minor == null || minor <= 0 ->
+                            tr("أدخل الاسم ومبلغاً صحيحاً أكبر من صفر")
+                        isAfterToday(entryDate) ->
+                            tr("التاريخ لا يكون في المستقبل")
+                        isClosed(entryDate) ->
+                            tr("هذه الفترة مقفلة حتى") + " " +
+                                fmtDate(closedUntil) + " — " +
+                                tr("أعد فتحها من الفترات المالية أولاً")
+                        module == 0 && (life == null || life !in 1..600) ->
+                            tr("أدخل عمر الأصل بالشهور رقماً صحيحاً بين 1 و600")
+                        module == 1 && ded == null ->
+                            tr("أدخل الاستقطاعات مبلغاً صحيحاً أو اتركها فارغة")
+                        module == 1 && ded != null && ded > minor ->
+                            tr("الاستقطاعات أكبر من الراتب الإجمالي")
+                        module == 2 && rate.isNotBlank() &&
+                            (rateBp == null || rateBp > 10000) ->
+                            tr("أدخل نسبة صحيحة بين 0 و100")
+                        else -> ""
+                    }
+                    if (error.isBlank() && minor != null) {
                         val now = System.currentTimeMillis()
                         saveModules { root ->
                             when (module) {
                                 0 -> root.put("assets", root.arr("assets").put(JSONObject()
-                                    .put("id", "a$now").put("name", name).put("cost", minor)
-                                    .put("life", extra.toIntOrNull()?.coerceIn(1, 600) ?: 60)
-                                    .put("pay", payAccount).put("at", now)))
+                                    .put("id", "a$now").put("name", name.trim()).put("cost", minor)
+                                    .put("life", life ?: 60)
+                                    .put("pay", payAccount).put("at", entryDate)))
                                 1 -> root.put("payroll", root.arr("payroll").put(JSONObject()
-                                    .put("id", "p$now").put("name", name).put("gross", minor)
-                                    .put("ded", MoneyMath.parse(extra, currency.digits) ?: 0L)
-                                    .put("paid", paid).put("at", now)))
-                                2 -> {
-                                    val parts = extra.trim().split(" ")
-                                    root.put("taxes", root.arr("taxes").put(JSONObject()
-                                        .put("id", "t$now").put("name", name)
-                                        .put("country", parts.dropLast(1).joinToString(" ").ifBlank { extra })
-                                        .put("rate", parts.lastOrNull() ?: "")
-                                        .put("amount", minor).put("paid", paid).put("at", now)))
-                                }
+                                    .put("id", "p$now").put("name", name.trim()).put("gross", minor)
+                                    .put("ded", ded ?: 0L)
+                                    .put("paid", paid).put("payAccount", payAccount)
+                                    .put("at", entryDate)))
+                                2 -> root.put("taxes", root.arr("taxes").put(JSONObject()
+                                    .put("id", "t$now").put("name", name.trim())
+                                    .put("country", country.trim())
+                                    .put("rate", rate.trim())
+                                    .put("amount", minor).put("paid", paid)
+                                    .put("payAccount", payAccount).put("at", entryDate)))
                                 else -> root.put("budgets", root.arr("budgets").put(JSONObject()
-                                    .put("id", "b$now").put("name", name).put("amount", minor)
-                                    .put("center", extra.ifBlank { tr("عام") }).put("account", budgetAccount).put("at", now)))
+                                    .put("id", "b$now").put("name", name.trim()).put("amount", minor)
+                                    .put("center", extra.ifBlank { tr("عام") })
+                                    .put("account", budgetAccount)
+                                    .put("period", budgetPeriod).put("at", entryDate)))
                             }
                         }
                         showModuleAdd = false
@@ -1446,6 +2384,10 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             },
             dismissButton = { OutlinedButton(onClick = { showModuleAdd = false }) { Text(tr("إلغاء")) } }
         )
+        if (showDatePicker) AccountingDatePicker(
+            initialMillis = entryDate,
+            onDismiss = { showDatePicker = false }
+        ) { picked -> entryDate = picked; showDatePicker = false }
     }
 
     if (showAdd) {
@@ -1453,6 +2395,8 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
         var credit by remember { mutableStateOf("3000") }
         var amount by remember { mutableStateOf("") }
         var desc by remember { mutableStateOf("") }
+        var entryDate by remember { mutableStateOf(System.currentTimeMillis()) }
+        var showDatePicker by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAdd = false },
@@ -1465,6 +2409,11 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     AccountSelector(credit, ACCOUNTS.map { it.code }) { credit = it }
                     OutlinedTextField(amount, { amount = it }, label = { Text(tr("المبلغ")) }, singleLine = true)
                     OutlinedTextField(desc, { desc = it }, label = { Text(tr("البيان")) }, singleLine = true)
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(tr("التاريخ") + ": " + fmtDate(entryDate))
+                    }
                     if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -1472,11 +2421,19 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 Button(onClick = {
                     val minor = MoneyMath.parse(amount, currency.digits)
                     when {
+                        manualCorrupt -> error =
+                            tr("بيانات القيود اليدوية المحفوظة تالفة جزئياً أو كلياً — عُرض السليم منها فقط، والحفظ والحذف موقوفان حتى لا تُفقد البيانات. راجع الدعم.")
                         debit == credit -> error = tr("اختر حسابين مختلفين")
                         minor == null || minor <= 0 -> error = tr("أدخل مبلغاً صحيحاً أكبر من صفر")
+                        isAfterToday(entryDate) -> error =
+                            tr("التاريخ لا يكون في المستقبل")
+                        isClosed(entryDate) -> error =
+                            tr("هذه الفترة مقفلة حتى") + " " +
+                                fmtDate(closedUntil) + " — " +
+                                tr("أعد فتحها من الفترات المالية أولاً")
                         else -> {
                             val entry = JournalEntry(
-                                "man-" + System.currentTimeMillis(), System.currentTimeMillis(),
+                                "man-" + System.currentTimeMillis(), entryDate,
                                 desc.ifBlank { tr("قيد يدوي") },
                                 listOf(JournalLine(debit, minor, 0), JournalLine(credit, 0, minor)), true)
                             viewModel.saveAccountingJournal(manualToJson(manual + entry))
@@ -1487,5 +2444,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             },
             dismissButton = { OutlinedButton(onClick = { showAdd = false }) { Text(tr("إلغاء")) } }
         )
+        if (showDatePicker) AccountingDatePicker(
+            initialMillis = entryDate,
+            onDismiss = { showDatePicker = false }
+        ) { picked -> entryDate = picked; showDatePicker = false }
     }
 }

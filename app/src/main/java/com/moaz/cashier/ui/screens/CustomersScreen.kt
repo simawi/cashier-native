@@ -453,10 +453,15 @@ fun CustomersScreen(
         CustomerEditorSheet(
             initial = null,
             onDismiss = { showAdd = false },
-            onSave = { customer ->
-                viewModel.saveCustomer(customer)
-                viewModel.showMessage(tr("تمت إضافة العميل"))
-                showAdd = false
+            onSave = { customer, onResult ->
+                // Close + success only after the save is confirmed.
+                viewModel.saveCustomer(customer) { id ->
+                    onResult(id > 0L)
+                    if (id > 0L) {
+                        viewModel.showMessage(tr("تمت إضافة العميل"))
+                        showAdd = false
+                    }
+                }
             }
         )
     }
@@ -465,10 +470,14 @@ fun CustomersScreen(
         CustomerEditorSheet(
             initial = customer,
             onDismiss = { editing = null },
-            onSave = { updated ->
-                viewModel.saveCustomer(updated)
-                viewModel.showMessage(tr("تم حفظ تعديلات العميل"))
-                editing = null
+            onSave = { updated, onResult ->
+                viewModel.saveCustomer(updated) { id ->
+                    onResult(id > 0L)
+                    if (id > 0L) {
+                        viewModel.showMessage(tr("تم حفظ تعديلات العميل"))
+                        editing = null
+                    }
+                }
             }
         )
     }
@@ -515,16 +524,28 @@ fun CustomersScreen(
             },
             title = { Text(tr("حذف العميل")) },
             text = {
+                val balance = debts[customer.id] ?: 0L
                 Text(
                     trf("هل تريد حذف \"%s\" نهائياً؟ ", customer.name) +
-                        tr("راجع رصيد الدين قبل الحذف.")
+                        when {
+                            balance > 0L -> trf(
+                                "عليه دين مستحق (%s) ولن يتم الحذف حتى يُسدَّد.",
+                                MoneyMath.format(balance, baseCurrency)
+                            )
+                            balance < 0L -> trf(
+                                "له رصيد دائن لصالحه (%s) ولن يتم الحذف حتى يُسوّى حتى لا يضيع.",
+                                MoneyMath.format(-balance, baseCurrency)
+                            )
+                            else -> tr("راجع رصيد الدين قبل الحذف.")
+                        }
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteCustomer(customer)
-                        toDelete = null
+                        viewModel.deleteCustomer(customer) { success ->
+                            if (success) toDelete = null
+                        }
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
@@ -675,6 +696,13 @@ private fun CustomerCard(
                     color = cashierDangerColor(),
                     icon = Icons.Filled.Payments
                 )
+            } else if (inCredit) {
+                StatusPill(
+                    modifier = Modifier.widthIn(max = 160.dp),
+                    text = tr("رصيد لصالح العميل"),
+                    color = cashierSuccessColor(),
+                    icon = Icons.Filled.CheckCircle
+                )
             } else {
                 StatusPill(
                     modifier = Modifier.widthIn(max = 160.dp),
@@ -757,20 +785,27 @@ private fun CustomerCard(
                 )
             }
         }
-        if (debtMinor > 0) {
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onPay,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) {
-                Icon(
-                    Icons.Filled.Payments,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(tr("تسجيل دفعة"), maxLines = 1)
-            }
+        // Always available: with no debt this records an advance
+        // payment that stays as credit in the customer's favour.
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onPay,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) {
+            Icon(
+                Icons.Filled.Payments,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                if (debtMinor > 0) {
+                    tr("تسجيل دفعة")
+                } else {
+                    tr("تسجيل دفعة مقدّمة")
+                },
+                maxLines = 1
+            )
         }
         if (debtMinor > 0 && customer.phone.isNotBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -837,29 +872,34 @@ private fun normalizeWhatsAppPhone(phone: String): String {
 private fun CustomerEditorSheet(
     initial: Customer?,
     onDismiss: () -> Unit,
-    onSave: (Customer) -> Unit
+    onSave: (Customer, (Boolean) -> Unit) -> Unit
 ) {
     var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
     var phone by remember(initial?.id) { mutableStateOf(initial?.phone ?: "") }
     var note by remember(initial?.id) { mutableStateOf(initial?.note ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
 
     EditorSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         footer = {
         error?.let { ErrorBanner(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton(
                 text = tr("إلغاء"),
                 onClick = onDismiss,
+                enabled = !saving,
                 modifier = Modifier.weight(1f)
             )
             PrimaryButton(
                 text = if (initial == null) tr("حفظ العميل") else tr("حفظ التعديلات"),
+                enabled = !saving,
+                loading = saving,
                 onClick = {
                     if (name.isBlank()) {
                         error = tr("اكتب اسم العميل")
-                    } else {
+                    } else if (!saving) {
+                        saving = true
                         onSave(
                             Customer(
                                 id = initial?.id ?: 0L,
@@ -871,7 +911,12 @@ private fun CustomerEditorSheet(
                                 loyaltyPoints =
                                     initial?.loyaltyPoints ?: 0L
                             )
-                        )
+                        ) { success ->
+                            saving = false
+                            if (!success) {
+                                error = tr("تعذّر حفظ العميل — حاول مجدداً")
+                            }
+                        }
                     }
                 },
                 modifier = Modifier.weight(1.4f),
@@ -973,6 +1018,9 @@ private fun RecordPaymentSheet(
     var error by remember { mutableStateOf<String?>(null) }
     val amountMinor = MoneyMath.parse(amount, currency.digits) ?: 0L
     val remainingMinor = (debtMinor - amountMinor).coerceAtLeast(0L)
+    // Signed balance: negative debt = credit in customer's favour.
+    val inCredit = debtMinor < 0L
+    val creditAfterMinor = amountMinor - debtMinor
 
     EditorSheet(
         onDismissRequest = { if (!saving) onDismiss() }
@@ -990,7 +1038,11 @@ private fun RecordPaymentSheet(
             )
             AppCard(
                 modifier = Modifier.fillMaxWidth(),
-                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.58f),
+                containerColor = if (debtMinor > 0L) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.58f)
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f)
+                },
                 contentPadding = PaddingValues(15.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -998,17 +1050,25 @@ private fun RecordPaymentSheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            tr("الدين الحالي"),
+                            when {
+                                inCredit -> tr("رصيد لصالح العميل")
+                                debtMinor > 0L -> tr("الدين الحالي")
+                                else -> tr("لا يوجد دين — دفعة مقدّمة")
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         MoneyText(
-                            debtMinor,
+                            if (inCredit) -debtMinor else debtMinor,
                             currency,
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = cashierDangerColor(),
+                            color = if (debtMinor > 0L) {
+                                cashierDangerColor()
+                            } else {
+                                cashierSuccessColor()
+                            },
                             maxLines = 2
                         )
                     }
@@ -1049,6 +1109,7 @@ private fun RecordPaymentSheet(
                     label = { Text(tr("تحويل")) }
                 )
             }
+            if (debtMinor > 0L) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1078,7 +1139,33 @@ private fun RecordPaymentSheet(
                     )
                 }
             }
-            if (amount.isNotBlank() && amountMinor > debtMinor) {
+            }
+            if (amount.isNotBlank() && amountMinor > 0L && debtMinor <= 0L) {
+                Surface(
+                    shape = RoundedCornerShape(MzRadius.md),
+                    color = cashierSuccessColor().copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            tr("سيصبح رصيد العميل الدائن"),
+                            modifier = Modifier.weight(1f),
+                            fontWeight = FontWeight.Bold
+                        )
+                        MoneyText(
+                            creditAfterMinor,
+                            currency,
+                            maxLines = 2,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.widthIn(max = 170.dp),
+                            color = cashierSuccessColor()
+                        )
+                    }
+                }
+            } else if (amount.isNotBlank() && amountMinor > debtMinor) {
                 Surface(
                     shape = RoundedCornerShape(MzRadius.md),
                     color = cashierWarningColor().copy(alpha = 0.14f),

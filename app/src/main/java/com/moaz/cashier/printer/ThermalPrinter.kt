@@ -265,7 +265,7 @@ object ThermalPrinter {
             }
             // Give the printer a moment to drain its buffer before close.
             Thread.sleep(350)
-            PrintResult(true, tr("تمت الطباعة"))
+            PrintResult(true, tr("أُرسل إلى الطابعة"))
         } catch (e: SecurityException) {
             PrintResult(
                 false,
@@ -314,7 +314,7 @@ object ThermalPrinter {
             out.flush()
             finished.set(true)
             Thread.sleep(250)
-            PrintResult(true, tr("تمت الطباعة"))
+            PrintResult(true, tr("أُرسل إلى الطابعة"))
         } catch (e: Exception) {
             PrintResult(
                 false,
@@ -413,7 +413,7 @@ object ThermalPrinter {
                     }
                     offset += sent
                 }
-                PrintResult(true, tr("تمت الطباعة"))
+                PrintResult(true, tr("أُرسل إلى الطابعة"))
             } catch (e: Exception) {
                 PrintResult(
                     false,

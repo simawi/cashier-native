@@ -64,10 +64,19 @@ object LoyaltyMath {
      */
     fun earnedPoints(settings: LoyaltySettings, totalMinor: Long): Long {
         if (!settings.canEarn || totalMinor <= 0L) return 0L
-        val wholeUnits = totalMinor / settings.earnAmountMinor
-        val remainder = totalMinor % settings.earnAmountMinor
-        return wholeUnits * settings.earnPoints +
-            remainder * settings.earnPoints / settings.earnAmountMinor
+        // BigDecimal: total * earnPoints can overflow a Long for
+        // absurd settings/amounts; saturate instead of wrapping.
+        val exact = java.math.BigDecimal(totalMinor)
+            .multiply(java.math.BigDecimal(settings.earnPoints))
+            .divide(
+                java.math.BigDecimal(settings.earnAmountMinor), 0,
+                java.math.RoundingMode.FLOOR
+            )
+        return try {
+            exact.longValueExact()
+        } catch (e: ArithmeticException) {
+            Long.MAX_VALUE
+        }
     }
 
     /**
@@ -121,19 +130,55 @@ object LoyaltyMath {
         saleTotalMinor: Long,
         cumulativeReturnedMinor: Long,
         alreadyAdjusted: Long
+    ): Long = proportionalAdjustmentByShare(
+        originalPoints = originalPoints,
+        cumulativeNumerator = cumulativeReturnedMinor,
+        denominator = saleTotalMinor,
+        alreadyAdjusted = alreadyAdjusted
+    )
+
+    /**
+     * Same cumulative proportional adjustment, but the returned
+     * share is [cumulativeNumerator] / [denominator] in any unit:
+     * returned value over sale total normally, or — for a
+     * zero-total sale (100% discount / points covered it all),
+     * where the money share is 0/0 — returned gross value over
+     * the sale subtotal, or returned quantity over sold quantity
+     * when even the subtotal is zero. Returning everything
+     * (numerator >= denominator) adjusts exactly [originalPoints]
+     * in total across all partial returns, never twice: earlier
+     * adjustments are subtracted via [alreadyAdjusted].
+     */
+    fun proportionalAdjustmentByShare(
+        originalPoints: Long,
+        cumulativeNumerator: Long,
+        denominator: Long,
+        alreadyAdjusted: Long
     ): Long {
-        if (originalPoints <= 0L || saleTotalMinor <= 0L ||
-            cumulativeReturnedMinor <= 0L
+        if (originalPoints <= 0L || denominator <= 0L ||
+            cumulativeNumerator <= 0L
         ) {
             return 0L
         }
-        val cappedReturned =
-            minOf(cumulativeReturnedMinor, saleTotalMinor)
-        val targetTotal =
-            originalPoints * cappedReturned / saleTotalMinor
-        val remaining = (originalPoints -
-            alreadyAdjusted.coerceAtLeast(0L)).coerceAtLeast(0L)
-        return (targetTotal - alreadyAdjusted.coerceAtLeast(0L))
-            .coerceIn(0L, remaining)
+        val already = alreadyAdjusted.coerceAtLeast(0L)
+        val remaining = (originalPoints - already).coerceAtLeast(0L)
+        if (remaining == 0L) return 0L
+        val targetTotal = if (cumulativeNumerator >= denominator) {
+            originalPoints
+        } else {
+            // BigDecimal: originalPoints * numerator can overflow.
+            val exact = java.math.BigDecimal(originalPoints)
+                .multiply(java.math.BigDecimal(cumulativeNumerator))
+                .divide(
+                    java.math.BigDecimal(denominator), 0,
+                    java.math.RoundingMode.FLOOR
+                )
+            try {
+                exact.longValueExact()
+            } catch (e: ArithmeticException) {
+                originalPoints
+            }
+        }
+        return (targetTotal - already).coerceIn(0L, remaining)
     }
 }

@@ -127,6 +127,16 @@ fun StocktakeScreen(
     var dirty by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var showApplyConfirm by remember { mutableStateOf(false) }
+    // Saved draft baseline (productId -> expectedQty at counting
+    // time) and products removed from the draft (stored as
+    // counted/expected = -1). Variance for a loaded draft is
+    // against this saved baseline, not today's stock.
+    var savedExpected by remember {
+        mutableStateOf<Map<Long, Int>>(emptyMap())
+    }
+    var notCounted by remember {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
 
     val normalizedQuery = remember(query) {
         cashierSearchNormalize(query)
@@ -145,14 +155,20 @@ fun StocktakeScreen(
         }
     }
 
-    // Variance summary over entered counts vs current stock.
+    // Variance summary over entered counts. A loaded draft uses
+    // its saved expected baseline; a fresh count uses current
+    // stock. Products marked not-counted never enter the report.
     val entered = counts.entries.mapNotNull { (productId, text) ->
         val counted = text.trim().toIntOrNull()
         val product = products.firstOrNull { it.id == productId }
-        if (counted == null || counted < 0 || product == null) {
+        if (counted == null || counted < 0 || product == null ||
+            productId in notCounted
+        ) {
             null
         } else {
-            Triple(product, counted, counted - product.stock)
+            val expected = savedExpected[productId]
+                ?.takeIf { it >= 0 } ?: product.stock
+            Triple(product, counted, counted - expected)
         }
     }
     val shortageUnits = entered.sumOf {
@@ -162,8 +178,19 @@ fun StocktakeScreen(
         if (it.third > 0) it.third else 0
     }
     val netVariance = entered.sumOf { it.third }
-    val varianceValueMinor = entered.sumOf {
-        it.third.toLong() * it.first.costMinor
+    val varianceValueMinor = entered.fold(0L) { acc, entry ->
+        val line = try {
+            Math.multiplyExact(
+                entry.third.toLong(), entry.first.costMinor
+            )
+        } catch (e: ArithmeticException) {
+            if (entry.third < 0) Long.MIN_VALUE else Long.MAX_VALUE
+        }
+        try {
+            Math.addExact(acc, line)
+        } catch (e: ArithmeticException) {
+            if (line < 0) Long.MIN_VALUE else Long.MAX_VALUE
+        }
     }
     val invalidCount = counts.values.any {
         it.isNotBlank() &&
@@ -173,6 +200,8 @@ fun StocktakeScreen(
 
     fun clearEditor() {
         counts = emptyMap()
+        savedExpected = emptyMap()
+        notCounted = emptySet()
         note = ""
         editingId = null
         viewingApplied = false
@@ -361,10 +390,42 @@ fun StocktakeScreen(
                                                 },
                                                 note
                                             ) { id, _ ->
-                                                busy = false
                                                 if (id != null) {
                                                     editingId = id
                                                     dirty = false
+                                                    // Reload the saved
+                                                    // baseline so the
+                                                    // report/confirm
+                                                    // shows the draft
+                                                    // variance exactly.
+                                                    scope.launch {
+                                                        try {
+                                                            val items =
+                                                                viewModel
+                                                                    .stocktakeItems(id)
+                                                            savedExpected =
+                                                                items.filter {
+                                                                    it.expectedQty >= 0
+                                                                }.associate {
+                                                                    it.productId to
+                                                                        it.expectedQty
+                                                                }
+                                                            notCounted =
+                                                                items.filter {
+                                                                    it.countedQty < 0
+                                                                }.map {
+                                                                    it.productId
+                                                                }.toSet()
+                                                        } catch (e: Exception) {
+                                                            if (e is kotlinx.coroutines.CancellationException) {
+                                                                throw e
+                                                            }
+                                                        } finally {
+                                                            busy = false
+                                                        }
+                                                    }
+                                                } else {
+                                                    busy = false
                                                 }
                                             }
                                         } catch (e: Exception) {
@@ -454,8 +515,14 @@ fun StocktakeScreen(
                 items(visibleProducts, key = { it.id }) { product ->
                     val text = counts[product.id] ?: ""
                     val counted = text.trim().toIntOrNull()
-                    val variance = counted?.let {
-                        it - product.stock
+                    val isNotCounted = product.id in notCounted &&
+                        text.isBlank()
+                    val rowExpected = savedExpected[product.id]
+                        ?.takeIf { it >= 0 } ?: product.stock
+                    val variance = if (isNotCounted) {
+                        null
+                    } else {
+                        counted?.let { it - rowExpected }
                     }
                     AppCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -473,15 +540,31 @@ fun StocktakeScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    trf(
-                                        "المخزون المسجل: %s",
-                                        cashierGrouped(product.stock)
-                                    ),
+                                    if (savedExpected.containsKey(product.id)) {
+                                        trf(
+                                            "المخزون عند العدّ (المسودة): %s",
+                                            cashierGrouped(rowExpected)
+                                        )
+                                    } else {
+                                        trf(
+                                            "المخزون المسجل: %s",
+                                            cashierGrouped(product.stock)
+                                        )
+                                    },
                                     style = MaterialTheme.typography
                                         .bodySmall,
                                     color = MaterialTheme.colorScheme
                                         .onSurfaceVariant
                                 )
+                                if (isNotCounted) {
+                                    Spacer(
+                                        modifier = Modifier.height(4.dp)
+                                    )
+                                    StatusPill(
+                                        text = tr("غير معدود"),
+                                        color = MzColors.Warning
+                                    )
+                                }
                                 if (variance != null) {
                                     Spacer(
                                         modifier = Modifier.height(4.dp)
@@ -512,14 +595,22 @@ fun StocktakeScreen(
                             OutlinedTextField(
                                 value = text,
                                 onValueChange = { value ->
+                                    // Arabic-Indic digits count
+                                    // the same as Latin ones.
+                                    val clean = cashierLatinDigits(value)
+                                        .filter { it.isDigit() }
                                     counts = counts.toMutableMap()
                                         .apply {
-                                            if (value.isBlank()) {
+                                            if (clean.isBlank()) {
                                                 remove(product.id)
                                             } else {
-                                                put(product.id, value)
+                                                put(product.id, clean)
                                             }
                                         }
+                                    if (clean.isNotBlank()) {
+                                        notCounted =
+                                            notCounted - product.id
+                                    }
                                     dirty = true
                                 },
                                 label = { Text(tr("الكمية المعدودة")) },
@@ -570,10 +661,21 @@ fun StocktakeScreen(
                                             viewModel.stocktakeItems(
                                                 session.id
                                             )
-                                        counts = items.associate {
+                                        counts = items.filter {
+                                            it.countedQty >= 0
+                                        }.associate {
                                             it.productId to
                                                 it.countedQty.toString()
                                         }
+                                        savedExpected = items.filter {
+                                            it.expectedQty >= 0
+                                        }.associate {
+                                            it.productId to
+                                                it.expectedQty
+                                        }
+                                        notCounted = items.filter {
+                                            it.countedQty < 0
+                                        }.map { it.productId }.toSet()
                                         note = session.note
                                         editingId =
                                             if (session.isApplied) {
@@ -669,10 +771,10 @@ fun StocktakeScreen(
             text = {
                 Text(
                     trf(
-                        "سيتم تعديل مخزون %s منتج بإضافة فرق العدّ إلى المخزون الحالي (عجز %s وحدة، زيادة %s وحدة). لا يمكن التراجع عن الاعتماد. هل أنت متأكد؟",
-                        cashierGrouped(entered.size),
+                        "فرق المسودة المحفوظ: عجز %s وحدة، زيادة %s وحدة على %s منتج معدود. سيُضاف هذا الفرق إلى المخزون الحالي عند الاعتماد، ولا يمكن التراجع. هل أنت متأكد؟",
                         cashierGrouped(shortageUnits),
-                        cashierGrouped(surplusUnits)
+                        cashierGrouped(surplusUnits),
+                        cashierGrouped(entered.size)
                     )
                 )
             },

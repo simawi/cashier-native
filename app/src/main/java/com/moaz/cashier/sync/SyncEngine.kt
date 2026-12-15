@@ -136,7 +136,13 @@ sealed class SyncResult {
  *
  * Known limitation (see README): row ids are local autoincrement values,
  * so two devices can collide; single-device backup/restore is the safe
- * use until UUIDs and updated-at timestamps exist.
+ * use until UUIDs and updated-at timestamps exist. The accounting
+ * documents (manual journal / modules JSON in settings) sync as whole
+ * documents, last-write-wins: a device with a still-pending local
+ * accounting change is protected from pull until it pushes, but if
+ * two manager devices edit accounting offline, the later push
+ * overwrites the earlier one's whole document (no per-entry merge,
+ * so deletions propagate instead of resurrecting).
  */
 class SyncEngine(private val db: AppDatabase) {
 
@@ -253,6 +259,23 @@ class SyncEngine(private val db: AppDatabase) {
                         if (entry.attempts + 1 >= MAX_ATTEMPTS) {
                             quarantinedTotal++
                         }
+                        progressed = true
+                        continue
+                    }
+                    if (isEmployeeActor && collection == "settings" &&
+                        docId in SettingKeys.ACCOUNTING_KEYS
+                    ) {
+                        // Accounting documents are manager-only
+                        // (FIRESTORE-RULES.md). An employee actor
+                        // never uploads them, and the row is not
+                        // recorded as a failure: it may be the
+                        // manager's pending change on a shared
+                        // device, still pushable by the manager.
+                        // It is reported as skipped (Partial),
+                        // never as synced, and pull keeps
+                        // protecting the local copy via
+                        // pendingEntityKeys.
+                        permissionSkippedPushIds.add(entry.id)
                         progressed = true
                         continue
                     }
@@ -385,9 +408,84 @@ class SyncEngine(private val db: AppDatabase) {
             }
             var pullCollectionsSucceeded = 0
             for (collection in pullCollections) {
-                val snapshot = try {
+                // Rows plus a flag: some document was permission-
+                // denied (employee settings fetched one by one).
+                val pullResult = try {
                     withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
-                        shop.collection(collection).get(Source.SERVER).await()
+                        if (isEmployeeActor &&
+                            collection == "settings"
+                        ) {
+                            // Never list the whole settings
+                            // collection as an employee: the
+                            // accounting documents in it are
+                            // manager-only, so a list query would
+                            // either leak them (old rules) or be
+                            // denied as a whole (new rules).
+                            // Fetch each shop-wide key the
+                            // employee may read, by name.
+                            val docs =
+                                mutableListOf<Map<String, Any>>()
+                            var denied = false
+                            val readableKeys =
+                                SettingKeys.SYNCED_KEYS -
+                                    SettingKeys.ACCOUNTING_KEYS
+                            for (key in readableKeys) {
+                                try {
+                                    val doc = shop
+                                        .collection(collection)
+                                        .document(key)
+                                        .get(Source.SERVER).await()
+                                    val data = doc.data
+                                    if (doc.exists() &&
+                                        data != null &&
+                                        data["key"]?.toString() == key
+                                    ) {
+                                        docs.add(data)
+                                    }
+                                } catch (
+                                    e: CancellationException
+                                ) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    if (isPermissionDenied(e)) {
+                                        denied = true
+                                    } else {
+                                        throw e
+                                    }
+                                }
+                            }
+                            docs to denied
+                        } else {
+                            val snapshot = shop
+                                .collection(collection)
+                                .get(Source.SERVER).await()
+                            val rows = snapshot.documents
+                                .mapNotNull { doc ->
+                                    val data = doc.data
+                                        ?: return@mapNotNull null
+                                    // Security: payload identity
+                                    // must match the document id,
+                                    // else one doc could overwrite
+                                    // a different local row (pull
+                                    // poisoning).
+                                    val payloadId =
+                                        (data["id"] as? Number)
+                                            ?.toLong()
+                                    val ok = when (collection) {
+                                        "currencies" ->
+                                            data["code"]?.toString() ==
+                                                doc.id
+                                        "settings" ->
+                                            data["key"]?.toString() ==
+                                                doc.id
+                                        else -> payloadId != null &&
+                                            payloadId.toString() ==
+                                                doc.id
+                                    }
+                                    if (ok) data else null
+                                }
+                            rows to false
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -417,22 +515,15 @@ class SyncEngine(private val db: AppDatabase) {
                     ),
                     quarantinedTotal
                 )
-                pullCollectionsSucceeded++
-                val rows = snapshot.documents.mapNotNull { doc ->
-                    val data = doc.data ?: return@mapNotNull null
-                    // Security: payload identity must match the
-                    // document id, else one doc could overwrite
-                    // a different local row (pull poisoning).
-                    val payloadId = (data["id"] as? Number)?.toLong()
-                    val ok = when (collection) {
-                        "currencies" -> data["code"]?.toString() == doc.id
-                        "settings" -> data["key"]?.toString() == doc.id
-                        else -> payloadId != null &&
-                            payloadId.toString() == doc.id
-                    }
-                    if (ok) data else null
+                if (pullResult.second) {
+                    permissionSkippedPullCollections.add(collection)
+                } else {
+                    pullCollectionsSucceeded++
                 }
-                pulled += applyPulledRows(collection, rows, pendingKeys)
+                pulled += applyPulledRows(
+                    collection, pullResult.first, pendingKeys,
+                    isEmployeeActor
+                )
             }
 
             // Housekeeping: drop synced outbox rows older than 30 days.
@@ -741,7 +832,8 @@ class SyncEngine(private val db: AppDatabase) {
     private suspend fun applyPulledRows(
         collection: String,
         rows: List<Map<String, Any?>>,
-        pendingKeys: Set<Pair<String, Long>> = emptySet()
+        pendingKeys: Set<Pair<String, Long>> = emptySet(),
+        isEmployeeActor: Boolean = false
     ): Int {
         var applied = 0
         for (row in rows) {
@@ -768,6 +860,12 @@ class SyncEngine(private val db: AppDatabase) {
                 if (rowId <= 0L) continue
                 if ((collection to rowId) in pendingKeys) continue
             }
+            // Reject anomalous negative money/quantity values a
+            // corrupt or hostile document could carry; legitimate
+            // negatives stay (product/variant stock can dip below
+            // zero after a stocktake variance, and a customer's
+            // credit balance is derived, never a stored field).
+            if (row.hasAnomalousNegative(collection)) continue
             try {
                 when (collection) {
                     "settings" -> {
@@ -777,6 +875,15 @@ class SyncEngine(private val db: AppDatabase) {
                         // overwritten by a pulled document.
                         val key = row.stringField("key") ?: continue
                         if (key !in SettingKeys.SYNCED_KEYS) continue
+                        // Defence in depth: accounting documents
+                        // are never applied for an employee actor,
+                        // even if a stale/old-rules response
+                        // somehow contained them.
+                        if (isEmployeeActor &&
+                            key in SettingKeys.ACCOUNTING_KEYS
+                        ) {
+                            continue
+                        }
                         db.settingDao().upsert(
                             Setting(key, row.stringField("value") ?: "")
                         )
@@ -1035,6 +1142,56 @@ class SyncEngine(private val db: AppDatabase) {
             }
         }
         return applied
+    }
+
+    /**
+     * True when a pulled row carries a negative value in a field
+     * that can never legitimately be negative (money, quantities,
+     * counts, rates). Missing fields default to 0 and pass, as
+     * before. Stock is deliberately not checked (see caller).
+     */
+    private fun Map<String, Any?>.hasAnomalousNegative(
+        collection: String
+    ): Boolean {
+        fun neg(vararg keys: String): Boolean =
+            keys.any { longField(it, 0L) < 0L }
+        return when (collection) {
+            "currencies" ->
+                longField("rateMicros", 1_000_000L) <= 0L ||
+                    intField("digits", 2) !in 0..3
+            "products" -> neg(
+                "costMinor", "priceMinor", "lowStockThreshold"
+            )
+            "customers" -> false // loyaltyPoints is clamped on apply
+            "sales" -> neg(
+                "subtotalMinor", "discountMinor", "totalMinor",
+                "paidMinor", "cashPaidMinor", "transferPaidMinor",
+                "creditMinor", "promoDiscountMinor",
+                "loyaltyDiscountMinor", "loyaltyPointsRedeemed",
+                "loyaltyPointsEarned"
+            )
+            "sale_items", "sale_return_items" ->
+                neg("priceMinor", "costMinor") ||
+                    intField("quantity", 1) < 1 ||
+                    intField("weightGrams", 0) < -1
+            "expenses", "payments", "supplier_payments" ->
+                neg("amountMinor")
+            "sale_returns" -> neg(
+                "totalMinor", "loyaltyPointsDeducted",
+                "loyaltyPointsRestored"
+            )
+            "product_variants" -> neg("priceMinor", "costMinor")
+            "product_addons" -> neg("priceMinor")
+            "promo_codes" -> neg(
+                "value", "minTotalMinor", "expiryAt",
+                "usageLimit", "usedCount"
+            )
+            "purchases" -> neg("totalMinor", "paidMinor")
+            "purchase_items" ->
+                neg("costMinor") || intField("quantity", 0) < 0
+            "stocktake_items" -> neg("expectedQty", "countedQty")
+            else -> false
+        }
     }
 
     private fun Map<*, *>.stringField(key: String): String? =

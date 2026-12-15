@@ -25,8 +25,10 @@ data class Product(
     val stock: Int = 0,
     val lowStockThreshold: Int = 5,
     /** Sold by weight via scale barcodes (v1.9.0); priceMinor = price per kg. */
+    @ColumnInfo(defaultValue = "0")
     val soldByWeight: Boolean = false,
     /** Item code embedded in scale barcodes for this product (v1.9.0). */
+    @ColumnInfo(defaultValue = "''")
     val scaleCode: String = "",
     /**
      * Expiry date (v1.10.15): epoch millis of the expiry day at
@@ -43,6 +45,7 @@ data class Customer(
     val phone: String = "",
     val note: String = "",
     /** Loyalty points balance (v1.10.15); never negative. */
+    @ColumnInfo(defaultValue = "0")
     val loyaltyPoints: Long = 0
 )
 
@@ -57,9 +60,12 @@ data class Sale(
     val totalMinor: Long = 0,
     val paidMinor: Long = 0,
     /** Split payment breakdown (v1.6.0); paidMinor = cash + transfer. */
+    @ColumnInfo(defaultValue = "0")
     val cashPaidMinor: Long = 0,
+    @ColumnInfo(defaultValue = "0")
     val transferPaidMinor: Long = 0,
     /** Amount left as customer debt on this sale (0 when fully paid). */
+    @ColumnInfo(defaultValue = "0")
     val creditMinor: Long = 0,
     /** Open shift this sale belongs to, when one was open (v1.6.0). */
     val shiftId: Long? = null,
@@ -68,14 +74,19 @@ data class Sale(
     /** Name of the user who rang the sale (manager/employee audit). */
     val soldByName: String = "",
     /** Promo code applied to this sale, "" when none (v1.9.0). */
+    @ColumnInfo(defaultValue = "''")
     val promoCode: String = "",
     /** Promo part of discountMinor, in minor units (v1.9.0). */
+    @ColumnInfo(defaultValue = "0")
     val promoDiscountMinor: Long = 0,
     /** Loyalty part of discountMinor, in minor units (v1.10.15). */
+    @ColumnInfo(defaultValue = "0")
     val loyaltyDiscountMinor: Long = 0,
     /** Loyalty points redeemed on this sale (v1.10.15). */
+    @ColumnInfo(defaultValue = "0")
     val loyaltyPointsRedeemed: Long = 0,
     /** Loyalty points earned by this sale (v1.10.15). */
+    @ColumnInfo(defaultValue = "0")
     val loyaltyPointsEarned: Long = 0,
     val voided: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
@@ -92,8 +103,10 @@ data class SaleItem(
     val quantity: Int = 1,
     /** Variant sold, when the line was a product variant (v1.9.0). */
     val variantId: Long? = null,
+    @ColumnInfo(defaultValue = "''")
     val variantName: String = "",
     /** Add-on names chosen on the line, comma-joined for receipts (v1.9.0). */
+    @ColumnInfo(defaultValue = "''")
     val addonsText: String = "",
     /**
      * Weighed quantity in grams (v1.9.0). Weight lines have quantity = 1
@@ -103,6 +116,7 @@ data class SaleItem(
      * decremented/restored for it and costMinor is the proportional
      * cost estimated from that price (see CashierRepository).
      */
+    @ColumnInfo(defaultValue = "0")
     val weightGrams: Int = 0
 )
 
@@ -113,6 +127,7 @@ data class Expense(
     val category: String = "",
     val amountMinor: Long = 0,
     val note: String = "",
+    @ColumnInfo(defaultValue = "''")
     val createdByName: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     /** cash | transfer — only cash leaves the shift drawer (v1.14.3). */
@@ -126,7 +141,9 @@ data class Payment(
     val customerId: Long = 0,
     val amountMinor: Long = 0,
     /** cash | transfer (debt collection method, v1.6.0) */
+    @ColumnInfo(defaultValue = "'cash'")
     val method: String = "cash",
+    @ColumnInfo(defaultValue = "''")
     val recordedByName: String = "",
     val note: String = "",
     val createdAt: Long = System.currentTimeMillis()
@@ -203,6 +220,7 @@ data class User(
      * backfilled when the manager next signs in on this device).
      * Sync runs under shops/{ownerUid}/... for every role.
      */
+    @ColumnInfo(defaultValue = "''")
     val ownerUid: String = "",
     val createdAt: Long = System.currentTimeMillis()
 ) {
@@ -238,6 +256,20 @@ object SyncOps {
     const val DELETE = "DELETE"
 }
 
+/** Long addition that clamps at the limit instead of wrapping. */
+private fun saturatingAdd(a: Long, b: Long): Long = try {
+    Math.addExact(a, b)
+} catch (e: ArithmeticException) {
+    if (a > 0) Long.MAX_VALUE else Long.MIN_VALUE
+}
+
+/** Long multiplication that clamps at the limit instead of wrapping. */
+private fun saturatingMultiply(a: Long, b: Long): Long = try {
+    Math.multiplyExact(a, b)
+} catch (e: ArithmeticException) {
+    if ((a > 0) == (b > 0)) Long.MAX_VALUE else Long.MIN_VALUE
+}
+
 /**
  * One line in the shopping cart (kept in memory, not a table).
  *
@@ -259,12 +291,20 @@ data class CartLine(
     /** Price of one unit of this line, minor units (addons included). */
     val unitPriceMinor: Long
         get() = linePriceMinor
-            ?: ((variant?.priceMinor ?: product.priceMinor) +
-                addons.sumOf { it.priceMinor })
+            ?: saturatingAdd(
+                variant?.priceMinor ?: product.priceMinor,
+                addons.fold(0L) { acc, addon ->
+                    saturatingAdd(acc, addon.priceMinor)
+                }
+            )
 
-    /** Line total, minor units. Weight lines have quantity = 1. */
+    /**
+     * Line total, minor units. Weight lines have quantity = 1.
+     * Saturating: an absurd price x quantity clamps at the Long
+     * limit instead of wrapping into a negative total.
+     */
     val lineTotalMinor: Long
-        get() = unitPriceMinor * quantity.toLong()
+        get() = saturatingMultiply(unitPriceMinor, quantity.toLong())
 
     val isWeightLine: Boolean get() = weightGrams > 0
 
@@ -352,10 +392,25 @@ object SettingKeys {
     const val SCALE_DECIMALS_DEFAULT = "3"
 
     /**
+     * Manager-only accounting documents (manual journal + modules
+     * incl. zakat) stored as JSON in settings. They sync between
+     * the manager's devices, but an employee must never read or
+     * write them: FIRESTORE-RULES.md excludes these two docIds
+     * from employee access, and SyncEngine never requests or
+     * applies them for an employee actor.
+     */
+    val ACCOUNTING_KEYS: Set<String> = setOf(
+        ACCOUNTING_JOURNAL, ACCOUNTING_MODULES
+    )
+
+    /**
      * Settings shared by every device of the shop via Firestore
      * sync (v1.10.15). Everything else (language, theme, printer,
      * logo path, last-sync) stays device-local. The SyncEngine
      * also uses this set to refuse pulled device-local keys.
+     * The accounting keys are in the set so the manager's devices
+     * sync them; employee access is blocked separately (see
+     * [ACCOUNTING_KEYS]).
      */
     val SYNCED_KEYS: Set<String> = setOf(
         SHOP_NAME, PHONE, BASE_CURRENCY,
@@ -364,7 +419,8 @@ object SettingKeys {
         LOYALTY_ENABLED, LOYALTY_EARN_AMOUNT_MINOR,
         LOYALTY_EARN_POINTS, LOYALTY_POINT_VALUE_MINOR,
         SCALE_ENABLED, SCALE_PREFIXES, SCALE_CODE_LENGTH,
-        SCALE_VALUE_TYPE, SCALE_DECIMALS
+        SCALE_VALUE_TYPE, SCALE_DECIMALS,
+        ACCOUNTING_JOURNAL, ACCOUNTING_MODULES
     )
 }
 
@@ -387,8 +443,10 @@ data class SaleReturn(
     val createdByName: String = "",
     val shiftId: Long? = null,
     /** Earned points clawed back by this return (v1.10.15). */
+    @ColumnInfo(defaultValue = "0")
     val loyaltyPointsDeducted: Long = 0,
     /** Redeemed points given back by this return (v1.10.15). */
+    @ColumnInfo(defaultValue = "0")
     val loyaltyPointsRestored: Long = 0,
     val createdAt: Long = System.currentTimeMillis()
 )

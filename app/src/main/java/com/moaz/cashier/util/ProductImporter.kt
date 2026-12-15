@@ -173,9 +173,11 @@ object ProductImporter {
             } else {
                 parseMoney(priceText, digits)
             }
-            if (price == null) {
+            if (price == null || price <= 0L) {
+                // Explicit zero is rejected too, exactly like the
+                // product editor («اكتب سعر البيع»).
                 messages.add(
-                    "السطر %s (%s): السعر فارغ أو غير صحيح، تم التخطي\u0001" + rowNo + "\u0001" + name
+                    "السطر %s (%s): السعر فارغ أو صفر أو غير صحيح، تم التخطي\u0001" + rowNo + "\u0001" + name
                 )
                 return@forEachIndexed
             }

@@ -25,6 +25,8 @@ import com.moaz.cashier.data.Stocktake
 import com.moaz.cashier.data.StocktakeItem
 import com.moaz.cashier.data.Supplier
 import com.moaz.cashier.data.SupplierPayment
+import com.moaz.cashier.ui.tr
+import com.moaz.cashier.ui.trf
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -338,6 +340,43 @@ object BackupManager {
         null
     }
 
+    /** Lightweight backup summary for the restore confirmation. */
+    data class BackupSummary(
+        val shopName: String,
+        val exportedAt: Long,
+        val products: Int,
+        val customers: Int,
+        val sales: Int,
+        val expenses: Int
+    )
+
+    /**
+     * Reads only the header/counts of a backup file (no full
+     * validation, nothing is restored): shop name, export time
+     * and row counts, or null when the text is not a CASHIER
+     * backup at all. The full [parseOrThrow] validation still
+     * runs before any restore deletes data.
+     */
+    fun summaryOrNull(text: String): BackupSummary? = try {
+        val root = JSONObject(text)
+        if (root.optString("format") != FORMAT) {
+            null
+        } else {
+            fun count(key: String): Int =
+                root.optJSONArray(key)?.length() ?: 0
+            BackupSummary(
+                shopName = root.optString("shopName"),
+                exportedAt = root.optLong("exportedAt"),
+                products = count("products"),
+                customers = count("customers"),
+                sales = count("sales"),
+                expenses = count("expenses")
+            )
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     /**
      * Parses and fully validates a backup file. Throws an Arabic
      * [IllegalArgumentException] describing the problem when the
@@ -345,20 +384,23 @@ object BackupManager {
      */
     fun parseOrThrow(text: String): BackupData {
         fun fail(reason: String): Nothing = throw IllegalArgumentException(
-            "ملف النسخة الاحتياطية غير صالح: $reason — لم يتم حذف أي بيانات"
+            trf(
+                "ملف النسخة الاحتياطية غير صالح: %s — لم يتم حذف أي بيانات",
+                reason
+            )
         )
         val root = try {
             JSONObject(text)
         } catch (e: Exception) {
-            fail("الملف ليس JSON صالحاً")
+            fail(tr("الملف ليس JSON صالحاً"))
         }
         if (root.optString("format") != FORMAT) {
-            fail("ليس نسخة احتياطية من CASHIER")
+            fail(tr("ليس نسخة احتياطية من CASHIER"))
         }
-        if (!root.has("version")) fail("رقم إصدار النسخة مفقود")
+        if (!root.has("version")) fail(tr("رقم إصدار النسخة مفقود"))
         val version = root.optInt("version", -1)
         if (version < 1 || version > FORMAT_VERSION) {
-            fail("إصدار نسخة غير مدعوم ($version)")
+            fail(trf("إصدار نسخة غير مدعوم (%s)", version))
         }
         val coreKeys = listOf(
             "products", "customers", "sales", "saleItems", "expenses",
@@ -378,17 +420,17 @@ object BackupManager {
         }
         for (key in requiredKeys) {
             if (root.optJSONArray(key) == null) {
-                fail("قسم «$key» مفقود أو غير صالح")
+                fail(trf("قسم «%s» مفقود أو غير صالح", key))
             }
         }
         if (root.optJSONObject("settings") == null) {
-            fail("قسم الإعدادات مفقود أو غير صالح")
+            fail(tr("قسم الإعدادات مفقود أو غير صالح"))
         }
         fun objects(key: String): List<JSONObject> {
             val array = root.optJSONArray(key) ?: return emptyList()
             return (0 until array.length()).map { index ->
                 array.optJSONObject(index)
-                    ?: fail("عنصر غير صالح في قسم «$key»")
+                    ?: fail(trf("عنصر غير صالح في قسم «%s»", key))
             }
         }
         fun JSONObject.longOrNull(key: String): Long? =

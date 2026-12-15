@@ -295,10 +295,24 @@ fun ProductsScreen(
     val lowStockCount = products.count { isLowStock(it) }
     val outOfStockCount = products.count { isOutOfStock(it) }
     val inventoryUnits = products.sumOf { effectiveStock(it) }
-    val inventoryValueMinor = products.sumOf {
-        it.priceMinor * it.stock.coerceAtLeast(0).toLong()
-    } + allVariants.sumOf {
-        it.priceMinor * it.stock.coerceAtLeast(0).toLong()
+    val inventoryValueMinor = run {
+        fun saturatingAdd(a: Long, b: Long): Long = try {
+            Math.addExact(a, b)
+        } catch (e: ArithmeticException) {
+            Long.MAX_VALUE
+        }
+        fun lineValue(price: Long, stock: Int): Long =
+            com.moaz.cashier.money.SaleCalculator.lineTotal(
+                price.coerceAtLeast(0L), stock.coerceAtLeast(0)
+            )
+        saturatingAdd(
+            products.fold(0L) { acc, product ->
+                saturatingAdd(acc, lineValue(product.priceMinor, product.stock))
+            },
+            allVariants.fold(0L) { acc, variant ->
+                saturatingAdd(acc, lineValue(variant.priceMinor, variant.stock))
+            }
+        )
     }
     // Search ignores Arabic letter variants/diacritics and matches
     // barcodes (including scale codes) by compacted digits, so a typed
@@ -891,9 +905,11 @@ fun ProductsScreen(
             repository = repository,
             viewModel = viewModel,
             onDismiss = { showEditor = false },
-            onSave = {
-                viewModel.saveProduct(it)
-                showEditor = false
+            onSave = { product, onResult ->
+                viewModel.saveProduct(product) { success ->
+                    onResult(success)
+                    if (success) showEditor = false
+                }
             }
         )
     }
@@ -917,7 +933,7 @@ fun ProductsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        tr("الاستيراد من ملف CSV أو Excel — حمّل القالب، املأه، ثم استورده. المنتج الموجود بالباركود أو الاسم نفسه يُحدّث ولا يتكرر."),
+                        tr("الاستيراد من ملف CSV أو Excel — حمّل القالب، املأه، ثم استورده. المطابقة بالباركود فقط: المنتج الموجود بالباركود نفسه يُحدّث ولا يتكرر، وبدون باركود أو بباركود جديد يُضاف منتجاً جديداً حتى لو تشابه الاسم."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1109,16 +1125,27 @@ fun ProductsScreen(
             },
             title = { Text(tr("حذف المنتج")) },
             text = {
+                val stockUnits = product.stock.coerceAtLeast(0) +
+                    variantStockOf(product)
                 Text(
                     trf("هل تريد حذف \"%s\" نهائياً من المخزون؟ ", product.name) +
+                        if (stockUnits > 0) {
+                            trf(
+                                "لديه مخزون حالي (%s وحدة) وسيُفقد نهائياً مع الحذف. ",
+                                cashierGrouped(stockUnits)
+                            )
+                        } else {
+                            ""
+                        } +
                         tr("لن تتأثر عمليات البيع السابقة.")
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteProduct(product)
-                        toDelete = null
+                        viewModel.deleteProduct(product) { success ->
+                            if (success) toDelete = null
+                        }
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
@@ -1417,7 +1444,7 @@ private fun ProductEditorSheet(
     repository: CashierRepository,
     viewModel: CashierViewModel,
     onDismiss: () -> Unit,
-    onSave: (Product) -> Unit
+    onSave: (Product, (Boolean) -> Unit) -> Unit
 ) {
     val businessPreset by viewModel.businessPreset.collectAsState()
     val suggestedCategories by viewModel.suggestedCategories
@@ -1456,10 +1483,11 @@ private fun ProductEditorSheet(
         )
     }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
     var showExpiryPicker by remember { mutableStateOf(false) }
 
-    EditorSheet(onDismissRequest = onDismiss) {
+    EditorSheet(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1799,10 +1827,13 @@ private fun ProductEditorSheet(
                 SecondaryButton(
                     text = tr("إلغاء"),
                     onClick = onDismiss,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
                     text = if (product == null) tr("إضافة المنتج") else tr("حفظ التعديلات"),
+                    enabled = !saving,
+                    loading = saving,
                     onClick = {
                         val costMinor = MoneyMath.parse(cost, currency.digits)
                         val priceMinor = MoneyMath.parse(price, currency.digits)
@@ -1827,7 +1858,9 @@ private fun ProductEditorSheet(
                             expiryText.isNotBlank() &&
                                 Expiry.parse(expiryText) == null ->
                                 error = tr("تاريخ انتهاء الصلاحية غير صحيح — اكتبه بصيغة 31-12-2026")
-                            else -> onSave(
+                            else -> {
+                                saving = true
+                                onSave(
                                 (product ?: Product(name = name)).copy(
                                     name = name.trim(),
                                     barcode = barcode.trim(),
@@ -1850,7 +1883,13 @@ private fun ProductEditorSheet(
                                         Expiry.parse(expiryText)
                                     }
                                 )
-                            )
+                                ) { success ->
+                                    saving = false
+                                    if (!success) {
+                                        error = tr("تعذّر حفظ المنتج — حاول مجدداً")
+                                    }
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.weight(1.4f),
@@ -2169,7 +2208,7 @@ private fun VariantsSection(
             variant = editing,
             currency = currency,
             onDismiss = { showEditor = false },
-            onSave = { variant ->
+            onSave = { variant, onResult ->
                 if (viewModel.isManager()) {
                     scope.launch {
                         try {
@@ -2183,13 +2222,17 @@ private fun VariantsSection(
                                     ?.let { trRepo(it) }
                                     ?: tr("تعذّر حفظ المتغير — حاول مجدداً")
                             )
+                            onResult(false)
                             return@launch
                         }
                         viewModel.showMessage(tr("تم حفظ المتغير"))
                         viewModel.syncNow(silent = true)
+                        onResult(true)
+                        showEditor = false
                     }
+                } else {
+                    onResult(false)
                 }
-                showEditor = false
             }
         )
     }
@@ -2203,7 +2246,14 @@ private fun VariantsSection(
                     trf(
                         "هل تريد حذف المتغير \"%s\" نهائياً؟",
                         variant.name
-                    )
+                    ) + if (variant.stock > 0) {
+                        " " + trf(
+                            "لديه مخزون حالي (%s وحدة) وسيُفقد نهائياً مع الحذف.",
+                            cashierGrouped(variant.stock)
+                        )
+                    } else {
+                        ""
+                    }
                 )
             },
             confirmButton = {
@@ -2213,7 +2263,10 @@ private fun VariantsSection(
                         if (viewModel.isManager()) {
                             scope.launch {
                                 try {
-                                    repository.deleteVariant(variant)
+                                    repository.deleteVariant(
+                                        variant,
+                                        confirmedWithStock = true
+                                    )
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -2226,9 +2279,9 @@ private fun VariantsSection(
                                 }
                                 viewModel.showMessage(tr("تم حذف المتغير"))
                                 viewModel.syncNow(silent = true)
+                                toDelete = null
                             }
                         }
-                        toDelete = null
                     }
                 ) {
                     Text(tr("حذف نهائياً"), color = cashierDangerColor())
@@ -2252,7 +2305,7 @@ private fun VariantEditorDialog(
     variant: ProductVariant?,
     currency: CurrencyInfo,
     onDismiss: () -> Unit,
-    onSave: (ProductVariant) -> Unit
+    onSave: (ProductVariant, (Boolean) -> Unit) -> Unit
 ) {
     var name by rememberSaveable(variant?.id) { mutableStateOf(variant?.name ?: "") }
     var price by rememberSaveable(variant?.id) {
@@ -2276,10 +2329,11 @@ private fun VariantEditorDialog(
         mutableStateOf(variant?.barcode ?: "")
     }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = {
             Text(
                 if (variant == null) tr("إضافة متغير") else tr("تعديل المتغير")
@@ -2371,8 +2425,10 @@ private fun VariantEditorDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !saving,
                 modifier = Modifier.heightIn(min = 48.dp),
                 onClick = {
+                    if (saving) return@TextButton
                     val priceMinor = MoneyMath.parse(price, currency.digits)
                     val costMinor = MoneyMath.parse(cost, currency.digits)
                     val stockValue = stock.toIntOrNull()
@@ -2390,17 +2446,25 @@ private fun VariantEditorDialog(
                             error = tr(
                                 "المخزون يجب أن يكون رقماً صحيحاً لا يقل عن صفر"
                             )
-                        else -> onSave(
-                            ProductVariant(
-                                id = variant?.id ?: 0L,
-                                productId = product.id,
-                                name = name.trim(),
-                                priceMinor = priceMinor ?: 0L,
-                                costMinor = costMinor ?: 0L,
-                                stock = stockValue ?: 0,
-                                barcode = barcode.trim()
-                            )
-                        )
+                        else -> {
+                            saving = true
+                            onSave(
+                                ProductVariant(
+                                    id = variant?.id ?: 0L,
+                                    productId = product.id,
+                                    name = name.trim(),
+                                    priceMinor = priceMinor ?: 0L,
+                                    costMinor = costMinor ?: 0L,
+                                    stock = stockValue ?: 0,
+                                    barcode = barcode.trim()
+                                )
+                            ) { success ->
+                                saving = false
+                                if (!success) {
+                                    error = tr("تعذّر حفظ المتغير — حاول مجدداً")
+                                }
+                            }
+                        }
                     }
                 }
             ) { Text(tr("حفظ")) }
@@ -2524,7 +2588,7 @@ private fun AddonsSection(
             addon = editing,
             currency = currency,
             onDismiss = { showEditor = false },
-            onSave = { addon ->
+            onSave = { addon, onResult ->
                 if (viewModel.isManager()) {
                     scope.launch {
                         try {
@@ -2537,13 +2601,17 @@ private fun AddonsSection(
                                     ?.let { trRepo(it) }
                                     ?: tr("تعذّر حفظ الإضافة — حاول مجدداً")
                             )
+                            onResult(false)
                             return@launch
                         }
                         viewModel.showMessage(tr("تم حفظ الإضافة"))
                         viewModel.syncNow(silent = true)
+                        onResult(true)
+                        showEditor = false
                     }
+                } else {
+                    onResult(false)
                 }
-                showEditor = false
             }
         )
     }
@@ -2575,9 +2643,9 @@ private fun AddonsSection(
                                 }
                                 viewModel.showMessage(tr("تم حذف الإضافة"))
                                 viewModel.syncNow(silent = true)
+                                toDelete = null
                             }
                         }
-                        toDelete = null
                     }
                 ) {
                     Text(tr("حذف نهائياً"), color = cashierDangerColor())
@@ -2601,7 +2669,7 @@ private fun AddonEditorDialog(
     addon: ProductAddon?,
     currency: CurrencyInfo,
     onDismiss: () -> Unit,
-    onSave: (ProductAddon) -> Unit
+    onSave: (ProductAddon, (Boolean) -> Unit) -> Unit
 ) {
     var name by rememberSaveable(addon?.id) { mutableStateOf(addon?.name ?: "") }
     var price by rememberSaveable(addon?.id) {
@@ -2613,10 +2681,11 @@ private fun AddonEditorDialog(
     }
     var active by rememberSaveable(addon?.id) { mutableStateOf(addon?.active ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
 
     AlertDialog(
         shape = RoundedCornerShape(MzRadius.xl),
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = {
             Text(
                 if (addon == null) tr("إضافة إضافة") else tr("تعديل الإضافة")
@@ -2685,22 +2754,32 @@ private fun AddonEditorDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !saving,
                 modifier = Modifier.heightIn(min = 48.dp),
                 onClick = {
+                    if (saving) return@TextButton
                     val priceMinor = MoneyMath.parse(price, currency.digits)
                     when {
                         name.isBlank() -> error = tr("اكتب اسم الإضافة")
                         price.isNotBlank() && priceMinor == null ->
                             error = tr("سعر الإضافة غير صحيح")
-                        else -> onSave(
-                            ProductAddon(
-                                id = addon?.id ?: 0L,
-                                productId = product.id,
-                                name = name.trim(),
-                                priceMinor = priceMinor ?: 0L,
-                                active = active
-                            )
-                        )
+                        else -> {
+                            saving = true
+                            onSave(
+                                ProductAddon(
+                                    id = addon?.id ?: 0L,
+                                    productId = product.id,
+                                    name = name.trim(),
+                                    priceMinor = priceMinor ?: 0L,
+                                    active = active
+                                )
+                            ) { success ->
+                                saving = false
+                                if (!success) {
+                                    error = tr("تعذّر حفظ الإضافة — حاول مجدداً")
+                                }
+                            }
+                        }
                     }
                 }
             ) { Text(tr("حفظ")) }

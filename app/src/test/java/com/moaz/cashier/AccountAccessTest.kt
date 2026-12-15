@@ -15,13 +15,15 @@ class AccountAccessTest {
     private fun user(
         uid: String = "uid-1",
         role: String = Roles.EMPLOYEE,
-        active: Boolean = true
+        active: Boolean = true,
+        ownerUid: String = ""
     ) = User(
         uid = uid,
         name = "موظف",
         email = "emp@example.com",
         role = role,
         active = active,
+        ownerUid = ownerUid,
         createdAt = 0L
     )
 
@@ -86,5 +88,17 @@ class AccountAccessTest {
             )
         )
         assertFalse(AccountAccess.canModifyEmployee(user(), user(uid = "emp")))
+        // Own shop's employee (ownerUid = manager) and legacy blank
+        // ownerUid rows stay modifiable; another shop's do not.
+        assertTrue(
+            AccountAccess.canModifyEmployee(
+                manager, user(uid = "emp", ownerUid = "mgr")
+            )
+        )
+        assertFalse(
+            AccountAccess.canModifyEmployee(
+                manager, user(uid = "emp", ownerUid = "other-shop")
+            )
+        )
     }
 }

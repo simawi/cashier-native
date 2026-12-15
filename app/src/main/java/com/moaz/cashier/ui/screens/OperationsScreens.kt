@@ -654,7 +654,7 @@ private fun SaleDetailSheet(
             if (!sale.voided) {
                 Spacer(Modifier.height(10.dp))
                 SecondaryButton(
-                    text = tr("مرتجع / استبدال"),
+                    text = tr("مرتجع (إرجاع ثم بيع جديد)"),
                     icon = Icons.Filled.AssignmentReturn,
                     onClick = { showReturn = true },
                     enabled = !items.isNullOrEmpty(),
@@ -691,9 +691,12 @@ private fun SaleDetailSheet(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        confirmVoid = false
-                        viewModel.voidSale(sale)
-                        onDismiss()
+                        viewModel.voidSale(sale) { success ->
+                            if (success) {
+                                confirmVoid = false
+                                onDismiss()
+                            }
+                        }
                     }
                 ) {
                     Text(tr("نعم، إلغاء الفاتورة"), color = MaterialTheme.colorScheme.error)
@@ -730,10 +733,10 @@ private fun ReturnRow(ret: SaleReturn, currency: CurrencyInfo) {
             Text(
                 text = listOf(
                     formatDateTime(ret.createdAt),
-                    if (ret.refundMethod == "debt") {
-                        tr("خصم من دين العميل")
-                    } else {
-                        tr("نقداً")
+                    when (ret.refundMethod) {
+                        "debt" -> tr("خصم من دين العميل")
+                        "transfer" -> tr("تحويل")
+                        else -> tr("نقداً")
                     },
                     ret.reason.takeIf { it.isNotBlank() }
                 ).filterNotNull().joinToString(" • "),
@@ -814,8 +817,15 @@ private fun ReturnForm(
     // total/subtotal, so discount+promo are reflected), capped at
     // the sale total minus earlier returns — exactly what the
     // repository will record.
-    val grossMinor = items.sumOf { item ->
-        item.priceMinor * (quantities[item.id] ?: 0)
+    val grossMinor = items.fold(0L) { acc, item ->
+        val line = com.moaz.cashier.money.SaleCalculator.lineTotal(
+            item.priceMinor, quantities[item.id] ?: 0
+        )
+        try {
+            Math.addExact(acc, line)
+        } catch (e: ArithmeticException) {
+            Long.MAX_VALUE
+        }
     }
     val priorReturnsMinor = allReturns
         .filter { it.saleId == sale.id }
@@ -837,7 +847,7 @@ private fun ReturnForm(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = tr("مرتجع / استبدال"),
+                text = tr("مرتجع (إرجاع ثم بيع جديد)"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -850,7 +860,7 @@ private fun ReturnForm(
     }
     Spacer(Modifier.height(8.dp))
     Text(
-        text = tr("اختر الكمية المرجعة من كل صنف، وحدد هل ترجع البضاعة إلى المخزون أم أنها تالفة."),
+        text = tr("الاستبدال هنا إرجاع ثم بيع جديد غير مرتبط بالفاتورة الأصلية. اختر الكمية المرجعة من كل صنف، وحدد هل ترجع البضاعة إلى المخزون أم أنها تالفة."),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -927,7 +937,7 @@ private fun ReturnForm(
                     MoneyText(
                         minor = com.moaz.cashier.money.SaleCalculator
                             .proportionalAmount(
-                                item.priceMinor * qty,
+                                com.moaz.cashier.money.SaleCalculator.lineTotal(item.priceMinor, qty),
                                 sale.totalMinor,
                                 sale.subtotalMinor
                             ),
@@ -956,6 +966,13 @@ private fun ReturnForm(
             selected = refundMethod == "cash",
             onClick = { refundMethod = "cash" },
             label = { Text(tr("نقداً")) }
+        )
+        FilterChip(
+            shape = RoundedCornerShape(MzRadius.pill),
+            modifier = Modifier.heightIn(min = 48.dp),
+            selected = refundMethod == "transfer",
+            onClick = { refundMethod = "transfer" },
+            label = { Text(tr("تحويل")) }
         )
         if (sale.customerId != null && creditRemainingMinor > 0) {
             FilterChip(
@@ -1047,7 +1064,7 @@ private fun ReturnForm(
             text = {
                 Column {
                     Text(
-                        tr("يمكنك طباعة إيصال المرتجع، أو بدء عملية بيع جديدة لاستبدال البضاعة.")
+                        tr("يمكنك طباعة إيصال المرتجع، أو بدء بيع جديد منفصل لاستبدال البضاعة.")
                     )
                     Spacer(Modifier.height(8.dp))
                     TextButton(
@@ -1114,7 +1131,7 @@ private fun ReturnForm(
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(tr("بيع جديد (استبدال)"))
+                        Text(tr("إرجاع ثم بيع جديد"))
                     }
                 }
             },
@@ -1175,6 +1192,10 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     val recentShifts by viewModel.recentShifts.collectAsState()
     val sales by viewModel.sales.collectAsState()
     val returns by viewModel.returns.collectAsState()
+    val expenses by viewModel.expenses.collectAsState()
+    val customerPayments by viewModel.customerPayments.collectAsState()
+    val supplierPayments by viewModel.supplierPaymentsAll.collectAsState()
+    val purchases by viewModel.purchases.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
 
     // Employees only see their own shifts; managers see everything.
@@ -1212,8 +1233,15 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         mutableStateOf<Pair<String, List<Pair<String, String?>>>?>(null)
     }
 
-    // Refresh the live summary whenever anything in the drawer changes.
-    LaunchedEffect(ownOpenShift?.id, sales.size, returns.size, movements.size) {
+    // Refresh the live summary whenever anything in the drawer
+    // changes: sales (incl. voids, same size), returns, cash
+    // movements, expenses, customer payments, supplier payments
+    // and purchase receiving. Keying on the lists themselves,
+    // not their sizes, so edits/voids refresh too.
+    LaunchedEffect(
+        ownOpenShift?.id, sales, returns, movements,
+        expenses, customerPayments, supplierPayments, purchases
+    ) {
         val shift = ownOpenShift
         summary = if (shift == null) null else viewModel.shiftSummary(shift)
     }
@@ -1277,8 +1305,10 @@ fun ShiftScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             item {
                 CashMovementForm(
                     currency = currency,
-                    onAdd = { type, minor, reason ->
-                        viewModel.addCashMovement(type, minor, reason)
+                    onAdd = { type, minor, reason, onResult ->
+                        viewModel.addCashMovement(
+                            type, minor, reason, onResult
+                        )
                     }
                 )
             }
@@ -1658,11 +1688,17 @@ private fun ShiftSummaryCard(
 @Composable
 private fun CashMovementForm(
     currency: CurrencyInfo,
-    onAdd: (type: String, minor: Long, reason: String) -> Unit
+    onAdd: (
+        type: String,
+        minor: Long,
+        reason: String,
+        onResult: (Boolean) -> Unit
+    ) -> Unit
 ) {
     var type by remember { mutableStateOf("in") }
     var amountText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
     val amountMinor = MoneyMath.parse(amountText, currency.digits)
 
     AppCard(modifier = Modifier.fillMaxWidth()) {
@@ -1718,6 +1754,12 @@ private fun CashMovementForm(
             onValueChange = { reason = it },
             label = tr("السبب"),
             placeholder = tr("مثال: نقد إضافي من الخزنة"),
+            isError = reason.isBlank() && amountText.isNotBlank(),
+            supportingText = if (reason.isBlank()) {
+                tr("سبب حركة الكاش مطلوب")
+            } else {
+                null
+            },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth()
         )
@@ -1725,12 +1767,18 @@ private fun CashMovementForm(
         SecondaryButton(
             text = tr("تسجيل الحركة"),
             icon = Icons.Filled.AccountBalanceWallet,
-            enabled = amountMinor != null && amountMinor > 0,
+            enabled = amountMinor != null && amountMinor > 0 &&
+                reason.isNotBlank() && !saving,
             onClick = {
                 amountMinor?.let { minor ->
-                    onAdd(type, minor, reason)
-                    amountText = ""
-                    reason = ""
+                    saving = true
+                    onAdd(type, minor, reason) { success ->
+                        saving = false
+                        if (success) {
+                            amountText = ""
+                            reason = ""
+                        }
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth()
@@ -2296,7 +2344,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         SupplierEditorDialog(
             supplier = editingSupplier,
             onDismiss = { showSupplierEditor = false },
-            onSave = { supplier ->
+            onSave = { supplier, onResult ->
                 if (viewModel.isManager()) {
                     scope.launch {
                         try {
@@ -2309,13 +2357,17 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                     ?.let { trRepo(it) }
                                     ?: tr("تعذّر حفظ المورد — حاول مجدداً")
                             )
+                            onResult(false)
                             return@launch
                         }
                         viewModel.showMessage(tr("تم حفظ المورد"))
                         viewModel.syncNow(silent = true)
+                        onResult(true)
+                        showSupplierEditor = false
                     }
+                } else {
+                    onResult(false)
                 }
-                showSupplierEditor = false
             }
         )
     }
@@ -2360,9 +2412,9 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                 }
                                 viewModel.showMessage(tr("تم حذف المورد"))
                                 viewModel.syncNow(silent = true)
+                                supplierToDelete = null
                             }
                         }
-                        supplierToDelete = null
                     }
                 ) {
                     Text(tr("حذف نهائياً"), color = MaterialTheme.colorScheme.error)
@@ -2382,7 +2434,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             balanceMinor = balances[supplier.id] ?: 0L,
             currency = currency,
             onDismiss = { paymentFor = null },
-            onSave = { amountMinor, method, note ->
+            onSave = { amountMinor, method, note, onResult ->
                 if (viewModel.isManager()) {
                     scope.launch {
                         try {
@@ -2404,6 +2456,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                     ?.let { trRepo(it) }
                                     ?: tr("تعذّر تسجيل دفعة المورد — حاول مجدداً")
                             )
+                            onResult(false)
                             return@launch
                         }
                         balanceRefresh++
@@ -2411,9 +2464,12 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                             tr("تم تسجيل دفعة المورد")
                         )
                         viewModel.syncNow(silent = true)
+                        onResult(true)
+                        paymentFor = null
                     }
+                } else {
+                    onResult(false)
                 }
-                paymentFor = null
             }
         )
     }
@@ -2424,7 +2480,7 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
             products = products,
             currency = currency,
             onDismiss = { showReceive = false },
-            onConfirm = { supplierId, lines, paidMinor, note, paidMethod ->
+            onConfirm = { supplierId, lines, paidMinor, note, paidMethod, onResult ->
                 if (viewModel.isManager()) {
                     scope.launch {
                         val purchaseId = try {
@@ -2445,12 +2501,14 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                                     ?.let { trRepo(it) }
                                     ?: tr("تعذّر استلام المشتريات — حاول مجدداً")
                             )
+                            onResult(false)
                             return@launch
                         }
                         if (purchaseId <= 0L) {
                             viewModel.showMessage(
                                 tr("لا توجد أصناف صالحة للاستلام — راجع الكميات والمنتجات")
                             )
+                            onResult(false)
                             return@launch
                         }
                         balanceRefresh++
@@ -2458,9 +2516,12 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                             tr("تم استلام المشتريات وتحديث المخزون")
                         )
                         viewModel.syncNow(silent = true)
+                        onResult(true)
+                        showReceive = false
                     }
+                } else {
+                    onResult(false)
                 }
-                showReceive = false
             }
         )
     }
@@ -2671,7 +2732,7 @@ private fun PurchaseCard(
 private fun SupplierEditorDialog(
     supplier: Supplier?,
     onDismiss: () -> Unit,
-    onSave: (Supplier) -> Unit
+    onSave: (Supplier, (Boolean) -> Unit) -> Unit
 ) {
     var name by remember(supplier?.id) { mutableStateOf(supplier?.name ?: "") }
     var phone by remember(supplier?.id) {
@@ -2679,11 +2740,12 @@ private fun SupplierEditorDialog(
     }
     var note by remember(supplier?.id) { mutableStateOf(supplier?.note ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
 
     AlertDialog(
         modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = {
             Text(
                 if (supplier == null) tr("إضافة مورد") else tr("تعديل المورد")
@@ -2728,10 +2790,12 @@ private fun SupplierEditorDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !saving,
                 onClick = {
                     if (name.isBlank()) {
                         error = tr("اكتب اسم المورد")
-                    } else {
+                    } else if (!saving) {
+                        saving = true
                         onSave(
                             Supplier(
                                 id = supplier?.id ?: 0L,
@@ -2739,13 +2803,21 @@ private fun SupplierEditorDialog(
                                 phone = phone.trim(),
                                 note = note.trim()
                             )
-                        )
+                        ) { success ->
+                            saving = false
+                            if (!success) {
+                                error = tr("تعذّر حفظ المورد — حاول مجدداً")
+                            }
+                        }
                     }
                 }
             ) { Text(tr("حفظ")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(tr("إلغاء")) }
+            TextButton(
+                enabled = !saving,
+                onClick = onDismiss
+            ) { Text(tr("إلغاء")) }
         }
     )
 }
@@ -2757,18 +2829,24 @@ private fun SupplierPaymentDialog(
     balanceMinor: Long,
     currency: CurrencyInfo,
     onDismiss: () -> Unit,
-    onSave: (amountMinor: Long, method: String, note: String) -> Unit
+    onSave: (
+        amountMinor: Long,
+        method: String,
+        note: String,
+        onResult: (Boolean) -> Unit
+    ) -> Unit
 ) {
     var amountText by remember(supplier.id) { mutableStateOf("") }
     var method by remember(supplier.id) { mutableStateOf("cash") }
     var note by remember(supplier.id) { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
     val amountMinor = MoneyMath.parse(amountText, currency.digits)
 
     AlertDialog(
         modifier = Modifier.imePadding(),
         shape = RoundedCornerShape(MzRadius.xl),
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(trf("دفعة للمورد — %s", supplier.name)) },
         text = {
             Column(
@@ -2834,11 +2912,18 @@ private fun SupplierPaymentDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !saving,
                 onClick = {
                     if (amountMinor == null || amountMinor <= 0L) {
                         error = tr("أدخل مبلغاً صحيحاً أكبر من صفر")
-                    } else {
-                        onSave(amountMinor, method, note.trim())
+                    } else if (!saving) {
+                        saving = true
+                        onSave(amountMinor, method, note.trim()) { success ->
+                            saving = false
+                            if (!success) {
+                                error = tr("تعذّر تسجيل دفعة المورد — حاول مجدداً")
+                            }
+                        }
                     }
                 }
             ) { Text(tr("تسجيل الدفعة")) }
@@ -2854,7 +2939,10 @@ private data class PurchaseLineDraft(
     val productId: Long,
     val productName: String,
     val quantity: Int,
-    val costText: String
+    val costText: String,
+    // Typed quantity text, kept in sync with [quantity] by the
+    // stepper; blank/invalid text blocks confirming.
+    val quantityText: String = quantity.toString()
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2869,7 +2957,8 @@ private fun ReceivePurchaseSheet(
         lines: List<PurchaseItem>,
         paidMinor: Long,
         note: String,
-        paidMethod: String
+        paidMethod: String,
+        onResult: (Boolean) -> Unit
     ) -> Unit
 ) {
     var supplierId by remember {
@@ -2881,6 +2970,7 @@ private fun ReceivePurchaseSheet(
     var paidMethod by remember { mutableStateOf("cash") }
     var note by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
 
     val matchedProducts = remember(products, query) {
         val q = query.trim()
@@ -2907,7 +2997,7 @@ private fun ReceivePurchaseSheet(
         MoneyMath.parse(paidText, currency.digits)
     }
 
-    EditorSheet(onDismissRequest = onDismiss) {
+    EditorSheet(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3088,9 +3178,11 @@ private fun ReceivePurchaseSheet(
                                     onDecrease = {
                                         lines = lines.mapIndexed { i, item ->
                                             if (i == index) {
+                                                val qty = (item.quantity - 1)
+                                                    .coerceAtLeast(1)
                                                 item.copy(
-                                                    quantity = (item.quantity - 1)
-                                                        .coerceAtLeast(1)
+                                                    quantity = qty,
+                                                    quantityText = qty.toString()
                                                 )
                                             } else {
                                                 item
@@ -3100,8 +3192,11 @@ private fun ReceivePurchaseSheet(
                                     onIncrease = {
                                         lines = lines.mapIndexed { i, item ->
                                             if (i == index) {
+                                                val qty = (item.quantity + 1)
+                                                    .coerceAtMost(1_000_000)
                                                 item.copy(
-                                                    quantity = (item.quantity + 1).coerceAtMost(1_000_000)
+                                                    quantity = qty,
+                                                    quantityText = qty.toString()
                                                 )
                                             } else {
                                                 item
@@ -3109,32 +3204,69 @@ private fun ReceivePurchaseSheet(
                                         }
                                     }
                                 )
+                                // Typed quantity beside +/- with
+                                // the same 1..1,000,000 validation.
                                 AppTextField(
-                                    value = line.costText,
+                                    value = line.quantityText,
                                     onValueChange = { value ->
+                                        val clean = cashierLatinDigits(value)
+                                            .filter { it.isDigit() }
+                                        val parsed = clean.toIntOrNull()
                                         lines = lines.mapIndexed { i, item ->
                                             if (i == index) {
-                                                item.copy(costText = value)
+                                                item.copy(
+                                                    quantityText = clean,
+                                                    quantity = parsed
+                                                        ?.coerceIn(1, 1_000_000)
+                                                        ?: item.quantity
+                                                )
                                             } else {
                                                 item
                                             }
                                         }
                                     },
-                                    label = trf(
-                                        "تكلفة الوحدة (%s)",
-                                        currency.displaySymbol()
-                                    ),
+                                    label = tr("الكمية"),
+                                    isError = line.quantityText.isBlank() ||
+                                        (line.quantityText.toIntOrNull()
+                                            ?: 0) !in 1..1_000_000,
                                     keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Decimal,
+                                        keyboardType = KeyboardType.Number,
                                         imeAction = ImeAction.Next
                                     ),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.width(96.dp)
                                 )
                             }
+                            AppTextField(
+                                value = line.costText,
+                                onValueChange = { value ->
+                                    lines = lines.mapIndexed { i, item ->
+                                        if (i == index) {
+                                            item.copy(costText = value)
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                },
+                                label = trf(
+                                    "تكلفة الوحدة (%s)",
+                                    currency.displaySymbol()
+                                ),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Next
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             MoneyRow(
                                 label = tr("إجمالي الصنف"),
-                                minor = (lineCosts[index] ?: 0L) *
-                                    line.quantity.toLong(),
+                                minor = try {
+                                    Math.multiplyExact(
+                                        lineCosts[index] ?: 0L,
+                                        line.quantity.toLong()
+                                    )
+                                } catch (e: ArithmeticException) {
+                                    Long.MAX_VALUE
+                                },
                                 currency = currency
                             )
                         }
@@ -3218,17 +3350,24 @@ private fun ReceivePurchaseSheet(
                 SecondaryButton(
                     text = tr("إلغاء"),
                     onClick = onDismiss,
+                    enabled = !saving,
                     modifier = Modifier.weight(1f)
                 )
                 PrimaryButton(
                     text = tr("تأكيد الاستلام"),
                     icon = Icons.Filled.LocalShipping,
+                    enabled = !saving,
+                    loading = saving,
                     onClick = {
                         when {
                             supplierId == 0L ->
                                 error = tr("اختر المورد أولاً")
                             lines.isEmpty() ->
                                 error = tr("أضف صنفاً واحداً على الأقل")
+                            lines.any {
+                                (it.quantityText.toIntOrNull() ?: 0)
+                                    !in 1..1_000_000
+                            } -> error = tr("راجع كمية كل صنف")
                             lineCosts.any { it == null || it < 0L } ->
                                 error = tr("راجع تكلفة كل صنف")
                             paidMinor == null || (paidMinor ?: 0L) < 0L ->
@@ -3237,20 +3376,29 @@ private fun ReceivePurchaseSheet(
                                 error = tr(
                                     "المدفوع أكبر من إجمالي المشتريات"
                                 )
-                            else -> onConfirm(
-                                supplierId,
-                                lines.mapIndexed { index, line ->
-                                    PurchaseItem(
-                                        productId = line.productId,
-                                        productName = line.productName,
-                                        costMinor = lineCosts[index] ?: 0L,
-                                        quantity = line.quantity
-                                    )
-                                },
-                                paidMinor ?: 0L,
-                                note.trim(),
-                                paidMethod
-                            )
+                            else -> {
+                                saving = true
+                                error = null
+                                onConfirm(
+                                    supplierId,
+                                    lines.mapIndexed { index, line ->
+                                        PurchaseItem(
+                                            productId = line.productId,
+                                            productName = line.productName,
+                                            costMinor = lineCosts[index] ?: 0L,
+                                            quantity = line.quantity
+                                        )
+                                    },
+                                    paidMinor ?: 0L,
+                                    note.trim(),
+                                    paidMethod
+                                ) { success ->
+                                    saving = false
+                                    if (!success) {
+                                        error = tr("تعذّر استلام المشتريات — حاول مجدداً")
+                                    }
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.weight(1.4f)

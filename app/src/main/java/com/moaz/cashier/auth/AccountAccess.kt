@@ -43,12 +43,22 @@ object AccountAccess {
 
     /**
      * A manager may disable/enable or remove an employee mapping, but never
-     * themselves and never another manager.
+     * themselves, never another manager, and never an employee of another
+     * shop: a non-blank target [User.ownerUid] must be this manager's shop
+     * (their own UID, or the owner recorded on their row). A blank target
+     * ownerUid is a legacy local row from before shop membership existed;
+     * it belongs to this device's shop and is backfilled when the manager
+     * signs in, so it stays modifiable.
      */
-    fun canModifyEmployee(actor: User?, target: User): Boolean =
-        canManageEmployees(actor) &&
-            target.role == Roles.EMPLOYEE &&
-            target.uid != actor?.uid
+    fun canModifyEmployee(actor: User?, target: User): Boolean {
+        if (!canManageEmployees(actor) || actor == null) return false
+        if (target.role != Roles.EMPLOYEE || target.uid == actor.uid) {
+            return false
+        }
+        val shopOwnerUid = actor.ownerUid.ifBlank { actor.uid }
+        return target.ownerUid.isBlank() ||
+            target.ownerUid == shopOwnerUid
+    }
 }
 
 /** Top-level account gate shown by MainActivity. */

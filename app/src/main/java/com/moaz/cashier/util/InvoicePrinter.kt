@@ -566,7 +566,11 @@ object InvoicePrinter {
         customerName: String?,
         customerPointsBalance: Long? = null
     ): String {
-        fun money(minor: Long): String = escapeHtml(MoneyMath.format(minor, currency))
+        // Reprints keep the sale's own currency, not today's base.
+        val saleCurrency =
+            InvoiceFormatter.currencyForSale(currency, sale)
+        fun money(minor: Long): String =
+            escapeHtml(MoneyMath.format(minor, saleCurrency))
 
         val dateText = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
             .format(Date(sale.createdAt))
@@ -588,11 +592,19 @@ object InvoicePrinter {
         appendHeaderBand(sb, shopName, phone, logoDataUri, tr("فاتورة"), receipt = false)
 
         sb.append("<div class=\"content\">")
+        if (sale.voided) {
+            // Prominent void banner: a cancelled invoice must
+            // never print/share looking like a valid one.
+            sb.append("<div class=\"void-banner\">")
+                .append(escapeHtml(tr("ملغاة") + " / VOID"))
+                .append("</div>")
+        }
 
         // ---- Bill-to block (start) vs invoice number + date (end) ----
         sb.append("<table class=\"bill-row\"><tr><td class=\"bill-cell\">")
-        sb.append("<div class=\"bill-heading\">").append(escapeHtml(tr("فاتورة إلى:")))
-            .append(":</div>")
+        sb.append("<div class=\"bill-heading\">")
+            .append(escapeHtml(tr("فاتورة إلى:")))
+            .append("</div>")
         sb.append("<div class=\"customer-name\">")
             .append(
                 escapeHtml(
@@ -928,6 +940,12 @@ object InvoicePrinter {
         .content {
           flex: 1 1 auto; display: flex; flex-direction: column;
           padding: 20px 34px 14px 34px;
+        }
+        .void-banner {
+          background: #B3261E; color: #ffffff; text-align: center;
+          font-size: 30px; font-weight: 800; letter-spacing: 2px;
+          padding: 10px 12px; margin-bottom: 16px;
+          border: 3px solid #7A1710; border-radius: 8px;
         }
         .bill-row { width: 100%; border-collapse: collapse; }
         .bill-row td { vertical-align: top; padding: 0; }

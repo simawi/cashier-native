@@ -63,6 +63,11 @@ object ReceiptRenderer {
         val r = Renderer(dotsWidth, estimatedHeight)
         // Big black header band, huge white «فاتورة».
         r.heroBand(tr("فاتورة"))
+        if (sale.voided) {
+            // Prominent void band directly under the title: a
+            // cancelled invoice never prints looking valid.
+            r.heroBand(tr("ملغاة") + " / VOID")
+        }
         // Shop logo + name below the band.
         r.shopIdentity(shopName, logoPath)
         r.solidDivider()
@@ -94,7 +99,11 @@ object ReceiptRenderer {
         }
         r.solidDivider()
         r.itemsHeader()
-        fun money(minor: Long): String = MoneyMath.format(minor, currency)
+        // Reprints keep the sale's own currency, not today's base.
+        val saleCurrency =
+            InvoiceFormatter.currencyForSale(currency, sale)
+        fun money(minor: Long): String =
+            MoneyMath.format(minor, saleCurrency)
         for ((index, item) in items.withIndex()) {
             // v1.9.0: variant name, addons and weight on the item.
             // priceMinor is the effective charged unit price; weight

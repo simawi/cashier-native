@@ -625,7 +625,7 @@ fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}
                     OutlinedButton(
                         onClick = {
                             exportRequest = ExportRequest(
-                                title = tr("تصدير المبيعات Excel/CSV"),
+                                title = tr("تصدير كل المبيعات Excel/CSV"),
                                 fileName = "cashier-sales.csv",
                                 mimeType = "text/csv"
                             ) { viewModel.buildSalesCsv() }
@@ -635,7 +635,7 @@ fun ReportsScreen(viewModel: CashierViewModel, onOpenAccounting: () -> Unit = {}
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            tr("تصدير المبيعات Excel/CSV"),
+                            tr("تصدير كل المبيعات Excel/CSV"),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
