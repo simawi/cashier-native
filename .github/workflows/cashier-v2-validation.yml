@@ -32,11 +32,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
       - name: Validate Kotlin unit tests and assemble debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
+        run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace
 
       - name: Upload debug APK
         if: success()
