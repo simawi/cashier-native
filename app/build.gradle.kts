@@ -105,3 +105,9 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+
+// Export Room schemas so historical database layouts can be versioned and tested.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
