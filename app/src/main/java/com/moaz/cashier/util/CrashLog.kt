@@ -81,6 +81,16 @@ object CrashLog {
         File(context.filesDir, FILE_NAME).writeText(report)
     }
 
+    /** Records a non-crash failure (e.g. PDF save/share) as last error. */
+    fun record(context: Context, label: String, detail: String) {
+        try {
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            File(context.applicationContext.filesDir, FILE_NAME).writeText(
+                "CASHIER last error\nTime: $stamp\n$label: $detail\n"
+            )
+        } catch (t: Throwable) { }
+    }
+
     /** The recorded crash report, or null when none was recorded. */
     fun read(context: Context): String? {
         return try {

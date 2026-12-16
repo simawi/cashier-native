@@ -3555,6 +3555,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Invoice PDF (v1.10.5): save via SAF, share via FileProvider ----
 
+    private fun pdfFailureMessage(base: String): String {
+        val detail = com.moaz.cashier.util.InvoicePrinter.lastPdfError
+        return if (detail.isNullOrBlank()) base else "$base ($detail)"
+    }
+
     /** Saves the premium A4 invoice as a real PDF at the SAF [uri]. */
     fun saveInvoicePdf(context: android.content.Context, uri: Uri, saleId: Long) {
         viewModelScope.launch {
@@ -3579,7 +3584,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             ) { ok ->
                 showMessage(
                     if (ok) tr("تم حفظ الفاتورة PDF")
-                    else tr("تعذّر حفظ الفاتورة PDF — حاول مجدداً")
+                    else pdfFailureMessage(tr("تعذّر حفظ الفاتورة PDF — حاول مجدداً"))
                 )
             }
         }
@@ -3606,7 +3611,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 customerName = customerName,
                 customerPointsBalance = invoiceCustomer?.loyaltyPoints
             ) { ok ->
-                if (!ok) showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
+                if (!ok) showMessage(pdfFailureMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً")))
             }
         }
     }
@@ -3635,7 +3640,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             ) { ok ->
                 showMessage(
                     if (ok) tr("تم حفظ إيصال المرتجع PDF")
-                    else tr("تعذّر حفظ إيصال المرتجع PDF — حاول مجدداً")
+                    else pdfFailureMessage(tr("تعذّر حفظ إيصال المرتجع PDF — حاول مجدداً"))
                 )
             }
         }
@@ -3669,7 +3674,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 fileName = com.moaz.cashier.util.InvoicePrinter
                     .returnFileName(retCustomerName, returnId)
             ) { ok ->
-                if (!ok) showMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً"))
+                if (!ok) showMessage(pdfFailureMessage(tr("تعذّرت مشاركة ملف PDF — حاول مجدداً")))
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.moaz.cashier.util
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -49,6 +50,16 @@ import java.util.Locale
  * crash a completed sale.
  */
 object InvoicePrinter {
+
+    /** Last PDF save/share failure detail, shown to the user and logged. */
+    @Volatile var lastPdfError: String? = null
+        private set
+
+    private fun recordPdfError(context: Context?, stage: String, t: Throwable? = null) {
+        val detail = stage + (t?.let { ": " + it.javaClass.simpleName + " " + (it.message ?: "") } ?: "")
+        lastPdfError = detail.take(180)
+        if (context != null) CrashLog.record(context, "PDF", detail)
+    }
 
     /** Keeps the WebView alive until the print job has been handed over. */
     private var pendingWebView: WebView? = null
@@ -249,7 +260,7 @@ object InvoicePrinter {
         val html = try {
             buildHtml(shopName, phone, logoPath, currency, sale, items, customerName, customerPointsBalance)
         } catch (t: Throwable) {
-            onResult(false); return
+            recordPdfError(context, "build-html", t); onResult(false); return
         }
         renderHtmlToPdf(
             context, html,
@@ -279,7 +290,7 @@ object InvoicePrinter {
         val html = try {
             buildHtml(shopName, phone, logoPath, currency, sale, items, customerName, customerPointsBalance)
         } catch (t: Throwable) {
-            onResult(false); return
+            recordPdfError(context, "build-html", t); onResult(false); return
         }
         sharePdf(context, html, invoiceFileName(customerName, sale.id), onResult)
     }
@@ -297,7 +308,7 @@ object InvoicePrinter {
         val html = try {
             buildReceiptHtml(shopName, phone, logoPath, title, rows)
         } catch (t: Throwable) {
-            onResult(false); return
+            recordPdfError(context, "build-html", t); onResult(false); return
         }
         renderHtmlToPdf(
             context, html,
@@ -325,7 +336,7 @@ object InvoicePrinter {
         val html = try {
             buildReceiptHtml(shopName, phone, logoPath, title, rows)
         } catch (t: Throwable) {
-            onResult(false); return
+            recordPdfError(context, "build-html", t); onResult(false); return
         }
         sharePdf(context, html, fileName, onResult)
     }
@@ -361,13 +372,20 @@ object InvoicePrinter {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "application/pdf"
                     putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TITLE, fileName)
+                    clipData = ClipData.newUri(context.contentResolver, fileName, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                context.startActivity(
-                    Intent.createChooser(intent, tr("مشاركة الفاتورة PDF"))
-                )
+                val chooser = Intent.createChooser(intent, tr("مشاركة الفاتورة PDF")).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (context !is android.app.Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                context.startActivity(chooser)
                 onResult(true)
             } catch (t: Throwable) {
+                recordPdfError(context, "share-intent", t)
                 onResult(false)
             }
         }
@@ -390,9 +408,10 @@ object InvoicePrinter {
         var finished = false
         lateinit var webView: WebView
         lateinit var timeoutRunnable: Runnable
-        fun finish(ok: Boolean) {
+        fun finish(ok: Boolean, reason: String? = null) {
             if (finished) return
             finished = true
+            if (!ok) recordPdfError(context, reason ?: "render")
             try { mainHandler.removeCallbacks(timeoutRunnable) }
             catch (t: Throwable) { }
             pendingPdfWebViews.remove(webView)
@@ -427,15 +446,25 @@ object InvoicePrinter {
             )
             webView.layout(0, 0, widthPx, pageHeightPx)
             // Safety net: never leave the user waiting forever.
-            timeoutRunnable = Runnable { finish(false) }
+            timeoutRunnable = Runnable { finish(false, "render-timeout") }
             mainHandler.postDelayed(timeoutRunnable, 30_000L)
             webView.webViewClient = object : WebViewClient() {
+                override fun onReceivedError(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest?,
+                    error: android.webkit.WebResourceError?
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        finish(false, "webview-error " + (error?.description ?: ""))
+                    }
+                }
+
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (finished) return
                     // Give the embedded logo a moment to decode, pin the
                     // page min-height to one A4 page, then read height.
-                    view.postDelayed({
-                        if (finished) return@postDelayed
+                    mainHandler.postDelayed(Runnable {
+                        if (finished) return@Runnable
                         view.evaluateJavascript(
                             "(function(){var p=document.querySelector('.page');" +
                                 "if(p){p.style.minHeight='1112px';}" +
@@ -465,8 +494,8 @@ object InvoicePrinter {
                                     )
                                 )
                                 view.layout(0, 0, widthPx, heightPx)
-                                view.post {
-                                    if (finished) return@post
+                                mainHandler.post(Runnable {
+                                    if (finished) return@Runnable
                                     val ok = try {
                                         writePdf(
                                             view, widthPx, heightPx,
@@ -474,12 +503,14 @@ object InvoicePrinter {
                                             verifyWritten
                                         )
                                     } catch (t: Throwable) {
+                                        recordPdfError(context, "write-pdf", t)
                                         false
                                     }
-                                    finish(ok)
-                                }
+                                    finish(ok, if (ok) null else (lastPdfError ?: "write-pdf"))
+                                })
                             } catch (t: Throwable) {
-                                finish(false)
+                                recordPdfError(context, "measure", t)
+                                finish(false, lastPdfError)
                             }
                         }
                     }, 350L)
@@ -487,7 +518,8 @@ object InvoicePrinter {
             }
             webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         } catch (t: Throwable) {
-            try { finish(false) } catch (ignored: Throwable) { onResult(false) }
+            recordPdfError(context, "render-start", t)
+            try { finish(false, lastPdfError) } catch (ignored: Throwable) { onResult(false) }
         }
     }
 
@@ -539,9 +571,13 @@ object InvoicePrinter {
                     "%PDF".toByteArray(Charsets.US_ASCII)
                 )
             ) {
+                lastPdfError = "invalid-pdf ${bytes.size}B"
                 return false
             }
-            val stream = openStream() ?: return false
+            val stream = openStream() ?: run {
+                lastPdfError = "destination-unavailable"
+                return false
+            }
             stream.use {
                 it.write(bytes)
                 it.flush()
@@ -549,7 +585,10 @@ object InvoicePrinter {
             // Prove the destination really holds the bytes (some SAF
             // providers report success on a truncated write).
             val written = try { verifyWritten?.invoke() } catch (t: Throwable) { null }
-            if (written != null && written < bytes.size) return false
+            if (written != null && written in 1 until bytes.size.toLong()) {
+                lastPdfError = "truncated-write $written/${bytes.size}"
+                return false
+            }
             return true
         } finally {
             document.close()
