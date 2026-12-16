@@ -1326,7 +1326,14 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         items((0 until arr.length()).map { arr.optJSONObject(it) }) { r ->
                             if (r != null) AppCard(Modifier.fillMaxWidth()) {
                                 val budget = r.optLong("amount")
-                                val (bFrom, bTo) = when (budgetPeriodState) {
+// Each budget uses the period chosen when it was
+                                // created ("month"/"year"/"all"), not one global picker.
+                                val recordPeriod = when (r.optString("period", "month")) {
+                                    "month" -> 1
+                                    "year" -> 2
+                                    else -> 0
+                                }
+                                val (bFrom, bTo) = when (recordPeriod) {
                                     1 -> periodRange(1)
                                     2 -> {
                                         val cal = java.util.Calendar.getInstance()
@@ -1340,7 +1347,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                     }
                                     else -> 0L to Long.MAX_VALUE
                                 }
-                                val actual = if (budgetPeriodState == 0)
+val actual = if (recordPeriod == 0)
                                     balance(r.optString("account", "5100"))
                                 else movement(r.optString("account", "5100"), bFrom, bTo)
                                 Column {

@@ -863,7 +863,16 @@ private fun CustomerCard(
 
 /** Digits-only international number for wa.me (local 0… becomes Sudan 249…). */
 private fun normalizeWhatsAppPhone(phone: String): String {
-    val digits = phone.filter { it.isDigit() }
+    // Arabic-Indic digits to Latin, drop international 00 prefix.
+    val latin = phone.map { ch ->
+        when (ch) {
+            in '٠'..'٩' -> '0' + (ch - '٠')
+            in '۰'..'۹' -> '0' + (ch - '۰')
+            else -> ch
+        }
+    }.joinToString("")
+    var digits = latin.filter { it.isDigit() }
+    if (digits.startsWith("00")) digits = digits.drop(2)
     return if (digits.startsWith("0")) "249" + digits.drop(1) else digits
 }
 

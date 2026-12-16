@@ -776,7 +776,17 @@ private fun ReturnForm(
     val returnable = remember(sale.id) { mutableStateMapOf<Long, Int>() }
     val quantities = remember(sale.id) { mutableStateMapOf<Long, Int>() }
     val restock = remember(sale.id) { mutableStateMapOf<Long, Boolean>() }
-    var refundMethod by remember(sale.id) { mutableStateOf("cash") }
+    // Default refund follows how the invoice was paid: transfer
+    // sales refund by transfer, credit sales reduce the debt.
+    var refundMethod by remember(sale.id) {
+        mutableStateOf(
+            when (sale.paymentMethod) {
+                "transfer" -> "transfer"
+                "credit" -> if (sale.customerId != null) "debt" else "cash"
+                else -> "cash"
+            }
+        )
+    }
     var reason by remember(sale.id) { mutableStateOf("") }
     var saving by remember(sale.id) { mutableStateOf(false) }
     var doneReturnId by remember(sale.id) { mutableStateOf<Long?>(null) }

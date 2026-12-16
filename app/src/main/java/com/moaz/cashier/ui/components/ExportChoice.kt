@@ -68,7 +68,13 @@ fun ExportChoiceHost(
     fun writePending(uri: android.net.Uri?) {
         val content = pendingSaveContent
         pendingSaveContent = null
-        if (uri == null || content == null) return // user cancelled
+if (uri == null) return // user cancelled
+        if (content == null) {
+            // Content was lost (e.g. rotation during the SAF picker):
+            // never leave the empty file CreateDocument made silently.
+            currentOnMessage(tr("تعذّر حفظ الملف — حاول مجدداً"))
+            return
+        }
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 CsvExporter.writeTextFile(context, uri, content)
@@ -100,7 +106,7 @@ fun ExportChoiceHost(
         busy = true
         scope.launch {
             try {
-                val content = request.content()
+val content = withContext(Dispatchers.Default) { request.content() }
                 busy = false
                 if (content == null) {
                     currentOnMessage(

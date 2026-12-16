@@ -4381,8 +4381,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 val stamp = java.text.SimpleDateFormat(
                     "yyyy-MM-dd", java.util.Locale.US
                 ).format(java.util.Date(now))
-                java.io.File(dir, "cashier-auto-$stamp.json")
-                    .writeText(json)
+// Atomic write: a crash mid-write must not truncate
+                // the only copy of that day's backup.
+                val tmpFile = java.io.File(dir, "cashier-auto-$stamp.json.tmp")
+                tmpFile.writeText(json)
+                val target = java.io.File(dir, "cashier-auto-$stamp.json")
+                if (!tmpFile.renameTo(target)) {
+                    target.writeText(json)
+                    tmpFile.delete()
+                }
                 dir.listFiles()
                     ?.filter { it.name.startsWith("cashier-auto-") }
                     ?.sortedByDescending { it.lastModified() }
@@ -4538,8 +4545,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    suspend fun buildSalesCsv(): String {
-        if (!isManager()) return ""
+    suspend fun buildSalesCsv(): String? {
+        if (!isManager()) return null
         return com.moaz.cashier.util.CsvExporter.salesCsv(
             repo.allSalesOnce(),
             repo.allCustomersOnce().associate { it.id to it.name },
@@ -4547,15 +4554,15 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    suspend fun buildProductsCsv(): String {
-        if (!isManager()) return ""
+    suspend fun buildProductsCsv(): String? {
+        if (!isManager()) return null
         return com.moaz.cashier.util.CsvExporter.productsCsv(
             repo.allProductsOnce(), baseCurrency.value
         )
     }
 
-    suspend fun buildCustomersCsv(): String {
-        if (!isManager()) return ""
+    suspend fun buildCustomersCsv(): String? {
+        if (!isManager()) return null
         val customers = repo.allCustomersOnce()
         val debts = customers.associate { it.id to repo.customerDebt(it.id) }
         return com.moaz.cashier.util.CsvExporter.customersCsv(
@@ -4563,8 +4570,8 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun buildEmployeeStatsCsv(): String {
-        if (!isManager()) return ""
+    fun buildEmployeeStatsCsv(): String? {
+        if (!isManager()) return null
         return com.moaz.cashier.util.CsvExporter.employeeStatsCsv(
             _report.value?.employeeStats ?: emptyList(), baseCurrency.value
         )

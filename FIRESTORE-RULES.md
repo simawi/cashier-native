@@ -105,9 +105,10 @@ service cloud.firestore {
           || resource.data.ownerUid == request.auth.uid);
       allow list: if signedIn()
         && resource.data.ownerUid == request.auth.uid;
-      allow create: if emailVerified()
+allow create: if emailVerified()
         && validMembership(request.resource.data, uid)
-        && (request.resource.data.ownerUid == request.auth.uid
+        && ((request.resource.data.ownerUid == request.auth.uid
+            && uid == request.auth.uid)
           || isInviteClaim(uid));
       allow update: if emailVerified()
         && validMembership(request.resource.data, uid)

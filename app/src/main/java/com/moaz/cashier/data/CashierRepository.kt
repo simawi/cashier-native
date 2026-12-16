@@ -1298,6 +1298,10 @@ class CashierRepository(private val db: AppDatabase) {
             // Other settings, currencies and user mappings are kept.
             db.settingDao().delete(SettingKeys.ACCOUNTING_JOURNAL)
             db.settingDao().delete(SettingKeys.ACCOUNTING_MODULES)
+            // Queue empty accounting docs so the next sync does not
+            // pull the wiped journal/zakat back from the cloud.
+            enqueueSetting(SettingKeys.ACCOUNTING_JOURNAL, "")
+            enqueueSetting(SettingKeys.ACCOUNTING_MODULES, "")
         }
     }
 
@@ -2635,7 +2639,13 @@ class CashierRepository(private val db: AppDatabase) {
             // shop-logo file path is skipped: it points at a file
             // on the device that made the backup.
             data.settings.forEach { (key, value) ->
-                if (key != SettingKeys.SHOP_LOGO_PATH) {
+                // Never restore device state keys: a doctored/future
+                // auto_backup_at would disable auto-backup and a fake
+                // last_sync_at would misreport sync health.
+                if (key != SettingKeys.SHOP_LOGO_PATH &&
+                    key != SettingKeys.LAST_SYNC_AT &&
+                    key != "auto_backup_at"
+                ) {
                     db.settingDao().upsert(Setting(key, value))
                 }
             }
