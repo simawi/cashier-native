@@ -36,7 +36,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StocktakeItem::class
     ],
     version = 8,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun productDao(): ProductDao
