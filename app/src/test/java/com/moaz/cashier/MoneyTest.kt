@@ -2,12 +2,28 @@ package com.moaz.cashier
 
 import com.moaz.cashier.money.CurrencyInfo
 import com.moaz.cashier.money.MoneyMath
+import com.moaz.cashier.ui.AppLanguage
+import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** JVM unit tests for precise minor-unit money handling (no Android deps). */
 class MoneyTest {
+
+    private var previousLanguage: String = AppLanguage.current
+
+    @Before
+    fun useArabicForArabicCurrencyAssertions() {
+        previousLanguage = AppLanguage.current
+        AppLanguage.current = AppLanguage.ARABIC
+    }
+
+    @After
+    fun restoreLanguage() {
+        AppLanguage.current = previousLanguage
+    }
 
     private val sdg = CurrencyInfo.SDG
     private val usd = CurrencyInfo(
