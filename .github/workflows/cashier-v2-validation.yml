@@ -48,3 +48,12 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload generated Room schema snapshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CASHIER-v2-room-schemas
+          path: app/schemas/*.json
+          if-no-files-found: error
+          retention-days: 14
