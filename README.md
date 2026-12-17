@@ -1,3 +1,30 @@
+## v1.15.6
+
+- Full piece-by-piece review fixes: fiscal closing guard in the
+  repository (void/delete dated records), payroll deductions on
+  their own account 2210 with settlement, dead budget period tiles
+  removed, zakat cash+bank combined clip and permanent new-hawl
+  button, FINANCE AI manual cash flow, scrollable accounting
+  dialogs, purchase remaining after later supplier payments (FIFO),
+  return receipt discount/split portions and sale currency, cart
+  discount snapshot, variant/weighted stock display, credit to a
+  deleted customer refused, purchase quantity text sync, FIFO debt
+  age, WhatsApp number validation, calculator negative result and
+  weight comma handling, EditorSheet touch consumption, Firestore
+  manager-creates-employee membership rule, membership email
+  lower-casing, exchange-rate text precision, CSV date thread
+  safety and employee period row, crash report preservation.
+
+## v1.15.5
+
+- PDF save/share fix: off-screen WebView rendering no longer hangs
+  until timeout; detailed PDF error is shown and logged.
+- Precise all-sections review fixes: budget period per record,
+  return refund follows original payment method, wipe queues empty
+  accounting docs, restore skips device state keys, atomic
+  auto-backup, CSV export null for non-manager, WhatsApp phone
+  normalization, Firestore membership rule hardening.
+
 ## v1.12.4
 
 - «الإعدادات الافتراضية» button at the end of «تظبيط الاستايل»:

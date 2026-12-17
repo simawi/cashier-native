@@ -49,6 +49,24 @@ class CashierRepository(private val db: AppDatabase) {
     private suspend fun enqueueDelete(entityType: String, entityId: Long) =
         enqueue(entityType, entityId, SyncOps.DELETE, JsonUtil.obj(listOf("id" to entityId)))
 
+    /** Fiscal closing guard shared by every dated-record mutation,
+     *  not only the accounting screen: a closed period's derived
+     *  journal entries must not change silently from elsewhere. */
+    private suspend fun requirePeriodOpen(at: Long) {
+        val raw = db.settingDao().get(SettingKeys.ACCOUNTING_MODULES)
+            ?: return
+        val closedUntil = try {
+            org.json.JSONObject(raw).optLong("closedUntil", 0L)
+        } catch (e: Exception) {
+            0L
+        }
+        if (closedUntil > 0L && at <= closedUntil) {
+            throw IllegalStateException(
+                "هذه الفترة المالية مقفلة — أعد فتحها من المحاسبة أولاً"
+            )
+        }
+    }
+
     /** round(amount * numerator / denominator), half-up, saturating. */
     private fun proportionalCost(
         amountMinor: Long,
@@ -393,6 +411,13 @@ class CashierRepository(private val db: AppDatabase) {
             val loyaltyCustomer = customerId?.let {
                 db.customerDao().getById(it)
             }
+            if (creditMinor > 0L && customerId != null &&
+                loyaltyCustomer == null
+            ) {
+                throw IllegalStateException(
+                    "العميل غير موجود — لا يمكن البيع بالدين له"
+                )
+            }
             var effectiveLoyaltyPoints = 0L
             var effectiveLoyaltyDiscount = 0L
             if (loyaltyPointsRedeemed > 0L) {
@@ -677,6 +702,7 @@ class CashierRepository(private val db: AppDatabase) {
             val sale = db.saleDao().getById(saleId)
                 ?: throw IllegalStateException("الفاتورة غير موجودة")
             if (sale.voided) return@withTransaction
+            requirePeriodOpen(sale.createdAt)
             if (db.saleReturnDao().getBySale(saleId).isNotEmpty()) {
                 throw IllegalStateException(
                     "لا يمكن إلغاء فاتورة لها مرتجعات مسجلة"
@@ -797,6 +823,7 @@ class CashierRepository(private val db: AppDatabase) {
     }
 
     suspend fun deleteExpense(expense: Expense) {
+        requirePeriodOpen(expense.createdAt)
         db.withTransaction {
             db.expenseDao().delete(expense)
             enqueueDelete("expenses", expense.id)
@@ -814,8 +841,16 @@ class CashierRepository(private val db: AppDatabase) {
     suspend fun totalReturnsBetween(from: Long, to: Long): Long =
         db.saleReturnDao().totalBetween(from, to)
 
-    suspend fun employeeStatsBetween(from: Long, to: Long): List<EmployeeStats> =
-        db.saleDao().salesByEmployeeBetween(from, to).map { row ->
+    suspend fun employeeStatsBetween(from: Long, to: Long): List<EmployeeStats> {
+        val rows = db.saleDao().salesByEmployeeBetween(from, to)
+        val known = rows.map { it.soldByName }.toSet()
+        // Employees whose only activity in the period is returns
+        // still belong in the table with their deducted profit.
+        val returnOnly = db.saleReturnDao()
+            .returnEmployeeNamesBetween(from, to)
+            .filter { it !in known }
+            .map { name -> EmployeeStats(name, 0, 0L, 0L) }
+        return (rows + returnOnly).map { row ->
             row.copy(
                 profitMinor = db.saleDao()
                     .profitByEmployeeBetween(from, to, row.soldByName) -
@@ -824,6 +859,7 @@ class CashierRepository(private val db: AppDatabase) {
                     )
             )
         }
+    }
 
     suspend fun totalExpensesBetween(from: Long, to: Long): Long =
         db.expenseDao().totalBetween(from, to)

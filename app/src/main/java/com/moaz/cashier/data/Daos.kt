@@ -550,6 +550,16 @@ interface SaleReturnDao {
         from: Long, to: Long, name: String
     ): Long
 
+    @Query(
+        "SELECT DISTINCT sales.soldByName FROM sale_returns " +
+            "JOIN sales ON sales.id = sale_returns.saleId " +
+            "WHERE sale_returns.createdAt BETWEEN :from AND :to " +
+            "AND sales.voided = 0"
+    )
+    suspend fun returnEmployeeNamesBetween(
+        from: Long, to: Long
+    ): List<String>
+
     @Query("SELECT * FROM sale_returns ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<SaleReturn>
 

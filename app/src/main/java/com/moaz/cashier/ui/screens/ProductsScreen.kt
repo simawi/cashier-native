@@ -279,12 +279,17 @@ fun ProductsScreen(
     fun variantStockOf(product: Product): Int =
         variantsByProduct[product.id]
             ?.sumOf { it.stock.coerceAtLeast(0) } ?: 0
+    fun hasVariants(product: Product): Boolean =
+        variantsByProduct[product.id].orEmpty().isNotEmpty()
+    // With variants, selling happens through variants only, so the
+    // base stock is not sellable and must not inflate availability.
     fun effectiveStock(product: Product): Int =
-        product.stock.coerceAtLeast(0) + variantStockOf(product)
+        if (hasVariants(product)) variantStockOf(product)
+        else product.stock.coerceAtLeast(0)
     fun isOutOfStock(product: Product): Boolean =
-        effectiveStock(product) <= 0
+        !product.soldByWeight && effectiveStock(product) <= 0
     fun isLowStock(product: Product): Boolean =
-        !isOutOfStock(product) && (
+        !product.soldByWeight && !isOutOfStock(product) && (
             effectiveStock(product) <= product.lowStockThreshold ||
                 // A single variant at/below the threshold (or empty)
                 // needs reordering even if total stock looks healthy.
@@ -307,7 +312,9 @@ fun ProductsScreen(
             )
         saturatingAdd(
             products.fold(0L) { acc, product ->
-                saturatingAdd(acc, lineValue(product.priceMinor, product.stock))
+                if (hasVariants(product)) acc
+                else saturatingAdd(
+                    acc, lineValue(product.priceMinor, product.stock))
             },
             allVariants.fold(0L) { acc, variant ->
                 saturatingAdd(acc, lineValue(variant.priceMinor, variant.stock))

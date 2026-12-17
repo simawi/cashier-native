@@ -924,7 +924,14 @@ fun CashierScreen(
         CalculatorDialog(
             onDismiss = { showCalculator = false },
             onUseResult = if (calculatorForPaid) {
-                { result -> paidText = sanitizeMoneyInput(result) }
+                { result ->
+                    if (result.trim().startsWith("-")) {
+                        viewModel.showMessage(
+                            tr("النتيجة سالبة — لا تصلح مبلغاً مدفوعاً"))
+                    } else {
+                        paidText = sanitizeMoneyInput(result)
+                    }
+                }
             } else {
                 null
             },
@@ -4006,7 +4013,9 @@ private fun WeightEntryDialog(
         }
         .joinToString("")
         .replace("٫", ".")
-        .replace(",", ".")
+        // In grams mode a comma is a thousands separator
+        // (1,250 g), in kilograms a decimal separator (1,250 kg).
+        .replace(",", if (inKilograms) "." else "")
         .toDoubleOrNull()
     val weightGrams = when {
         parsed == null || parsed <= 0.0 -> 0
@@ -4015,7 +4024,10 @@ private fun WeightEntryDialog(
         else -> kotlin.math.round(parsed)
             .coerceAtMost(10_000_000.0).toInt()
     }
-    val weightInvalid = weightText.isNotBlank() && weightGrams <= 0
+    val weightTooLarge = parsed != null &&
+        (if (inKilograms) parsed * 1000.0 else parsed) > 10_000_000.0
+    val weightInvalid = weightText.isNotBlank() &&
+        (weightGrams <= 0 || weightTooLarge)
     val linePriceMinor = priceForGrams(weightGrams)
 
     AlertDialog(

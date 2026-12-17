@@ -869,8 +869,8 @@ fun SettingsScreen(
                 }
                 // Rates for existing non-base currencies, compact
                 currencies.filter { !it.isBase }.forEach { currency ->
-                    var rateText by remember(currency.code, currency.rateMicros) { mutableStateOf(MoneyMath.formatRateDisplay(currency.rateMicros)) }
-                    val initialRate = remember(currency.code, currency.rateMicros) { MoneyMath.formatRateDisplay(currency.rateMicros) }
+                    var rateText by remember(currency.code, currency.rateMicros) { mutableStateOf(MoneyMath.microsToRateText(currency.rateMicros)) }
+                    val initialRate = remember(currency.code, currency.rateMicros) { MoneyMath.microsToRateText(currency.rateMicros) }
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {

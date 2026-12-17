@@ -2068,11 +2068,12 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
         }
         .collectAsState(initial = emptyList())
 
+    val supplierPayments by viewModel.supplierPaymentsAll.collectAsState()
     // Balances are computed per supplier; refresh after payments too
     // (payments have no observable flow in the contract).
     var balanceRefresh by remember { mutableStateOf(0) }
     var balances by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
-    LaunchedEffect(suppliers, purchases, balanceRefresh) {
+    LaunchedEffect(suppliers, purchases, supplierPayments, balanceRefresh) {
         balances = try {
             suppliers.associate { supplier ->
                 supplier.id to repository.supplierBalance(supplier.id)
@@ -2090,6 +2091,29 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
     }
     val sortedPurchases = remember(purchases) {
         purchases.sortedByDescending { it.createdAt }
+    }
+    // Later supplier payments settle the oldest unpaid purchases
+    // first (FIFO), so a purchase card never keeps saying
+    // «باقي مستحق» after the supplier was actually paid.
+    val purchaseRemaining = remember(purchases, supplierPayments) {
+        val remaining = purchases.associate {
+            it.id to (it.totalMinor - it.paidMinor).coerceAtLeast(0L)
+        }.toMutableMap()
+        val bySupplier = purchases.groupBy { it.supplierId }
+        for ((supplierId, supplierPurchases) in bySupplier) {
+            var pool = supplierPayments
+                .filter { it.supplierId == supplierId }
+                .sumOf { it.amountMinor.coerceAtLeast(0L) }
+            for (purchase in supplierPurchases
+                .sortedBy { it.createdAt }) {
+                if (pool <= 0L) break
+                val due = remaining[purchase.id] ?: 0L
+                val applied = minOf(due, pool)
+                remaining[purchase.id] = due - applied
+                pool -= applied
+            }
+        }
+        remaining
     }
 
     var supplierQuery by remember { mutableStateOf("") }
@@ -2335,6 +2359,10 @@ fun SuppliersScreen(viewModel: CashierViewModel, onBack: () -> Unit) {
                             Box(modifier = Modifier.weight(1f)) {
                                 PurchaseCard(
                                     purchase = purchase,
+                                    remainingMinor =
+                                        purchaseRemaining[purchase.id]
+                                            ?: (purchase.totalMinor -
+                                                purchase.paidMinor),
                                     supplierName =
                                         supplierNames[purchase.supplierId],
                                     currency = currency
@@ -2658,10 +2686,10 @@ private fun SupplierCard(
 @Composable
 private fun PurchaseCard(
     purchase: Purchase,
+    remainingMinor: Long,
     supplierName: String?,
     currency: CurrencyInfo
 ) {
-    val remainingMinor = purchase.totalMinor - purchase.paidMinor
     AppCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(14.dp)
@@ -3071,8 +3099,11 @@ private fun ReceivePurchaseSheet(
                             lines = if (alreadyAdded) {
                                 lines.map { line ->
                                     if (line.productId == product.id) {
+                                        val newQty = (line.quantity + 1)
+                                            .coerceAtMost(1_000_000)
                                         line.copy(
-                                            quantity = (line.quantity + 1).coerceAtMost(1_000_000)
+                                            quantity = newQty,
+                                            quantityText = newQty.toString()
                                         )
                                     } else {
                                         line

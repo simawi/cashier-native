@@ -2632,6 +2632,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         } else {
             ""
         }
+        val discountSnapshot = _discountMinor.value
         viewModelScope.launch {
             // The repository re-validates stock and the promo inside
             // its transaction and throws an Arabic error when either
@@ -2642,7 +2643,7 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                     lines = lines,
                     customerId = customerId,
                     paymentMethod = paymentMethod,
-                    discountMinor = _discountMinor.value,
+                    discountMinor = discountSnapshot,
                     paidMinor = paidMinor,
                     currencyCode = baseCurrency.value.code,
                     soldByName = _currentUser.value?.name ?: "",
@@ -3346,8 +3347,12 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     /** Prints (or reprints) the invoice for a sale via Android Print. */
     fun printInvoice(context: android.content.Context, saleId: Long) {
         viewModelScope.launch {
+          try {
             val (sale, items) = repo.getSaleWithItems(saleId)
-            if (sale == null) return@launch
+            if (sale == null) {
+                showMessage(tr("الفاتورة غير موجودة"))
+                return@launch
+            }
             val invoiceCustomer = sale.customerId?.let { repo.getCustomer(it) }
             val customerName = invoiceCustomer?.name
             com.moaz.cashier.util.InvoicePrinter.print(
@@ -3361,6 +3366,11 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
                 customerName = customerName,
                 customerPointsBalance = invoiceCustomer?.loyaltyPoints
             )
+          } catch (e: CancellationException) {
+            throw e
+          } catch (t: Throwable) {
+            showMessage(tr("تعذّرت الطباعة — حاول مجدداً"))
+          }
         }
     }
 
@@ -4427,9 +4437,25 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
         return repo.allCustomersOnce().mapNotNull { customer ->
             val debt = repo.customerDebt(customer.id)
             if (debt <= 0) return@mapNotNull null
-            val oldest = creditSales
+            val settled = repo.allPaymentsOnce()
                 .filter { it.customerId == customer.id }
-                .minOfOrNull { it.createdAt }
+                .sumOf { it.amountMinor } +
+                repo.allReturnsOnce().filter {
+                    it.customerId == customer.id &&
+                        it.refundMethod == "debt"
+                }.sumOf { it.totalMinor }
+            var remainingSettled = settled
+            var oldest: Long? = null
+            for (sale in creditSales
+                .filter { it.customerId == customer.id }
+                .sortedBy { it.createdAt }) {
+                if (remainingSettled >= sale.creditMinor) {
+                    remainingSettled -= sale.creditMinor
+                } else {
+                    oldest = sale.createdAt
+                    break
+                }
+            }
             DebtReminder(
                 customerName = customer.name,
                 debtMinor = debt,
@@ -4573,7 +4599,9 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
     fun buildEmployeeStatsCsv(): String? {
         if (!isManager()) return null
         return com.moaz.cashier.util.CsvExporter.employeeStatsCsv(
-            _report.value?.employeeStats ?: emptyList(), baseCurrency.value
+            _report.value?.employeeStats ?: emptyList(),
+            baseCurrency.value,
+            _reportPeriod.value.name
         )
     }
 
@@ -4585,28 +4613,46 @@ class CashierViewModel(application: Application) : AndroidViewModel(application)
             ?: repo.allReturnsOnce().firstOrNull { it.id == returnId }
             ?: return null
         val items = repo.returnItems(returnId)
-        val currency = baseCurrency.value
+        val sale = repo.getSaleWithItems(ret.saleId).first
+        val currency = if (sale != null)
+            com.moaz.cashier.util.InvoiceFormatter
+                .currencyForSale(baseCurrency.value, sale)
+        else baseCurrency.value
+        // A split debt+cash refund is two rows created together;
+        // the receipt must show both portions and the full total.
+        val portions = repo.allReturnsOnce().filter {
+            it.saleId == ret.saleId &&
+                kotlin.math.abs(it.createdAt - ret.createdAt) <= 2000L
+        }.ifEmpty { listOf(ret) }
+        val totalAll = portions.sumOf { it.totalMinor }
         val rows = mutableListOf<Pair<String, String?>>()
         rows.add(trf("مرتجع رقم %s", ret.id) to trf("من فاتورة %s", ret.saleId))
+        var gross = 0L
         items.forEach { item ->
+            val line = SaleCalculator.lineTotal(
+                item.priceMinor, item.quantity)
+            gross += line
             rows.add(
                 item.productName + " × " + item.quantity to
-                    MoneyMath.format(
-                        SaleCalculator.lineTotal(item.priceMinor, item.quantity),
-                        currency
-                    )
+                    MoneyMath.format(line, currency)
             )
         }
-        rows.add(
-            tr("إجمالي المرتجع") to MoneyMath.format(ret.totalMinor, currency)
+        if (gross > totalAll) rows.add(
+            tr("خصم متناسب من الفاتورة") to
+                MoneyMath.format(-(gross - totalAll), currency)
         )
         rows.add(
-            tr("طريقة الرد") to when (ret.refundMethod) {
-                "debt" -> tr("خصم من دين العميل")
-                "transfer" -> tr("تحويل")
-                else -> tr("نقداً")
-            }
+            tr("إجمالي المرتجع") to MoneyMath.format(totalAll, currency)
         )
+        portions.forEach { portion ->
+            rows.add(
+                tr("طريقة الرد") to when (portion.refundMethod) {
+                    "debt" -> tr("خصم من دين العميل")
+                    "transfer" -> tr("تحويل")
+                    else -> tr("نقداً")
+                } + " " + MoneyMath.format(portion.totalMinor, currency)
+            )
+        }
         if (ret.reason.isNotBlank()) rows.add(tr("السبب") to ret.reason)
         if (ret.createdByName.isNotBlank()) {
             rows.add(tr("بواسطة") to ret.createdByName)

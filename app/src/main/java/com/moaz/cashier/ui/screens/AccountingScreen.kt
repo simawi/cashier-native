@@ -3,6 +3,8 @@ package com.moaz.cashier.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -107,6 +109,7 @@ private val ACCOUNTS = listOf(
     Account("2000", "ذمم الموردين", "خصوم"),
     Account("2100", "رواتب مستحقة", "خصوم"),
     Account("2200", "ضرائب مستحقة", "خصوم"),
+    Account("2210", "استقطاعات مستحقة", "خصوم"),
     Account("3000", "رأس المال", "حقوق ملكية"),
     Account("3100", "الأرباح المحتجزة", "حقوق ملكية"),
     Account("4000", "إيرادات المبيعات", "إيرادات"),
@@ -484,6 +487,26 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
             root.put(key, arr)
         }
     }
+    fun settleDeductions(id: String, payAccount: String) {
+        if (isClosed(System.currentTimeMillis())) {
+            blockedMsg = tr("هذه الفترة مقفلة حتى") + " " + fmtDate(closedUntil) +
+                " — " + tr("أعد فتحها من الفترات المالية أولاً")
+            return
+        }
+        saveModules { root ->
+            val arr = root.arr("payroll")
+            for (j in 0 until arr.length()) {
+                val o = arr.optJSONObject(j) ?: continue
+                if (o.optString("id") == id &&
+                    o.optLong("dedPaidAt") <= 0L) {
+                    o.put("dedPaidAt", System.currentTimeMillis())
+                    o.put("dedPayAccount", payAccount)
+                    break
+                }
+            }
+            root.put("payroll", arr)
+        }
+    }
     val currency by viewModel.baseCurrency.collectAsState()
 
     val manualParsed = remember(manualJson) { parseManual(manualJson) }
@@ -629,9 +652,17 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     !r.optBoolean("paid", true) || paidAt > 0 -> "2100"
                     else -> payAccount
                 }, 0, net)
-            if (ded > 0) lines += JournalLine("2200", 0, ded)
+            if (ded > 0) lines += JournalLine("2210", 0, ded)
             list += JournalEntry("pay-" + r.optString("id"), r.optLong("at"),
                 tr("راتب") + ": " + r.optString("name"), lines)
+            val dedPaidAt = r.optLong("dedPaidAt")
+            val dedPayAccount = r.optString("dedPayAccount", "1000")
+                .takeIf { it == "1000" || it == "1010" } ?: "1000"
+            if (dedPaidAt > 0 && ded > 0) list += JournalEntry(
+                "pay-ded-settle-" + r.optString("id"), dedPaidAt,
+                tr("استقطاعات") + ": " + r.optString("name"),
+                listOf(JournalLine("2210", ded, 0),
+                    JournalLine(dedPayAccount, 0, ded)))
             if (paidAt > 0 && net > 0) list += JournalEntry(
                 "pay-settle-" + r.optString("id"), paidAt,
                 tr("راتب") + ": " + r.optString("name"),
@@ -791,8 +822,13 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     val zakatIncInventory = zakatSettings.optBoolean("incInventory", true)
     val zakatIncReceivables = zakatSettings.optBoolean("incReceivables", true)
     val zakatDedPayables = zakatSettings.optBoolean("dedPayables", true)
-    val zakatCashAmt = balance("1000").coerceAtLeast(0)
-    val zakatBankAmt = balance("1010").coerceAtLeast(0)
+    val zakatCashBankAmt =
+        (balance("1000") + balance("1010")).coerceAtLeast(0)
+    val zakatCashAmt = if (zakatIncCash && zakatIncBank)
+        balance("1000") else balance("1000").coerceAtLeast(0)
+    val zakatBankAmt = if (zakatIncCash && zakatIncBank)
+        zakatCashBankAmt - zakatCashAmt
+    else balance("1010").coerceAtLeast(0)
     // Inventory at current cost, including variant stock.
     val zakatInventoryAmt = products.sumOf {
         it.stock.coerceAtLeast(0).toLong() * it.costMinor.coerceAtLeast(0)
@@ -801,7 +837,8 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
     }
     val zakatReceivablesAmt = balance("1100").coerceAtLeast(0)
     val zakatPayablesAmt = (-balance("2000")).coerceAtLeast(0) +
-        (-balance("2100")).coerceAtLeast(0) + (-balance("2200")).coerceAtLeast(0)
+        (-balance("2100")).coerceAtLeast(0) + (-balance("2200")).coerceAtLeast(0) +
+        (-balance("2210")).coerceAtLeast(0)
     val zakatBase = (if (zakatIncCash) zakatCashAmt else 0L) +
         (if (zakatIncBank) zakatBankAmt else 0L) +
         (if (zakatIncInventory) zakatInventoryAmt else 0L) +
@@ -834,7 +871,6 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
         }
     }
     var aiDays by remember { mutableStateOf(30) }
-    var budgetPeriodState by remember { mutableStateOf(1) }
     var showModuleAdd by remember { mutableStateOf(false) }
     val sectionTiles = listOf(
         "شجرة الحسابات" to Icons.Filled.AccountBalance,
@@ -1102,7 +1138,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                 val assets = balance("1000") + balance("1010") +
                     maxOf(recv, 0L) + inventory + fixedNet + maxOf(supp, 0L)
                 val liabilities = maxOf(-recv, 0L) + maxOf(-supp, 0L) -
-                    balance("2100") - balance("2200")
+                    balance("2100") - balance("2200") - balance("2210")
                 // Equity in detail: capital + retained earnings +
                 // accumulated net profit (all revenue/expense
                 // accounts), instead of one subtraction figure.
@@ -1128,6 +1164,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                         tr("دفعات مقدمة من العملاء") to -recv
                     rows += tr("رواتب مستحقة") to -balance("2100")
                     rows += tr("ضرائب مستحقة") to -balance("2200")
+                    rows += tr("استقطاعات مستحقة") to -balance("2210")
                     rows += tr("إجمالي الخصوم") to liabilities
                     rows += tr("رأس المال") to capital
                     rows += tr("الأرباح المحتجزة") to retained
@@ -1246,6 +1283,16 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                     }) {
                                         Icon(Icons.Filled.Delete, contentDescription = tr("حذف")) }
                                 }
+                                if (r.optLong("ded") > 0 &&
+                                    r.optLong("dedPaidAt") <= 0L) Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        settleDeductions(r.optString("id"), "1000") }) {
+                                        Text(tr("سداد الاستقطاعات نقداً")) }
+                                    OutlinedButton(onClick = {
+                                        settleDeductions(r.optString("id"), "1010") }) {
+                                        Text(tr("سداد الاستقطاعات بالتحويل")) }
+                                }
                                 if (!r.optBoolean("paid", true)) Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = {
@@ -1301,26 +1348,9 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                     3 -> {
                         val arr = modules.arr("budgets")
                         item {
-                            Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(1 to "الشهر الحالي", 2 to "السنة الحالية",
-                                    0 to "كل الزمن").forEach { (value, label) ->
-                                    NavTile(
-                                        label = tr(label), icon = null,
-                                        selected = budgetPeriodState == value,
-                                        modifier = Modifier.weight(1f),
-                                        minHeight = 48.dp
-                                    ) { budgetPeriodState = value }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(tr("«الفعلي» يُحسب داخل الفترة المختارة فقط. مركز التكلفة وصف تنظيمي للتصنيف، ولا يصفّي الفعلي حالياً."),
+                            Text(tr("«الفعلي» يُحسب داخل فترة كل موازنة كما اخترتها عند إنشائها. مركز التكلفة وصف تنظيمي للتصنيف، ولا يصفّي الفعلي حالياً."),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
                         }
                         if (arr.length() == 0) item { Text(tr("لا توجد موازنات بعد")) }
                         items((0 until arr.length()).map { arr.optJSONObject(it) }) { r ->
@@ -1335,16 +1365,7 @@ fun AccountingScreen(viewModel: CashierViewModel, tab: Int, onTabChange: (Int) -
                                 }
                                 val (bFrom, bTo) = when (recordPeriod) {
                                     1 -> periodRange(1)
-                                    2 -> {
-                                        val cal = java.util.Calendar.getInstance()
-                                        cal.set(java.util.Calendar.DAY_OF_YEAR, 1)
-                                        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                        cal.set(java.util.Calendar.MINUTE, 0)
-                                        cal.set(java.util.Calendar.SECOND, 0)
-                                        cal.set(java.util.Calendar.MILLISECOND, 0)
-                                        cal.timeInMillis to
-                                            (System.currentTimeMillis() + 1)
-                                    }
+                                    2 -> periodRange(2)
                                     else -> 0L to Long.MAX_VALUE
                                 }
 val actual = if (recordPeriod == 0)
@@ -1561,7 +1582,20 @@ val actual = if (recordPeriod == 0)
                                 it.refundMethod != "debt" && it.createdAt >= from30 }
                                 .sumOf { it.totalMinor.coerceAtLeast(0) } +
                             moduleOutflow
-                        val netFlow30 = inflow30 - outflow30
+                        var manualIn30 = 0L
+                        var manualOut30 = 0L
+                        for (e in manual) {
+                            if (e.at < from30) continue
+                            for (line in e.lines) {
+                                if (line.account == "1000" ||
+                                    line.account == "1010") {
+                                    manualIn30 += line.debit
+                                    manualOut30 += line.credit
+                                }
+                            }
+                        }
+                        val netFlow30 = (inflow30 + manualIn30) -
+                            (outflow30 + manualOut30)
                         val projectedCash = cashBank + netFlow30
 
                         item {
@@ -1871,7 +1905,7 @@ val actual = if (recordPeriod == 0)
                                 if (zakatIncCash) rows += tr("نقد الصندوق") to zakatCashAmt
                                 if (zakatIncBank) rows += tr("البنك والتحويلات") to zakatBankAmt
                                 if (zakatIncInventory) rows +=
-                                    tr("المخزون بقيمته الحالية (شاملاً المتغيرات)") to zakatInventoryAmt
+                                    tr("المخزون بسعر التكلفة (شاملاً المتغيرات)") to zakatInventoryAmt
                                 if (zakatIncReceivables) rows +=
                                     tr("ديون العملاء المستحقة") to zakatReceivablesAmt
                                 if (zakatDedPayables) rows +=
@@ -1943,6 +1977,13 @@ val actual = if (recordPeriod == 0)
                                 Button(onClick = { showZakatPay = true }) {
                                     Text(tr("تسجيل دفع زكاة"))
                                 }
+                                if (zakatHawlComplete) {
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedButton(onClick = {
+                                        pendingNewHawl =
+                                            System.currentTimeMillis()
+                                    }) { Text(tr("بدء حول جديد")) }
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     tr("حساب تقديري من بيانات المحل؛ راجع أهل العلم عند الشك في النصاب أو العناصر."),
@@ -1996,7 +2037,7 @@ val actual = if (recordPeriod == 0)
                                 listOf(
                                     tr("نقد الصندوق") to incCash,
                                     tr("البنك والتحويلات") to incBank,
-                                    tr("المخزون بقيمته الحالية (شاملاً المتغيرات)") to incInventory,
+                                    tr("المخزون بسعر التكلفة (شاملاً المتغيرات)") to incInventory,
                                     tr("ديون العملاء المستحقة") to incReceivables,
                                     tr("خصم مستحقات الموردين والرواتب والضرائب") to dedPayables
                                 ).forEachIndexed { idx, (label, checked) ->
@@ -2146,7 +2187,7 @@ val actual = if (recordPeriod == 0)
             onDismissRequest = { showZakatPay = false },
             title = { Text(tr("تسجيل دفع زكاة")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(amount, { amount = it },
                         label = { Text(tr("المبلغ")) }, singleLine = true)
                     OutlinedButton(
@@ -2182,7 +2223,7 @@ val actual = if (recordPeriod == 0)
                             saveModules { root ->
                                 root.put("zakatPayments",
                                     root.arr("zakatPayments").put(JSONObject()
-                                        .put("id", "z$now").put("amount", minor)
+                                        .put("id", "z$now-" + (0..999999).random()).put("amount", minor)
                                         .put("at", payDate)
                                         .put("payAccount", payAccount)
                                         .put("note", note.trim())))
@@ -2247,7 +2288,7 @@ val actual = if (recordPeriod == 0)
             onDismissRequest = { showModuleAdd = false },
             title = { Text(tr(titles.getOrElse(module) { "إضافة" })) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it }, label = { Text(tr("الاسم")) }, singleLine = true)
                     OutlinedTextField(amount, { amount = it },
                         label = { Text(tr(if (module == 1) "الراتب الإجمالي" else "المبلغ")) }, singleLine = true)
@@ -2364,22 +2405,22 @@ val actual = if (recordPeriod == 0)
                         saveModules { root ->
                             when (module) {
                                 0 -> root.put("assets", root.arr("assets").put(JSONObject()
-                                    .put("id", "a$now").put("name", name.trim()).put("cost", minor)
+                                    .put("id", "a$now-" + (0..999999).random()).put("name", name.trim()).put("cost", minor)
                                     .put("life", life ?: 60)
                                     .put("pay", payAccount).put("at", entryDate)))
                                 1 -> root.put("payroll", root.arr("payroll").put(JSONObject()
-                                    .put("id", "p$now").put("name", name.trim()).put("gross", minor)
+                                    .put("id", "p$now-" + (0..999999).random()).put("name", name.trim()).put("gross", minor)
                                     .put("ded", ded ?: 0L)
                                     .put("paid", paid).put("payAccount", payAccount)
                                     .put("at", entryDate)))
                                 2 -> root.put("taxes", root.arr("taxes").put(JSONObject()
-                                    .put("id", "t$now").put("name", name.trim())
+                                    .put("id", "t$now-" + (0..999999).random()).put("name", name.trim())
                                     .put("country", country.trim())
                                     .put("rate", rate.trim())
                                     .put("amount", minor).put("paid", paid)
                                     .put("payAccount", payAccount).put("at", entryDate)))
                                 else -> root.put("budgets", root.arr("budgets").put(JSONObject()
-                                    .put("id", "b$now").put("name", name.trim()).put("amount", minor)
+                                    .put("id", "b$now-" + (0..999999).random()).put("name", name.trim()).put("amount", minor)
                                     .put("center", extra.ifBlank { tr("عام") })
                                     .put("account", budgetAccount)
                                     .put("period", budgetPeriod).put("at", entryDate)))
@@ -2409,7 +2450,7 @@ val actual = if (recordPeriod == 0)
             onDismissRequest = { showAdd = false },
             title = { Text(tr("قيد يدوي")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("الحساب المدين"), fontWeight = FontWeight.Bold)
                     AccountSelector(debit, ACCOUNTS.map { it.code }) { debit = it }
                     Text(tr("الحساب الدائن"), fontWeight = FontWeight.Bold)

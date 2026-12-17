@@ -109,6 +109,9 @@ allow create: if emailVerified()
         && validMembership(request.resource.data, uid)
         && ((request.resource.data.ownerUid == request.auth.uid
             && uid == request.auth.uid)
+          || (hasManagerMembership()
+            && request.resource.data.ownerUid == request.auth.uid
+            && uid != request.auth.uid)
           || isInviteClaim(uid));
       allow update: if emailVerified()
         && validMembership(request.resource.data, uid)

@@ -210,7 +210,13 @@ fun EditorSheet(
                     .align(Alignment.BottomCenter)
                     .widthIn(max = 680.dp)
                     .fillMaxWidth()
-                    .heightIn(max = maxSheetHeight),
+                    .heightIn(max = maxSheetHeight)
+                    .clickable(
+                        interactionSource = remember {
+                            MutableInteractionSource()
+                        },
+                        indication = null
+                    ) {},
                 shape = RoundedCornerShape(
                     topStart = MzRadius.xl,
                     topEnd = MzRadius.xl

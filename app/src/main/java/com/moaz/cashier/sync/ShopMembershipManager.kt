@@ -263,7 +263,7 @@ class ShopMembershipManager(
             "ownerUid" to m.ownerUid,
             "role" to m.role,
             "name" to m.name,
-            "email" to m.email,
+            "email" to m.email.trim().lowercase(),
             "active" to m.active
         )
 

@@ -22,7 +22,9 @@ import java.util.Locale
  */
 object CsvExporter {
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    private val dateFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    }
 
     /**
      * Quotes one cell. Formula-injection guard: a text cell whose
@@ -73,7 +75,7 @@ object CsvExporter {
             sb.appendLine(
                 row(
                     s.id.toString(),
-                    dateFormat.format(Date(s.createdAt)),
+                    dateFormat.get().format(Date(s.createdAt)),
                     s.customerId?.let { customersById[it] } ?: "",
                     s.paymentMethod,
                     // Amounts are in the sale's own currency;
@@ -135,9 +137,12 @@ object CsvExporter {
 
     fun employeeStatsCsv(
         stats: List<EmployeeStats>,
-        currency: CurrencyInfo
+        currency: CurrencyInfo,
+        periodLabel: String = ""
     ): String {
         val sb = StringBuilder()
+        if (periodLabel.isNotBlank())
+            sb.appendLine(row("period", periodLabel))
         sb.appendLine(
             row("employee", "salesCount", "totalSales", "profit", "currency")
         )

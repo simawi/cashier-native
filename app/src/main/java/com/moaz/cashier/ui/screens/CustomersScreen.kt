@@ -118,6 +118,8 @@ fun CustomersScreen(
 ) {
     val customers by viewModel.customers.collectAsState()
     val sales by viewModel.sales.collectAsState()
+    val customerPayments by viewModel.customerPayments.collectAsState()
+    val returns by viewModel.returns.collectAsState()
     val uiMessage by viewModel.uiMessage.collectAsState()
     val baseCurrency by viewModel.baseCurrency.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
@@ -142,6 +144,8 @@ fun CustomersScreen(
         initialValue = emptyMap<Long, Long>(),
         customers,
         sales,
+        customerPayments,
+        returns,
         uiMessage
     ) {
         value = customers.associate { customer ->
@@ -416,12 +420,31 @@ fun CustomersScreen(
                     ) {
                         row.forEach { entry ->
                             Box(modifier = Modifier.weight(1f)) {
-                                val oldestCreditAt = sales
-                                    .filter {
+                                // FIFO: payments and debt returns
+                                // settle the oldest credit first, so
+                                // age is of the oldest UNPAID part.
+                                val oldestCreditAt = run {
+                                    var settled = customerPayments
+                                        .filter { it.customerId == entry.id }
+                                        .sumOf { it.amountMinor } +
+                                        returns.filter {
+                                            it.customerId == entry.id &&
+                                                it.refundMethod == "debt"
+                                        }.sumOf { it.totalMinor }
+                                    var oldest: Long? = null
+                                    for (sale in sales.filter {
                                         it.customerId == entry.id &&
                                             it.creditMinor > 0 && !it.voided
+                                    }.sortedBy { it.createdAt }) {
+                                        if (settled >= sale.creditMinor) {
+                                            settled -= sale.creditMinor
+                                        } else {
+                                            oldest = sale.createdAt
+                                            break
+                                        }
                                     }
-                                    .minOfOrNull { it.createdAt }
+                                    oldest
+                                }
                                 CustomerCard(
                                     customer = entry,
                                     debtMinor = debts[entry.id] ?: 0L,
@@ -812,7 +835,9 @@ private fun CustomerCard(
             OutlinedButton(
                 onClick = {
                     val digits = normalizeWhatsAppPhone(customer.phone)
-                    if (digits.isNotBlank()) {
+                    if (digits.length !in 10..15) {
+                        onMessage(tr("رقم الهاتف غير صالح لواتساب — راجعه أولاً"))
+                    } else {
                         val message = trf(
                             "السلام عليكم %s، معك %s. نذكّرك بلطف بأن لديك رصيداً مستحقاً قدره %s. نشكر تعاملك معنا، ويسعدنا استلام السداد في الوقت المناسب لك.",
                             customer.name,
@@ -873,6 +898,9 @@ private fun normalizeWhatsAppPhone(phone: String): String {
     }.joinToString("")
     var digits = latin.filter { it.isDigit() }
     if (digits.startsWith("00")) digits = digits.drop(2)
+    // Sudanese mobile without the leading 0 (9xxxxxxxx).
+    if (digits.length == 9 && digits.startsWith("9"))
+        digits = "249" + digits
     return if (digits.startsWith("0")) "249" + digits.drop(1) else digits
 }
 
